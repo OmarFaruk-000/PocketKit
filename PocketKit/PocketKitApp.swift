@@ -13,5 +13,7 @@ struct PocketKitApp: App {
         WindowGroup {
             ContentView()
         }
+        .windowResizability(.contentMinSize)
+        .defaultSize(width: 850, height: 600)
     }
 }
