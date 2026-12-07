@@ -8,11 +8,12 @@ import AppKit
 
 @Observable
 final class TextToolViewModel {
-    var text: String = "{\n  \"name\": \"PocketKit\",\n  \"platform\": \"macOS\",\n  \"features\": [\"QR Code\", \"Unit Converter\", \"Developer Tools\"]\n}" {
+    var inputText: String = "{\n  \"name\": \"PocketKit\",\n  \"platform\": \"macOS\",\n  \"features\": [\"QR Code\", \"Unit Converter\", \"Developer Tools\"]\n}" {
         didSet {
             calculateStats()
         }
     }
+    var outputText: String = ""
 
     var stats: TextStatistics = .empty
     var alertMessage: String?
@@ -23,17 +24,17 @@ final class TextToolViewModel {
     }
 
     func calculateStats() {
-        let chars = text.count
-        let charsNoSpaces = text.filter { !$0.isWhitespace }.count
+        let chars = inputText.count
+        let charsNoSpaces = inputText.filter { !$0.isWhitespace }.count
 
         // Word count
-        let words = text.split { $0.isWhitespace || $0.isPunctuation }.count
+        let words = inputText.split { $0.isWhitespace || $0.isPunctuation }.count
 
         // Line count
-        let lines = text.isEmpty ? 0 : text.components(separatedBy: .newlines).count
+        let lines = inputText.isEmpty ? 0 : inputText.components(separatedBy: .newlines).count
 
         // Byte count
-        let bytes = text.utf8.count
+        let bytes = inputText.utf8.count
 
         stats = TextStatistics(
             characterCount: chars,
@@ -45,15 +46,15 @@ final class TextToolViewModel {
     }
 
     func encodeBase64() {
-        guard let data = text.data(using: .utf8) else {
+        guard let data = inputText.data(using: .utf8) else {
             showError("Failed to encode text to UTF-8.")
             return
         }
-        text = data.base64EncodedString(options: .lineLength64Characters)
+        outputText = data.base64EncodedString(options: .lineLength64Characters)
     }
 
     func decodeBase64() {
-        let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleaned = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let data = Data(base64Encoded: cleaned, options: .ignoreUnknownCharacters) else {
             showError("Invalid Base64 string.")
             return
@@ -62,11 +63,11 @@ final class TextToolViewModel {
             showError("Decoded data is not valid UTF-8 string.")
             return
         }
-        text = decoded
+        outputText = decoded
     }
 
     func formatJSON() {
-        guard let data = text.data(using: .utf8) else {
+        guard let data = inputText.data(using: .utf8) else {
             showError("Invalid text encoding.")
             return
         }
@@ -75,7 +76,7 @@ final class TextToolViewModel {
             let jsonObject = try JSONSerialization.jsonObject(with: data, options: [])
             let prettyData = try JSONSerialization.data(withJSONObject: jsonObject, options: [.prettyPrinted, .sortedKeys])
             if let prettyString = String(data: prettyData, encoding: .utf8) {
-                text = prettyString
+                outputText = prettyString
             }
         } catch {
             showError("JSON Parsing Error: \(error.localizedDescription)")
@@ -83,7 +84,7 @@ final class TextToolViewModel {
     }
 
     func minifyJSON() {
-        guard let data = text.data(using: .utf8) else {
+        guard let data = inputText.data(using: .utf8) else {
             showError("Invalid text encoding.")
             return
         }
@@ -92,19 +93,35 @@ final class TextToolViewModel {
             let jsonObject = try JSONSerialization.jsonObject(with: data, options: [])
             let compactData = try JSONSerialization.data(withJSONObject: jsonObject, options: [.sortedKeys])
             if let compactString = String(data: compactData, encoding: .utf8) {
-                text = compactString
+                outputText = compactString
             }
         } catch {
             showError("JSON Parsing Error: \(error.localizedDescription)")
         }
     }
 
+    func urlEncode() {
+        if let encoded = inputText.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
+            outputText = encoded
+        } else {
+            showError("Failed to URL encode.")
+        }
+    }
+
+    func urlDecode() {
+        if let decoded = inputText.removingPercentEncoding {
+            outputText = decoded
+        } else {
+            showError("Failed to URL decode.")
+        }
+    }
+
     func validateJSON() -> (isValid: Bool, message: String) {
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        guard !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return (false, "Text is empty")
         }
 
-        guard let data = text.data(using: .utf8) else {
+        guard let data = inputText.data(using: .utf8) else {
             return (false, "Cannot convert text to UTF-8")
         }
 
@@ -116,18 +133,19 @@ final class TextToolViewModel {
         }
     }
 
-    func copyToClipboard() {
-        PasteboardHelper.copy(text: text)
+    func copyOutputToClipboard() {
+        PasteboardHelper.copy(text: outputText)
     }
 
     func pasteFromClipboard() {
         if let string = NSPasteboard.general.string(forType: .string) {
-            text = string
+            inputText = string
         }
     }
 
     func clear() {
-        text = ""
+        inputText = ""
+        outputText = ""
     }
 
     private func showError(_ message: String) {

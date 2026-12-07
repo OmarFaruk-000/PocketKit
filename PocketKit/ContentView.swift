@@ -52,6 +52,11 @@ struct ContentView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(minWidth: 720, minHeight: 520)
+        .background {
+            Button("") { selectedTool = .qrCode }.keyboardShortcut("1", modifiers: .command).opacity(0)
+            Button("") { selectedTool = .unitConverter }.keyboardShortcut("2", modifiers: .command).opacity(0)
+            Button("") { selectedTool = .textTools }.keyboardShortcut("3", modifiers: .command).opacity(0)
+        }
     }
 }
 

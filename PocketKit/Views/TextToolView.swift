@@ -5,121 +5,168 @@
 
 import SwiftUI
 
+enum DeveloperTool: String, CaseIterable, Identifiable {
+    case json = "JSON Formatter"
+    case base64 = "Base64 Encode/Decode"
+    case url = "URL Encode/Decode"
+
+    var id: String { rawValue }
+}
+
 struct TextToolView: View {
     @State private var viewModel = TextToolViewModel()
-    @State private var copied: Bool = false
+    @State private var selectedTool: DeveloperTool = .json
     @State private var validationStatus: (isValid: Bool, message: String)?
 
     var body: some View {
         VStack(spacing: 0) {
             // Header / Toolbar
-            HStack {
-                Text("Text & Developer Tools")
-                    .font(.title2)
-                    .fontWeight(.bold)
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Text("Developer Tools")
+                        .font(.title2)
+                        .fontWeight(.bold)
 
-                Spacer()
+                    Spacer()
 
-                // Quick Action Bar
-                HStack(spacing: 8) {
-                    Button(action: {
-                        viewModel.copyToClipboard()
-                        copied = true
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
-                    }) {
-                        HStack(spacing: 4) {
-                            Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                            Text(copied ? "Copied!" : "Copy")
+                    HStack(spacing: 8) {
+                        Button(action: viewModel.pasteFromClipboard) {
+                            Label("Paste Input", systemImage: "doc.on.clipboard")
+                        }
+                        Button(action: viewModel.clear) {
+                            Label("Clear", systemImage: "trash")
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+
+                HStack {
+                    Picker("", selection: $selectedTool) {
+                        ForEach(DeveloperTool.allCases) { tool in
+                            Text(tool.rawValue).tag(tool)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+
+                    Spacer()
+
+                    // Contextual Buttons based on tool
+                    Group {
+                        switch selectedTool {
+                        case .json:
+                            HStack(spacing: 8) {
+                                Button("Format", action: viewModel.formatJSON)
+                                Button("Minify", action: viewModel.minifyJSON)
+                                Button("Validate") {
+                                    withAnimation {
+                                        validationStatus = viewModel.validateJSON()
+                                    }
+                                }
+                            }
+                        case .base64:
+                            HStack(spacing: 8) {
+                                Button("Encode", action: viewModel.encodeBase64)
+                                Button("Decode", action: viewModel.decodeBase64)
+                            }
+                        case .url:
+                            HStack(spacing: 8) {
+                                Button("Encode", action: viewModel.urlEncode)
+                                Button("Decode", action: viewModel.urlDecode)
+                            }
                         }
                     }
                     .buttonStyle(.borderedProminent)
-
-                    Button(action: viewModel.pasteFromClipboard) {
-                        Label("Paste", systemImage: "doc.on.clipboard")
-                    }
-                    .buttonStyle(.bordered)
-
-                    Button(action: viewModel.clear) {
-                        Label("Clear", systemImage: "trash")
-                    }
-                    .buttonStyle(.bordered)
+                    .controlSize(.small)
                 }
             }
             .padding()
+            .background(Color(nsColor: .windowBackgroundColor))
 
             Divider()
 
-            // Statistics Bar
-            HStack(spacing: 24) {
-                StatBadge(label: "Words", value: "\(viewModel.stats.wordCount)")
-                StatBadge(label: "Characters", value: "\(viewModel.stats.characterCount)")
-                StatBadge(label: "Chars (no space)", value: "\(viewModel.stats.characterCountWithoutSpaces)")
-                StatBadge(label: "Lines", value: "\(viewModel.stats.lineCount)")
-                StatBadge(label: "Bytes", value: "\(viewModel.stats.byteCount)")
-                Spacer()
-            }
-            .padding(.horizontal)
-            .padding(.vertical, 8)
-            .background(Color(nsColor: .controlBackgroundColor))
-
-            Divider()
-
-            // Tools Bar
-            HStack(spacing: 12) {
-                Menu("JSON") {
-                    Button("Format / Pretty Print", action: viewModel.formatJSON)
-                    Button("Minify / Compact", action: viewModel.minifyJSON)
-                    Button("Validate JSON") {
-                        let res = viewModel.validateJSON()
-                        validationStatus = res
-                    }
-                }
-                .menuStyle(.borderedButton)
-
-                Menu("Base64") {
-                    Button("Encode to Base64", action: viewModel.encodeBase64)
-                    Button("Decode from Base64", action: viewModel.decodeBase64)
-                }
-                .menuStyle(.borderedButton)
-
-                if let status = validationStatus {
-                    HStack(spacing: 4) {
-                        Image(systemName: status.isValid ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                            .foregroundColor(status.isValid ? .green : .red)
-                        Text(status.message)
-                            .font(.caption)
-                            .lineLimit(1)
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(status.isValid ? Color.green.opacity(0.1) : Color.red.opacity(0.1))
-                    .cornerRadius(6)
-
+            // Live JSON Banner
+            if selectedTool == .json, let status = validationStatus {
+                HStack {
+                    Image(systemName: status.isValid ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                        .foregroundColor(status.isValid ? .green : .red)
+                    Text(status.message)
+                        .font(.caption)
+                        .fontWeight(.medium)
+                    Spacer()
                     Button(action: { validationStatus = nil }) {
-                        Image(systemName: "xmark.circle")
+                        Image(systemName: "xmark.circle.fill")
                             .foregroundColor(.secondary)
                     }
                     .buttonStyle(.plain)
                 }
-
-                Spacer()
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(status.isValid ? Color.green.opacity(0.1) : Color.red.opacity(0.1))
+                .transition(.move(edge: .top).combined(with: .opacity))
             }
-            .padding(.horizontal)
-            .padding(.vertical, 8)
 
-            Divider()
+            HSplitView {
+                // Input Section
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack {
+                        Text("INPUT")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundColor(.secondary)
+                        Spacer()
+                        Text("\(viewModel.stats.characterCount) chars")
+                            .font(.system(size: 10))
+                            .foregroundColor(.secondary)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 4)
+                    .background(Color.primary.opacity(0.03))
 
-            // Editor
-            TextEditor(text: $viewModel.text)
-                .font(.system(.body, design: .monospaced))
-                .padding(8)
-                .scrollContentBackground(.hidden)
-                .background(Color(nsColor: .textBackgroundColor))
+                    TextEditor(text: $viewModel.inputText)
+                        .font(.system(.body, design: .monospaced))
+                        .scrollContentBackground(.hidden)
+                        .padding(8)
+                        .background(Color(nsColor: .textBackgroundColor))
+                }
+                .frame(minWidth: 200)
+
+                // Output Section
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack {
+                        Text("OUTPUT")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundColor(.secondary)
+                        Spacer()
+
+                        if !viewModel.outputText.isEmpty {
+                            CopyButton(textToCopy: viewModel.outputText, imageToCopy: nil, label: "Copy Output")
+                                .controlSize(.small)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 4)
+                    .background(Color.primary.opacity(0.03))
+
+                    TextEditor(text: .constant(viewModel.outputText))
+                        .font(.system(.body, design: .monospaced))
+                        .scrollContentBackground(.hidden)
+                        .padding(8)
+                        .background(Color(nsColor: .controlBackgroundColor))
+                        .disabled(false) // Allow selection but not editing
+                }
+                .frame(minWidth: 200)
+            }
         }
         .alert("Error", isPresented: $viewModel.showAlert) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(viewModel.alertMessage ?? "An unknown error occurred.")
+        }
+        .onChange(of: viewModel.inputText) {
+            if selectedTool == .json {
+                validationStatus = nil // Reset status on change
+            }
         }
     }
 }
