@@ -11,9 +11,43 @@ import UniformTypeIdentifiers
 
 @Observable
 final class QRCodeViewModel {
+    var selectedType: QRType = .urlText {
+        didSet { generateQRCode() }
+    }
+
+    // URL / Text
     var inputText: String = "https://apple.com" {
         didSet { generateQRCode() }
     }
+
+    // Wi-Fi
+    var wifiSSID: String = "" {
+        didSet { generateQRCode() }
+    }
+    var wifiPassword: String = "" {
+        didSet { generateQRCode() }
+    }
+    var wifiEncryption: String = "WPA" {
+        didSet { generateQRCode() }
+    }
+    var wifiIsHidden: Bool = false {
+        didSet { generateQRCode() }
+    }
+
+    // vCard
+    var contactName: String = "" {
+        didSet { generateQRCode() }
+    }
+    var contactPhone: String = "" {
+        didSet { generateQRCode() }
+    }
+    var contactEmail: String = "" {
+        didSet { generateQRCode() }
+    }
+    var contactWebsite: String = "" {
+        didSet { generateQRCode() }
+    }
+
     var foregroundColor: Color = .black {
         didSet { generateQRCode() }
     }
@@ -29,18 +63,40 @@ final class QRCodeViewModel {
     private(set) var pngData: Data?
     private let context = CIContext()
 
+    var payload: String {
+        switch selectedType {
+        case .urlText:
+            return inputText
+        case .wifi:
+            // WIFI:T:WPA;S:SSID;P:PASSWORD;H:true;;
+            let encryption = wifiEncryption == "None" ? "nopass" : wifiEncryption
+            return "WIFI:T:\(encryption);S:\(wifiSSID);P:\(wifiPassword);H:\(wifiIsHidden ? "true" : "false");;"
+        case .vcard:
+            return """
+            BEGIN:VCARD
+            VERSION:3.0
+            FN:\(contactName)
+            TEL:\(contactPhone)
+            EMAIL:\(contactEmail)
+            URL:\(contactWebsite)
+            END:VCARD
+            """
+        }
+    }
+
     init() {
         generateQRCode()
     }
 
     func generateQRCode() {
-        guard !inputText.isEmpty else {
+        let currentPayload = payload
+        guard !currentPayload.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             qrImage = nil
             pngData = nil
             return
         }
 
-        let data = Data(inputText.utf8)
+        let data = Data(currentPayload.utf8)
         let filter = CIFilter.qrCodeGenerator()
         filter.setValue(data, forKey: "inputMessage")
         filter.setValue(correctionLevel.rawValue, forKey: "inputCorrectionLevel")

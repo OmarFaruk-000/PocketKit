@@ -23,6 +23,17 @@ final class TextToolViewModel {
         calculateStats()
     }
 
+    func loadSample(for tool: DeveloperTool) {
+        switch tool {
+        case .json:
+            inputText = "{\n  \"app\": \"PocketKit\",\n  \"version\": \"1.0.0\",\n  \"active\": true,\n  \"features\": [\n    \"QR Studio\",\n    \"Unit Converter\",\n    \"Dev Tools\"\n  ]\n}"
+        case .base64:
+            inputText = "PocketKit is an amazing macOS utility suite."
+        case .url:
+            inputText = "https://github.com/maruf/PocketKit?ref=claudecode&mode=pro"
+        }
+    }
+
     func calculateStats() {
         let chars = inputText.count
         let charsNoSpaces = inputText.filter { !$0.isWhitespace }.count

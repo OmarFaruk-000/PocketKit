@@ -35,6 +35,8 @@ final class UnitConverterViewModel {
         }
     }
 
+    var allConversions: [ConvertedValue] = []
+
     private var isUpdatingSource: Bool = false
     private var isUpdatingTarget: Bool = false
 
@@ -74,6 +76,8 @@ final class UnitConverterViewModel {
     }
 
     func convertFromSource() {
+        updateAllConversions()
+
         guard let value = Double(fromValueString.replacingOccurrences(of: ",", with: ".")) else {
             isUpdatingTarget = true
             toValueString = ""
@@ -103,6 +107,22 @@ final class UnitConverterViewModel {
         isUpdatingSource = true
         fromValueString = formatValue(converted.value)
         isUpdatingSource = false
+
+        updateAllConversions()
+    }
+
+    private func updateAllConversions() {
+        guard let value = Double(fromValueString.replacingOccurrences(of: ",", with: ".")) else {
+            allConversions = []
+            return
+        }
+
+        let sourceMeasurement = Measurement(value: value, unit: fromUnit.unit)
+
+        allConversions = currentUnits.map { namedUnit in
+            let converted = sourceMeasurement.converted(to: namedUnit.unit)
+            return ConvertedValue(name: namedUnit.name, value: formatValue(converted.value))
+        }
     }
 
     private func formatValue(_ value: Double) -> String {

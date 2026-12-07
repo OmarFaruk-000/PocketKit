@@ -28,34 +28,110 @@ struct ContentView: View {
 
     var body: some View {
         NavigationSplitView {
-            List(ToolSection.allCases, selection: $selectedTool) { tool in
-                NavigationLink(value: tool) {
-                    Label(tool.rawValue, systemImage: tool.icon)
+            VStack(alignment: .leading, spacing: 0) {
+                // Refined App Header
+                AppHeaderView()
+                    .padding(.horizontal, 16)
+                    .padding(.top, 20)
+                    .padding(.bottom, 24)
+
+                List(selection: $selectedTool) {
+                    Section {
+                        ForEach(ToolSection.allCases) { tool in
+                            NavigationLink(value: tool) {
+                                Label {
+                                    Text(tool.rawValue)
+                                        .fontWeight(.medium)
+                                } icon: {
+                                    Image(systemName: tool.icon)
+                                        .symbolRenderingMode(.hierarchical)
+                                }
+                            }
+                            .help("⌘\(tool.shortcutNumber)")
+                        }
+                    } header: {
+                        Text("UTILITIES")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundColor(.secondary)
+                    }
                 }
+                .listStyle(.sidebar)
             }
-            .navigationTitle("PocketKit")
-            .listStyle(.sidebar)
-            .frame(minWidth: 200)
+            .frame(minWidth: 220)
         } detail: {
-            Group {
-                switch selectedTool {
-                case .qrCode:
-                    QRCodeStudioView()
-                case .unitConverter:
-                    UnitConverterView()
-                case .textTools:
-                    TextToolView()
-                case .none:
-                    ContentUnavailableView("Select a Tool", systemImage: "macwindow.badge.plus")
-                }
+            if let selectedTool {
+                selectedToolView(selectedTool)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .toolbar {
+                        // Global Toolbar placeholder - will be populated by child views
+                    }
+            } else {
+                ContentUnavailableView("Select a Tool", systemImage: "macwindow.badge.plus")
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(minWidth: 720, minHeight: 520)
+        .frame(minWidth: 850, minHeight: 600)
         .background {
-            Button("") { selectedTool = .qrCode }.keyboardShortcut("1", modifiers: .command).opacity(0)
-            Button("") { selectedTool = .unitConverter }.keyboardShortcut("2", modifiers: .command).opacity(0)
-            Button("") { selectedTool = .textTools }.keyboardShortcut("3", modifiers: .command).opacity(0)
+            // Invisible buttons for keyboard shortcuts
+            Group {
+                Button("") { selectedTool = .qrCode }.keyboardShortcut("1", modifiers: .command)
+                Button("") { selectedTool = .unitConverter }.keyboardShortcut("2", modifiers: .command)
+                Button("") { selectedTool = .textTools }.keyboardShortcut("3", modifiers: .command)
+            }
+            .opacity(0)
+        }
+    }
+
+    @ViewBuilder
+    private func selectedToolView(_ tool: ToolSection) -> some View {
+        switch tool {
+        case .qrCode:
+            QRCodeStudioView()
+        case .unitConverter:
+            UnitConverterView()
+        case .textTools:
+            TextToolView()
+        }
+    }
+}
+
+struct AppHeaderView: View {
+    var body: some View {
+        HStack(spacing: 12) {
+            // Gradient Squircle Badge
+            ZStack {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [.accentColor, .accentColor.opacity(0.8)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .frame(width: 36, height: 36)
+                    .shadow(color: .accentColor.opacity(0.3), radius: 4, x: 0, y: 2)
+
+                Image(systemName: "square.grid.2x2.fill")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundColor(.white)
+            }
+
+            VStack(alignment: .leading, spacing: 0) {
+                Text("PocketKit")
+                    .font(.system(size: 16, weight: .bold))
+                Text("Offline Utility Suite")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundColor(.secondary)
+            }
+        }
+    }
+}
+
+extension ToolSection {
+    var shortcutNumber: String {
+        switch self {
+        case .qrCode: return "1"
+        case .unitConverter: return "2"
+        case .textTools: return "3"
         }
     }
 }

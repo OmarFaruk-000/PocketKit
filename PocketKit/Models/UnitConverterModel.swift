@@ -86,3 +86,9 @@ struct ConversionRecord: Identifiable, Codable, Equatable {
     let toUnit: String
     let timestamp: Date
 }
+
+struct ConvertedValue: Identifiable {
+    var id: String { name }
+    let name: String
+    let value: String
+}
