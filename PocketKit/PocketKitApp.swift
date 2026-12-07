@@ -13,7 +13,9 @@ struct PocketKitApp: App {
         WindowGroup {
             ContentView()
         }
+        .windowStyle(.titleBar)
+        .windowToolbarStyle(.unified(showsTitle: false))
         .windowResizability(.contentMinSize)
-        .defaultSize(width: 850, height: 600)
+        .defaultSize(width: 900, height: 650)
     }
 }

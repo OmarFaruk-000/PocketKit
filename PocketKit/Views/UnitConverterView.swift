@@ -14,122 +14,101 @@ struct UnitConverterView: View {
     var body: some View {
         HSplitView {
             // Main Converter Section
-            ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
-                    Text("Smart Unit Converter")
-                        .font(.title2)
-                        .fontWeight(.bold)
-
-                    // Category selector
-                    Picker("", selection: $viewModel.selectedCategory) {
-                        ForEach(UnitCategory.allCases) { category in
-                            Label(category.rawValue, systemImage: category.icon).tag(category)
-                        }
+            VStack(spacing: 0) {
+                // Category Picker in Header
+                Picker("", selection: $viewModel.selectedCategory) {
+                    ForEach(UnitCategory.allCases) { category in
+                        Label(category.rawValue, systemImage: category.icon).tag(category)
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
+                }
+                .pickerStyle(.segmented)
+                .padding()
+                .background(Color(nsColor: .windowBackgroundColor))
 
-                    // Converter Cards
-                    VStack(spacing: 12) {
-                        // Source Card
-                        VStack(alignment: .leading, spacing: 12) {
+                Divider()
+
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 24) {
+                        // Hero Input Card
+                        VStack(alignment: .leading, spacing: 16) {
                             HStack {
-                                Text("From")
-                                    .font(.subheadline)
-                                    .fontWeight(.medium)
-                                    .foregroundColor(.secondary)
+                                Text("Convert From")
+                                    .font(.headline)
                                 Spacer()
                                 Picker("", selection: $viewModel.fromUnitIndex) {
                                     ForEach(0..<viewModel.currentUnits.count, id: \.self) { index in
                                         Text(viewModel.currentUnits[index].name).tag(index)
                                     }
                                 }
-                                .labelsHidden()
                                 .controlSize(.small)
                             }
 
                             HStack {
                                 TextField("0.0", text: $viewModel.fromValueString)
-                                    .font(.system(size: 28, weight: .bold, design: .monospaced))
-                                    .monospacedDigit()
+                                    .font(.system(size: 36, weight: .bold, design: .monospaced))
                                     .textFieldStyle(.plain)
+                                    .monospacedDigit()
 
-                                CopyButton(textToCopy: viewModel.fromValueString, imageToCopy: nil)
-                                    .buttonStyle(.plain)
-                            }
-                        }
-                        .elevatedCardStyle()
-
-                        // Swap Button
-                        Button(action: {
-                            withAnimation(.spring(response: 0.4, dampingFraction: 0.6)) {
-                                swapRotation += 180
-                                viewModel.swapUnits()
-                            }
-                        }) {
-                            Image(systemName: "arrow.up.arrow.down.circle.fill")
-                                .font(.system(size: 28))
-                                .foregroundColor(.accentColor)
-                                .rotationEffect(.degrees(swapRotation))
-                        }
-                        .buttonStyle(.plain)
-                        .padding(.vertical, -10)
-                        .zIndex(1)
-
-                        // Target Card
-                        VStack(alignment: .leading, spacing: 12) {
-                            HStack {
-                                Text("To")
-                                    .font(.subheadline)
-                                    .fontWeight(.medium)
-                                    .foregroundColor(.secondary)
-                                Spacer()
-                                Picker("", selection: $viewModel.toUnitIndex) {
-                                    ForEach(0..<viewModel.currentUnits.count, id: \.self) { index in
-                                        Text(viewModel.currentUnits[index].name).tag(index)
+                                Button(action: {
+                                    withAnimation(.spring(response: 0.4, dampingFraction: 0.6)) {
+                                        swapRotation += 180
+                                        viewModel.swapUnits()
                                     }
+                                }) {
+                                    Image(systemName: "arrow.left.arrow.right.circle.fill")
+                                        .font(.title)
+                                        .rotationEffect(.degrees(swapRotation))
                                 }
-                                .labelsHidden()
-                                .controlSize(.small)
+                                .buttonStyle(.plain)
+                                .foregroundColor(.accentColor)
                             }
 
                             HStack {
-                                TextField("0.0", text: $viewModel.toValueString)
-                                    .font(.system(size: 28, weight: .bold, design: .monospaced))
-                                    .monospacedDigit()
-                                    .textFieldStyle(.plain)
+                                Button(action: recordConversion) {
+                                    Label("Save to History", systemImage: "clock.arrow.circlepath")
+                                }
+                                .buttonStyle(.bordered)
+                                .disabled(viewModel.fromValueString.isEmpty)
 
-                                CopyButton(textToCopy: viewModel.toValueString, imageToCopy: nil)
-                                    .buttonStyle(.plain)
+                                Spacer()
+
+                                CopyButton(textToCopy: viewModel.fromValueString, imageToCopy: nil, label: "Copy")
+                                    .controlSize(.small)
+                                    .fixedSize()
                             }
                         }
-                        .elevatedCardStyle()
-                    }
+                        .padding(20)
+                        .background(Color(nsColor: .controlBackgroundColor))
+                        .cornerRadius(14)
+                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.primary.opacity(0.1), lineWidth: 1))
 
-                    // Add to History Button
-                    Button(action: recordConversion) {
-                        Label("Save to History", systemImage: "clock.arrow.circlepath")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-                    .disabled(viewModel.fromValueString.isEmpty || viewModel.toValueString.isEmpty)
+                        // Live Equivalent Grid
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("Equivalent Values")
+                                .font(.headline)
+                                .foregroundColor(.secondary)
 
-                    Spacer()
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 160))], spacing: 12) {
+                                ForEach(viewModel.allConversions) { conversion in
+                                    UnitResultCard(conversion: conversion)
+                                }
+                            }
+                        }
+                    }
+                    .padding()
                 }
-                .padding()
             }
-            .frame(minWidth: 350, maxWidth: .infinity, maxHeight: .infinity)
+            .frame(minWidth: 450, maxWidth: .infinity, maxHeight: .infinity)
 
             // History Sidebar
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
-                    Text("Recent Conversions")
+                    Text("Recent")
                         .font(.headline)
                     Spacer()
                     if !history.isEmpty {
                         Button(action: clearHistory) {
-                            Text("Clear All")
+                            Image(systemName: "trash")
                                 .font(.caption)
                                 .foregroundColor(.red)
                         }
@@ -140,7 +119,7 @@ struct UnitConverterView: View {
                 if history.isEmpty {
                     VStack {
                         Spacer()
-                        ContentUnavailableView("No History", systemImage: "clock", description: Text("Conversions you save will appear here."))
+                        ContentUnavailableView("No History", systemImage: "clock", description: Text("Saved conversions appear here."))
                         Spacer()
                     }
                 } else {
@@ -155,7 +134,7 @@ struct UnitConverterView: View {
                 }
             }
             .padding()
-            .frame(minWidth: 280, maxWidth: 350, maxHeight: .infinity)
+            .frame(minWidth: 250, maxWidth: 300, maxHeight: .infinity)
             .background(Color(nsColor: .windowBackgroundColor))
         }
         .onAppear(perform: loadHistory)
@@ -196,68 +175,68 @@ struct UnitConverterView: View {
 struct HistoryRow: View {
     let item: ConversionRecord
     let onDelete: () -> Void
-    @State private var isHovering = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
+        HStack {
+            VStack(alignment: .leading) {
+                Text("\(item.fromValue) \(item.fromUnit) → \(item.toValue) \(item.toUnit)")
+                    .font(.system(.caption, design: .monospaced))
                 Text(item.category)
-                    .font(.caption2)
-                    .fontWeight(.bold)
-                    .foregroundColor(.secondary)
-                Spacer()
-                Text(item.timestamp, style: .time)
-                    .font(.caption2)
+                    .font(.system(size: 9))
                     .foregroundColor(.secondary)
             }
-
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 4) {
-                        Text("\(item.fromValue) \(item.fromUnit)")
-                            .font(.system(.subheadline, design: .monospaced))
-                        Image(systemName: "arrow.right")
-                            .font(.caption2)
-                            .foregroundColor(.secondary)
-                        Text("\(item.toValue) \(item.toUnit)")
-                            .font(.system(.subheadline, design: .monospaced))
-                            .fontWeight(.semibold)
-                    }
-                }
-
-                Spacer()
-
-                if isHovering {
-                    Button(action: onDelete) {
-                        Image(systemName: "trash")
-                            .foregroundColor(.red)
-                            .font(.caption)
-                    }
-                    .buttonStyle(.plain)
-                    .transition(.opacity)
-                }
+            Spacer()
+            Button(action: onDelete) {
+                Image(systemName: "xmark.circle.fill")
+                    .foregroundColor(.secondary)
             }
+            .buttonStyle(.plain)
+        }
+        .padding(.vertical, 4)
+    }
+}
 
-            HStack {
-                Button(action: {
-                    PasteboardHelper.copy(text: "\(item.fromValue) \(item.fromUnit) = \(item.toValue) \(item.toUnit)")
-                }) {
-                    Label("Copy Result", systemImage: "doc.on.doc")
+struct UnitResultCard: View {
+    let conversion: ConvertedValue
+    @State private var showCopied = false
+
+    var body: some View {
+        Button(action: {
+            PasteboardHelper.copy(text: conversion.value)
+            withAnimation {
+                showCopied = true
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                withAnimation { showCopied = false }
+            }
+        }) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(conversion.name)
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+
+                HStack {
+                    Text(conversion.value)
+                        .font(.system(.body, design: .monospaced))
+                        .fontWeight(.semibold)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.5)
+
+                    Spacer()
+
+                    Image(systemName: showCopied ? "checkmark" : "doc.on.doc")
                         .font(.caption2)
+                        .foregroundColor(showCopied ? .green : .secondary)
                 }
-                .buttonStyle(.borderless)
             }
-            .padding(.top, 2)
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(nsColor: .controlBackgroundColor))
+            .cornerRadius(8)
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.primary.opacity(0.05), lineWidth: 1))
         }
-        .padding(.vertical, 6)
-        .padding(.horizontal, 8)
-        .background(isHovering ? Color.primary.opacity(0.03) : Color.clear)
-        .cornerRadius(6)
-        .onHover { hovering in
-            withAnimation(.easeInOut(duration: 0.1)) {
-                isHovering = hovering
-            }
-        }
+        .buttonStyle(.plain)
     }
 }
 

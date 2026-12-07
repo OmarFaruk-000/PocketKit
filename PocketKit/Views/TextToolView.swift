@@ -4,6 +4,7 @@
 //
 
 import SwiftUI
+import AppKit
 
 enum DeveloperTool: String, CaseIterable, Identifiable {
     case json = "JSON Formatter"
@@ -19,109 +20,37 @@ struct TextToolView: View {
     @State private var validationStatus: (isValid: Bool, message: String)?
 
     var body: some View {
-        VStack(spacing: 0) {
-            // Header / Toolbar
-            VStack(alignment: .leading, spacing: 14) {
+        HSplitView {
+            // Input Section
+            VStack(alignment: .leading, spacing: 0) {
                 HStack {
-                    Text("Developer Tools")
-                        .font(.title2)
-                        .fontWeight(.bold)
-
+                    Text("INPUT")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundColor(.secondary)
                     Spacer()
-
-                    HStack(spacing: 8) {
-                        Button(action: viewModel.pasteFromClipboard) {
-                            Label("Paste Input", systemImage: "doc.on.clipboard")
-                        }
-                        Button(action: viewModel.clear) {
-                            Label("Clear", systemImage: "trash")
-                        }
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                }
-
-                HStack {
-                    Picker("", selection: $selectedTool) {
-                        ForEach(DeveloperTool.allCases) { tool in
-                            Text(tool.rawValue).tag(tool)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-
-                    Spacer()
-
-                    // Contextual Buttons based on tool
-                    Group {
-                        switch selectedTool {
-                        case .json:
-                            HStack(spacing: 8) {
-                                Button("Format", action: viewModel.formatJSON)
-                                Button("Minify", action: viewModel.minifyJSON)
-                                Button("Validate") {
-                                    withAnimation {
-                                        validationStatus = viewModel.validateJSON()
-                                    }
-                                }
-                            }
-                        case .base64:
-                            HStack(spacing: 8) {
-                                Button("Encode", action: viewModel.encodeBase64)
-                                Button("Decode", action: viewModel.decodeBase64)
-                            }
-                        case .url:
-                            HStack(spacing: 8) {
-                                Button("Encode", action: viewModel.urlEncode)
-                                Button("Decode", action: viewModel.urlDecode)
-                            }
-                        }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                }
-            }
-            .padding()
-            .background(Color(nsColor: .windowBackgroundColor))
-
-            Divider()
-
-            // Live JSON Banner
-            if selectedTool == .json, let status = validationStatus {
-                HStack {
-                    Image(systemName: status.isValid ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                        .foregroundColor(status.isValid ? .green : .red)
-                    Text(status.message)
-                        .font(.caption)
-                        .fontWeight(.medium)
-                    Spacer()
-                    Button(action: { validationStatus = nil }) {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundColor(.secondary)
-                    }
-                    .buttonStyle(.plain)
+                    Text("\(viewModel.stats.characterCount) chars")
+                        .font(.system(size: 10))
+                        .foregroundColor(.secondary)
                 }
                 .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(status.isValid ? Color.green.opacity(0.1) : Color.red.opacity(0.1))
-                .transition(.move(edge: .top).combined(with: .opacity))
-            }
+                .padding(.vertical, 4)
+                .background(Color.primary.opacity(0.03))
+                .frame(maxWidth: .infinity, alignment: .leading)
 
-            HSplitView {
-                // Input Section
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack {
-                        Text("INPUT")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundColor(.secondary)
-                        Spacer()
-                        Text("\(viewModel.stats.characterCount) chars")
-                            .font(.system(size: 10))
-                            .foregroundColor(.secondary)
+                HStack(spacing: 0) {
+                    // Line number gutter
+                    ScrollView(.vertical, showsIndicators: false) {
+                        VStack(alignment: .trailing, spacing: 0) {
+                            ForEach(1...max(1, lineCount), id: \.self) { i in
+                                Text("\(i)")
+                                    .font(.system(.body, design: .monospaced))
+                                    .foregroundColor(.secondary.opacity(0.5))
+                                    .frame(width: 30, height: 20)
+                            }
+                        }
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 4)
-                    .background(Color.primary.opacity(0.03))
+                    .padding(.vertical, 8)
+                    .background(Color.primary.opacity(0.05))
 
                     TextEditor(text: $viewModel.inputText)
                         .font(.system(.body, design: .monospaced))
@@ -129,33 +58,73 @@ struct TextToolView: View {
                         .padding(8)
                         .background(Color(nsColor: .textBackgroundColor))
                 }
-                .frame(minWidth: 200)
+            }
+            .frame(minWidth: 200)
 
-                // Output Section
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack {
-                        Text("OUTPUT")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundColor(.secondary)
-                        Spacer()
+            // Output Section
+            VStack(alignment: .leading, spacing: 0) {
+                HStack {
+                    Text("OUTPUT")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundColor(.secondary)
+                    Spacer()
 
-                        if !viewModel.outputText.isEmpty {
-                            CopyButton(textToCopy: viewModel.outputText, imageToCopy: nil, label: "Copy Output")
-                                .controlSize(.small)
+                    if !viewModel.outputText.isEmpty {
+                        Button(action: {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(viewModel.outputText, forType: .string)
+                        }) {
+                            Label("Copy", systemImage: "doc.on.doc")
                         }
+                        .controlSize(.small)
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 4)
-                    .background(Color.primary.opacity(0.03))
-
-                    TextEditor(text: .constant(viewModel.outputText))
-                        .font(.system(.body, design: .monospaced))
-                        .scrollContentBackground(.hidden)
-                        .padding(8)
-                        .background(Color(nsColor: .controlBackgroundColor))
-                        .disabled(false) // Allow selection but not editing
                 }
-                .frame(minWidth: 200)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 4)
+                .background(Color.primary.opacity(0.03))
+
+                // Syntax highlighted output
+                ScrollView {
+                    Text(highlightJSON(viewModel.outputText))
+                        .font(.system(.body, design: .monospaced))
+                        .padding(8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .background(Color(nsColor: .controlBackgroundColor))
+            }
+            .frame(minWidth: 200)
+        }
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Picker("Tool", selection: $selectedTool) {
+                    ForEach(DeveloperTool.allCases) { tool in
+                        Text(tool.rawValue).tag(tool)
+                    }
+                }
+                .pickerStyle(.segmented)
+            }
+
+            ToolbarItemGroup(placement: .secondaryAction) {
+                Button("Load Sample") {
+                    viewModel.inputText = "{\n  \"name\": \"PocketKit\",\n  \"version\": 1.0\n}"
+                }
+                Button(action: viewModel.pasteFromClipboard) {
+                    Image(systemName: "doc.on.clipboard")
+                }
+                Button(action: viewModel.clear) {
+                    Image(systemName: "trash")
+                }
+            }
+
+            ToolbarItem(placement: .status) {
+                if selectedTool == .json, let status = validationStatus {
+                    Text(status.message)
+                        .font(.caption)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Capsule().fill(status.isValid ? Color.green.opacity(0.2) : Color.red.opacity(0.2)))
+                        .foregroundColor(status.isValid ? .green : .red)
+                }
             }
         }
         .alert("Error", isPresented: $viewModel.showAlert) {
@@ -165,9 +134,26 @@ struct TextToolView: View {
         }
         .onChange(of: viewModel.inputText) {
             if selectedTool == .json {
-                validationStatus = nil // Reset status on change
+                validationStatus = nil
             }
         }
+    }
+
+    private var lineCount: Int {
+        viewModel.inputText.isEmpty ? 1 : viewModel.inputText.components(separatedBy: .newlines).count
+    }
+
+    private func highlightJSON(_ text: String) -> AttributedString {
+        var attributedString = AttributedString(text)
+        let nsRange = NSRange(text.startIndex..., in: text)
+        let regex = try? NSRegularExpression(pattern: "\"[^\"]+\":")
+
+        if let match = regex?.firstMatch(in: text, range: nsRange) {
+            if let range = Range(match.range, in: attributedString) {
+                attributedString[range].foregroundColor = .blue
+            }
+        }
+        return attributedString
     }
 }
 
