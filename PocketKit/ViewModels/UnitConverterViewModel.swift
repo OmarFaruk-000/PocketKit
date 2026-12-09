@@ -2,6 +2,8 @@
 //  UnitConverterViewModel.swift
 //  PocketKit
 //
+//  Created by Md. Omar Faruk on 12/9/26.
+//
 
 import SwiftUI
 
@@ -11,6 +13,10 @@ final class UnitConverterViewModel {
         didSet {
             resetUnits()
         }
+    }
+
+    var filterText: String = "" {
+        didSet { updateAllConversions() }
     }
 
     var fromUnitIndex: Int = 0 {
@@ -37,11 +43,17 @@ final class UnitConverterViewModel {
 
     var allConversions: [ConvertedValue] = []
 
+    // NEW: Digital Storage Mode
+    var digitalStorageMode: DigitalStorageMode = .siDecimal
+
+    // NEW: Decimal Precision
+    var decimalPrecision: Int = 2
+
     private var isUpdatingSource: Bool = false
     private var isUpdatingTarget: Bool = false
 
     var currentUnits: [NamedDimension] {
-        selectedCategory.units
+        selectedCategory.units(mode: digitalStorageMode)
     }
 
     var fromUnit: NamedDimension {
@@ -85,11 +97,10 @@ final class UnitConverterViewModel {
             return
         }
 
-        let sourceMeasurement = Measurement(value: value, unit: fromUnit.unit)
-        let converted = sourceMeasurement.converted(to: toUnit.unit)
+        let result = UnitConversionService.shared.convert(value: value, from: fromUnit.unit, to: toUnit.unit)
 
         isUpdatingTarget = true
-        toValueString = formatValue(converted.value)
+        toValueString = formatValue(result)
         isUpdatingTarget = false
     }
 
@@ -101,11 +112,10 @@ final class UnitConverterViewModel {
             return
         }
 
-        let targetMeasurement = Measurement(value: value, unit: toUnit.unit)
-        let converted = targetMeasurement.converted(to: fromUnit.unit)
+        let result = UnitConversionService.shared.convert(value: value, from: toUnit.unit, to: fromUnit.unit)
 
         isUpdatingSource = true
-        fromValueString = formatValue(converted.value)
+        fromValueString = formatValue(result)
         isUpdatingSource = false
 
         updateAllConversions()
@@ -117,11 +127,9 @@ final class UnitConverterViewModel {
             return
         }
 
-        let sourceMeasurement = Measurement(value: value, unit: fromUnit.unit)
-
         allConversions = currentUnits.map { namedUnit in
-            let converted = sourceMeasurement.converted(to: namedUnit.unit)
-            return ConvertedValue(name: namedUnit.name, value: formatValue(converted.value))
+            let result = UnitConversionService.shared.convert(value: value, from: fromUnit.unit, to: namedUnit.unit)
+            return ConvertedValue(name: namedUnit.name, value: formatValue(result))
         }
     }
 
@@ -130,7 +138,7 @@ final class UnitConverterViewModel {
             return ""
         }
         let formatter = NumberFormatter()
-        formatter.maximumFractionDigits = 6
+        formatter.maximumFractionDigits = decimalPrecision
         formatter.minimumFractionDigits = 0
         formatter.numberStyle = .decimal
         return formatter.string(from: NSNumber(value: value)) ?? "\(value)"

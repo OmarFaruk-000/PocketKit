@@ -7,134 +7,142 @@ import SwiftUI
 
 struct UnitConverterView: View {
     @State private var viewModel = UnitConverterViewModel()
-    @AppStorage("conversion_history_data") private var historyData: Data = Data()
+    @State private var filterText: String = ""
     @State private var history: [ConversionRecord] = []
-    @State private var swapRotation: Double = 0
+    private let historyService = HistoryStorageService.shared
 
     var body: some View {
-        HSplitView {
+        HStack(spacing: 0) {
             // Main Converter Section
             VStack(spacing: 0) {
-                // Category Picker in Header
-                Picker("", selection: $viewModel.selectedCategory) {
-                    ForEach(UnitCategory.allCases) { category in
-                        Label(category.rawValue, systemImage: category.icon).tag(category)
+                // Top Control Bar
+                HStack {
+                    Picker("", selection: $viewModel.selectedCategory) {
+                        ForEach(UnitCategory.allCases) { category in
+                            Text(category.rawValue).tag(category)
+                        }
                     }
+                    .pickerStyle(.segmented)
+
+                    TextField("Filter units...", text: $filterText)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 150)
                 }
-                .pickerStyle(.segmented)
                 .padding()
                 .background(Color(nsColor: .windowBackgroundColor))
 
-                Divider()
-
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 24) {
-                        // Hero Input Card
-                        VStack(alignment: .leading, spacing: 16) {
+                    VStack(spacing: 20) {
+                        // Hero Source Input Card
+                        VStack(spacing: 16) {
                             HStack {
-                                Text("Convert From")
-                                    .font(.headline)
+                                Text("CONVERT FROM")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+
+                                if viewModel.selectedCategory == .digitalStorage {
+                                    Picker("", selection: $viewModel.digitalStorageMode) {
+                                        Text("SI (1000)").tag(DigitalStorageMode.siDecimal)
+                                        Text("IEC (1024)").tag(DigitalStorageMode.binaryIEC)
+                                    }
+                                    .pickerStyle(.segmented)
+                                    .frame(width: 120)
+                                }
+
                                 Spacer()
+
                                 Picker("", selection: $viewModel.fromUnitIndex) {
                                     ForEach(0..<viewModel.currentUnits.count, id: \.self) { index in
                                         Text(viewModel.currentUnits[index].name).tag(index)
                                     }
                                 }
-                                .controlSize(.small)
+                                .frame(width: 150)
                             }
 
                             HStack {
                                 TextField("0.0", text: $viewModel.fromValueString)
-                                    .font(.system(size: 36, weight: .bold, design: .monospaced))
-                                    .textFieldStyle(.plain)
+                                    .font(.system(size: 36, weight: .bold, design: .rounded))
                                     .monospacedDigit()
+                                    .textFieldStyle(.plain)
 
-                                Button(action: {
-                                    withAnimation(.spring(response: 0.4, dampingFraction: 0.6)) {
-                                        swapRotation += 180
-                                        viewModel.swapUnits()
-                                    }
-                                }) {
-                                    Image(systemName: "arrow.left.arrow.right.circle.fill")
-                                        .font(.title)
-                                        .rotationEffect(.degrees(swapRotation))
+                                Button(action: { viewModel.fromValueString = "0" }) {
+                                    Image(systemName: "xmark.circle.fill")
                                 }
                                 .buttonStyle(.plain)
-                                .foregroundColor(.accentColor)
+
+                                Button(action: { PasteboardHelper.copy(text: viewModel.fromValueString) }) {
+                                    Image(systemName: "doc.on.doc")
+                                }
+                                .buttonStyle(.plain)
                             }
 
                             HStack {
-                                Button(action: recordConversion) {
-                                    Label("Save to History", systemImage: "clock.arrow.circlepath")
+                                HStack(spacing: 8) {
+                                    ForEach([1, 5, 10, 100, 1024], id: \.self) { val in
+                                        Button("\(val)") { viewModel.fromValueString = "\(val)" }
+                                            .buttonStyle(.bordered)
+                                    }
                                 }
-                                .buttonStyle(.bordered)
-                                .disabled(viewModel.fromValueString.isEmpty)
 
                                 Spacer()
 
-                                CopyButton(textToCopy: viewModel.fromValueString, imageToCopy: nil, label: "Copy")
-                                    .controlSize(.small)
-                                    .fixedSize()
+                                Picker("Precision", selection: $viewModel.decimalPrecision) {
+                                    ForEach([2, 4, 6, 8], id: \.self) { prec in
+                                        Text("\(prec)").tag(prec)
+                                    }
+                                }
+                                .pickerStyle(.segmented)
+                                .frame(width: 120)
+
+                                Button("Save to History", systemImage: "clock.arrow.circlepath") {
+                                    recordConversion()
+                                }
+                                .buttonStyle(.borderedProminent)
                             }
                         }
                         .padding(20)
                         .background(Color(nsColor: .controlBackgroundColor))
-                        .cornerRadius(14)
-                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.primary.opacity(0.1), lineWidth: 1))
+                        .cornerRadius(12)
+                        .padding(.horizontal)
 
-                        // Live Equivalent Grid
-                        VStack(alignment: .leading, spacing: 12) {
-                            Text("Equivalent Values")
-                                .font(.headline)
-                                .foregroundColor(.secondary)
-
-                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 160))], spacing: 12) {
-                                ForEach(viewModel.allConversions) { conversion in
-                                    UnitResultCard(conversion: conversion)
-                                }
+                        // Equivalent Unit Cards
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 220, maximum: 290), spacing: 14)], spacing: 14) {
+                            ForEach(viewModel.allConversions.filter { filterText.isEmpty || $0.name.localizedCaseInsensitiveContains(filterText) }) { conversion in
+                                UnitResultCard(conversion: conversion)
                             }
                         }
+                        .padding(.horizontal)
                     }
-                    .padding()
+                    .padding(.vertical)
                 }
             }
-            .frame(minWidth: 450, maxWidth: .infinity, maxHeight: .infinity)
+
+            Divider()
 
             // History Sidebar
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Text("Recent")
-                        .font(.headline)
-                    Spacer()
-                    if !history.isEmpty {
-                        Button(action: clearHistory) {
-                            Image(systemName: "trash")
-                                .font(.caption)
-                                .foregroundColor(.red)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
+            VStack(alignment: .leading) {
+                Text("Recent")
+                    .font(.headline)
+                    .padding()
 
-                if history.isEmpty {
-                    VStack {
-                        Spacer()
-                        ContentUnavailableView("No History", systemImage: "clock", description: Text("Saved conversions appear here."))
-                        Spacer()
+                List(history) { item in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("\(item.fromValue) \(item.fromUnit) → \(item.toValue) \(item.toUnit)")
+                            .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                        Text(item.category)
+                            .font(.system(size: 9))
+                            .foregroundColor(.secondary)
                     }
-                } else {
-                    List {
-                        ForEach(history) { item in
-                            HistoryRow(item: item) {
-                                deleteHistoryItem(item)
-                            }
+                    .padding(.vertical, 4)
+                    .swipeActions {
+                        Button(role: .destructive, action: { deleteHistoryItem(item) }) {
+                            Label("Delete", systemImage: "trash")
                         }
                     }
-                    .listStyle(.inset)
                 }
+                .listStyle(.sidebar)
             }
-            .padding()
-            .frame(minWidth: 250, maxWidth: 300, maxHeight: .infinity)
+            .frame(width: 270)
             .background(Color(nsColor: .windowBackgroundColor))
         }
         .onAppear(perform: loadHistory)
@@ -143,56 +151,16 @@ struct UnitConverterView: View {
     private func recordConversion() {
         guard let record = viewModel.makeRecord() else { return }
         history.insert(record, at: 0)
-        if history.count > 30 {
-            history = Array(history.prefix(30))
-        }
-        saveHistory()
+        historyService.saveHistory(history)
     }
 
     private func deleteHistoryItem(_ item: ConversionRecord) {
         history.removeAll(where: { $0.id == item.id })
-        saveHistory()
-    }
-
-    private func saveHistory() {
-        if let encoded = try? JSONEncoder().encode(history) {
-            historyData = encoded
-        }
+        historyService.saveHistory(history)
     }
 
     private func loadHistory() {
-        if let decoded = try? JSONDecoder().decode([ConversionRecord].self, from: historyData) {
-            history = decoded
-        }
-    }
-
-    private func clearHistory() {
-        history.removeAll()
-        historyData = Data()
-    }
-}
-
-struct HistoryRow: View {
-    let item: ConversionRecord
-    let onDelete: () -> Void
-
-    var body: some View {
-        HStack {
-            VStack(alignment: .leading) {
-                Text("\(item.fromValue) \(item.fromUnit) → \(item.toValue) \(item.toUnit)")
-                    .font(.system(.caption, design: .monospaced))
-                Text(item.category)
-                    .font(.system(size: 9))
-                    .foregroundColor(.secondary)
-            }
-            Spacer()
-            Button(action: onDelete) {
-                Image(systemName: "xmark.circle.fill")
-                    .foregroundColor(.secondary)
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(.vertical, 4)
+        history = historyService.loadHistory()
     }
 }
 
@@ -201,45 +169,38 @@ struct UnitResultCard: View {
     @State private var showCopied = false
 
     var body: some View {
-        Button(action: {
-            PasteboardHelper.copy(text: conversion.value)
-            withAnimation {
-                showCopied = true
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-                withAnimation { showCopied = false }
-            }
-        }) {
-            VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
                 Text(conversion.name)
-                    .font(.system(size: 10, weight: .bold))
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundColor(.secondary)
-                    .lineLimit(1)
-
-                HStack {
-                    Text(conversion.value)
-                        .font(.system(.body, design: .monospaced))
-                        .fontWeight(.semibold)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.5)
-
-                    Spacer()
-
-                    Image(systemName: showCopied ? "checkmark" : "doc.on.doc")
-                        .font(.caption2)
-                        .foregroundColor(showCopied ? .green : .secondary)
-                }
+                Spacer()
+                Text(conversion.name.prefix(3).uppercased()) // Fake abbreviation
+                    .font(.system(size: 10, weight: .bold))
+                    .padding(4)
+                    .background(Color.secondary.opacity(0.1))
+                    .cornerRadius(4)
             }
-            .padding(10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(nsColor: .controlBackgroundColor))
-            .cornerRadius(8)
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.primary.opacity(0.05), lineWidth: 1))
-        }
-        .buttonStyle(.plain)
-    }
-}
 
-#Preview {
-    UnitConverterView()
+            Text(conversion.value)
+                .font(.system(size: 22, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.65)
+
+            HStack {
+                Text("1 = ...") // Placeholder for footer reference
+                    .font(.system(size: 11))
+                    .foregroundColor(Color(.tertiaryLabelColor))
+                Spacer()
+                Button("Use") { /* switch to input */ }
+                    .buttonStyle(.plain)
+                    .font(.caption2)
+            }
+        }
+        .padding(16)
+        .background(Color(nsColor: .controlBackgroundColor))
+        .cornerRadius(10)
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.primary.opacity(0.05)))
+    }
 }

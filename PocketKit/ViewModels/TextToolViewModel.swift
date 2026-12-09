@@ -2,6 +2,8 @@
 //  TextToolViewModel.swift
 //  PocketKit
 //
+//  Created by Md. Omar Faruk on 12/9/26.
+//
 
 import SwiftUI
 import AppKit
@@ -19,6 +21,14 @@ final class TextToolViewModel {
     var alertMessage: String?
     var showAlert: Bool = false
 
+    // JSON Validation
+    var validationStatus: (isValid: Bool, message: String, line: Int?, column: Int?) = (true, "", nil, nil)
+
+    // Debounce timer for JSON validation
+    private var validationTask: Task<Void, Never>?
+
+    private let service = DeveloperToolService.shared
+
     init() {
         calculateStats()
     }
@@ -32,6 +42,8 @@ final class TextToolViewModel {
         case .url:
             inputText = "https://github.com/maruf/PocketKit?ref=claudecode&mode=pro"
         }
+        // Auto-run the operation for the loaded sample
+        executeAction(for: tool)
     }
 
     func calculateStats() {
@@ -56,92 +68,138 @@ final class TextToolViewModel {
         )
     }
 
-    func encodeBase64() {
-        guard let data = inputText.data(using: .utf8) else {
-            showError("Failed to encode text to UTF-8.")
-            return
+    func executeAction(for tool: DeveloperTool) {
+        switch tool {
+        case .json:
+            formatJSON()
+        case .base64:
+            encodeBase64()
+        case .url:
+            urlEncode()
         }
-        outputText = data.base64EncodedString(options: .lineLength64Characters)
-    }
-
-    func decodeBase64() {
-        let cleaned = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let data = Data(base64Encoded: cleaned, options: .ignoreUnknownCharacters) else {
-            showError("Invalid Base64 string.")
-            return
-        }
-        guard let decoded = String(data: data, encoding: .utf8) else {
-            showError("Decoded data is not valid UTF-8 string.")
-            return
-        }
-        outputText = decoded
     }
 
     func formatJSON() {
-        guard let data = inputText.data(using: .utf8) else {
-            showError("Invalid text encoding.")
-            return
-        }
+        outputText = ""
+        validationTask?.cancel()
 
-        do {
-            let jsonObject = try JSONSerialization.jsonObject(with: data, options: [])
-            let prettyData = try JSONSerialization.data(withJSONObject: jsonObject, options: [.prettyPrinted, .sortedKeys])
-            if let prettyString = String(data: prettyData, encoding: .utf8) {
-                outputText = prettyString
+        Task.detached { [weak self, input = self.inputText] in
+            do {
+                guard let service = self?.service else { return }
+                let result = try service.formatJSON(input)
+                await MainActor.run {
+                    self?.outputText = result
+                    self?.validationStatus = (true, "Valid JSON", nil, nil)
+                }
+            } catch let error as NSError {
+                await MainActor.run {
+                    self?.outputText = ""
+                    if let location = self?.service.getErrorLocation(in: input, error: error) {
+                        self?.validationStatus = (false, error.localizedDescription, location.line, location.column)
+                    } else {
+                        self?.validationStatus = (false, error.localizedDescription, nil, nil)
+                    }
+                }
             }
-        } catch {
-            showError("JSON Parsing Error: \(error.localizedDescription)")
         }
     }
 
     func minifyJSON() {
-        guard let data = inputText.data(using: .utf8) else {
-            showError("Invalid text encoding.")
-            return
-        }
+        outputText = ""
+        validationTask?.cancel()
 
-        do {
-            let jsonObject = try JSONSerialization.jsonObject(with: data, options: [])
-            let compactData = try JSONSerialization.data(withJSONObject: jsonObject, options: [.sortedKeys])
-            if let compactString = String(data: compactData, encoding: .utf8) {
-                outputText = compactString
+        Task.detached { [weak self, input = self.inputText] in
+            do {
+                guard let service = self?.service else { return }
+                let result = try service.minifyJSON(input)
+                await MainActor.run {
+                    self?.outputText = result
+                    self?.validationStatus = (true, "Valid JSON", nil, nil)
+                }
+            } catch let error as NSError {
+                await MainActor.run {
+                    self?.outputText = ""
+                    if let location = self?.service.getErrorLocation(in: input, error: error) {
+                        self?.validationStatus = (false, error.localizedDescription, location.line, location.column)
+                    } else {
+                        self?.validationStatus = (false, error.localizedDescription, nil, nil)
+                    }
+                }
             }
-        } catch {
-            showError("JSON Parsing Error: \(error.localizedDescription)")
+        }
+    }
+
+    func validateJSON() {
+        validationTask?.cancel()
+        validationTask = Task.detached { [weak self, input = self.inputText] in
+            guard let service = self?.service else { return }
+            let (isValid, message) = service.validateJSON(input)
+
+            var line: Int? = nil
+            var column: Int? = nil
+            if !isValid, let data = input.data(using: .utf8) {
+                do {
+                    _ = try JSONSerialization.jsonObject(with: data, options: [])
+                } catch let error as NSError {
+                    if let location = service.getErrorLocation(in: input, error: error) {
+                        line = location.line
+                        column = location.column
+                    }
+                }
+            }
+
+            await MainActor.run {
+                self?.validationStatus = (isValid, message, line, column)
+            }
+        }
+    }
+
+    func debouncedValidate() {
+        validationTask?.cancel()
+        validationTask = Task.detached { [weak self, input = self.inputText] in
+            guard let service = self?.service else { return }
+            try? await Task.sleep(nanoseconds: 500_000_000) // 500ms debounce
+            guard !Task.isCancelled else { return }
+
+            let (isValid, message) = service.validateJSON(input)
+
+            var line: Int? = nil
+            var column: Int? = nil
+            if !isValid, let data = input.data(using: .utf8) {
+                do {
+                    _ = try JSONSerialization.jsonObject(with: data, options: [])
+                } catch let error as NSError {
+                    if let location = service.getErrorLocation(in: input, error: error) {
+                        line = location.line
+                        column = location.column
+                    }
+                }
+            }
+
+            await MainActor.run {
+                self?.validationStatus = (isValid, message, line, column)
+            }
+        }
+    }
+
+    func encodeBase64() {
+        outputText = service.encodeBase64(inputText) ?? ""
+    }
+
+    func decodeBase64() {
+        if let result = service.decodeBase64(inputText) {
+            outputText = result
+        } else {
+            showError("Invalid Base64 string.")
         }
     }
 
     func urlEncode() {
-        if let encoded = inputText.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
-            outputText = encoded
-        } else {
-            showError("Failed to URL encode.")
-        }
+        outputText = service.urlEncode(inputText) ?? ""
     }
 
     func urlDecode() {
-        if let decoded = inputText.removingPercentEncoding {
-            outputText = decoded
-        } else {
-            showError("Failed to URL decode.")
-        }
-    }
-
-    func validateJSON() -> (isValid: Bool, message: String) {
-        guard !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            return (false, "Text is empty")
-        }
-
-        guard let data = inputText.data(using: .utf8) else {
-            return (false, "Cannot convert text to UTF-8")
-        }
-
-        do {
-            _ = try JSONSerialization.jsonObject(with: data, options: [])
-            return (true, "Valid JSON structure")
-        } catch {
-            return (false, error.localizedDescription)
-        }
+        outputText = service.urlDecode(inputText) ?? ""
     }
 
     func copyOutputToClipboard() {
