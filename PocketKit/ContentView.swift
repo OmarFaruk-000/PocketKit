@@ -118,7 +118,7 @@ struct AppHeaderView: View {
             VStack(alignment: .leading, spacing: 0) {
                 Text("PocketKit")
                     .font(.system(size: 16, weight: .bold))
-                Text("Offline Utility Suite")
+                Text("Zero Dependencies • Offline")
                     .font(.system(size: 10, weight: .medium))
                     .foregroundColor(.secondary)
             }

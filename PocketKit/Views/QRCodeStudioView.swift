@@ -4,215 +4,225 @@
 //
 
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct QRCodeStudioView: View {
     @State private var viewModel = QRCodeViewModel()
     @State private var exportSize: CGFloat = 1024
 
     var body: some View {
-        VStack(spacing: 0) {
-            // Top Mode Selector
-            Picker("", selection: $viewModel.selectedType) {
-                ForEach(QRType.allCases) { type in
-                    Label(type.rawValue, systemImage: type.icon).tag(type)
-                }
-            }
-            .pickerStyle(.segmented)
-            .padding()
-            .background(Color(nsColor: .windowBackgroundColor))
+        HStack(spacing: 0) {
+            // Left Configuration Column
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    // Header & Mode Switcher
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack {
+                            Text("QR Code Studio")
+                                .font(.system(size: 20, weight: .bold, design: .rounded))
+                            Spacer()
+                            Button("Sample") {
+                                viewModel.applySample()
+                            }
+                            .controlSize(.small)
+                        }
 
-            Divider()
+                        Picker("", selection: $viewModel.selectedType) {
+                            ForEach(QRType.allCases) { type in
+                                Text(type.rawValue).tag(type)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.top, 16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
-            HStack(spacing: 0) {
-                // Configuration controls
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 20) {
-                        // Dynamic Content Card based on Mode
-                        VStack(alignment: .leading, spacing: 12) {
-                            Label("Content", systemImage: "pencil.and.outline")
-                                .font(.headline)
+                    // Dynamic Input Card
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Content")
+                            .font(.headline)
+                            .padding(.horizontal, 18)
 
-                            switch viewModel.selectedType {
-                            case .urlText:
-                                TextField("Enter text or URL", text: $viewModel.inputText, axis: .vertical)
-                                    .lineLimit(3...6)
+                        switch viewModel.selectedType {
+                        case .urlText:
+                            VStack(spacing: 8) {
+                                TextEditor(text: $viewModel.inputText)
+                                    .frame(height: 96)
                                     .textFieldStyle(.plain)
                                     .padding(8)
                                     .background(Color(nsColor: .textBackgroundColor))
                                     .cornerRadius(8)
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 8)
-                                            .stroke(Color.primary.opacity(0.1), lineWidth: 1)
-                                    )
 
-                            case .wifi:
-                                VStack(spacing: 10) {
-                                    TextField("Network Name (SSID)", text: $viewModel.wifiSSID)
-                                    SecureField("Password", text: $viewModel.wifiPassword)
-
-                                    HStack {
-                                        Picker("Encryption", selection: $viewModel.wifiEncryption) {
-                                            Text("WPA/WPA2").tag("WPA/WPA2")
-                                            Text("WEP").tag("WEP")
-                                            Text("None").tag("None")
+                                HStack {
+                                    Button("Clear") { viewModel.inputText = "" }
+                                    Spacer()
+                                    Button("Paste") {
+                                        if let clipboard = NSPasteboard.general.string(forType: .string) {
+                                            viewModel.inputText = clipboard
                                         }
-                                        Toggle("Hidden", isOn: $viewModel.wifiIsHidden)
-                                            .toggleStyle(.checkbox)
                                     }
                                 }
-                                .textFieldStyle(.roundedBorder)
+                            }
+                            .padding(.horizontal, 18)
 
-                            case .vcard:
-                                VStack(spacing: 10) {
-                                    TextField("Full Name", text: $viewModel.contactName)
-                                    TextField("Phone", text: $viewModel.contactPhone)
-                                    TextField("Email", text: $viewModel.contactEmail)
-                                    TextField("Website", text: $viewModel.contactWebsite)
+                        case .wifi:
+                            VStack(spacing: 8) {
+                                TextField("Network Name (SSID)", text: $viewModel.wifiSSID)
+                                SecureField("Password", text: $viewModel.wifiPassword)
+                                Picker("Security", selection: $viewModel.wifiEncryption) {
+                                    ForEach(QRType.wifi.encryptionOptions, id: \.self) { Text($0).tag($0) }
                                 }
-                                .textFieldStyle(.roundedBorder)
+                                Toggle("Hidden Network", isOn: $viewModel.wifiIsHidden)
                             }
-                        }
-                        .macOSCardStyle()
+                            .textFieldStyle(.roundedBorder)
+                            .padding(.horizontal, 18)
 
-                        // Customization Card
-                        VStack(alignment: .leading, spacing: 16) {
-                            Label("Appearance", systemImage: "paintpalette")
-                                .font(.headline)
-
-                            HStack {
-                                VStack(alignment: .leading) {
-                                    Text("Foreground").font(.caption).foregroundColor(.secondary)
-                                    ColorPicker("", selection: $viewModel.foregroundColor).labelsHidden()
-                                }
-                                Spacer()
-                                VStack(alignment: .leading) {
-                                    Text("Background").font(.caption).foregroundColor(.secondary)
-                                    ColorPicker("", selection: $viewModel.backgroundColor).labelsHidden()
-                                }
+                        case .vcard:
+                            VStack(spacing: 8) {
+                                TextField("Full Name", text: $viewModel.contactName)
+                                TextField("Organization", text: .constant("")) // Needs ViewModel update
+                                TextField("Phone", text: $viewModel.contactPhone)
+                                TextField("Email", text: $viewModel.contactEmail)
+                                TextField("Website", text: $viewModel.contactWebsite)
                             }
-
-                            Divider()
-
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text("Error Correction")
-                                    .font(.subheadline)
-                                    .foregroundColor(.secondary)
-                                Picker("", selection: $viewModel.correctionLevel) {
-                                    ForEach(QRCorrectionLevel.allCases) { level in
-                                        Text(level.label).tag(level)
-                                    }
-                                }
-                                .labelsHidden()
-                                .pickerStyle(.menu)
-                            }
-                        }
-                        .macOSCardStyle()
-
-                        // Export Settings Card
-                        VStack(alignment: .leading, spacing: 12) {
-                            Label("Export Size", systemImage: "arrow.up.left.and.arrow.down.right")
-                                .font(.headline)
-
-                            Picker("", selection: $exportSize) {
-                                Text("512 px").tag(CGFloat(512))
-                                Text("1024 px").tag(CGFloat(1024))
-                                Text("2048 px").tag(CGFloat(2048))
-                            }
-                            .pickerStyle(.segmented)
-                            .labelsHidden()
-                            .onChange(of: exportSize) { oldValue, newValue in
-                                viewModel.outputDimension = newValue
-                                viewModel.generateQRCode()
-                            }
-                        }
-                        .macOSCardStyle()
-                    }
-                    .padding()
-                }
-                .frame(minWidth: 320, maxWidth: 400)
-
-                Divider()
-
-                // Preview Area
-                VStack(spacing: 24) {
-                    Spacer()
-
-                    ZStack {
-                        // Dot Grid Background
-                        Canvas { context, size in
-                            let dotSize: CGFloat = 2
-                            let spacing: CGFloat = 20
-                            for x in stride(from: 0, through: size.width, by: spacing) {
-                                for y in stride(from: 0, through: size.height, by: spacing) {
-                                    context.fill(Path(ellipseIn: CGRect(x: x, y: y, width: dotSize, height: dotSize)), with: .color(.primary.opacity(0.05)))
-                                }
-                            }
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                        if let qrImage = viewModel.qrImage {
-                            VStack(spacing: 16) {
-                                Image(nsImage: qrImage)
-                                    .interpolation(.none)
-                                    .resizable()
-                                    .scaledToFit()
-                                    .frame(maxWidth: 300, maxHeight: 300)
-                                    .padding(32)
-                                    .background(Color.white)
-                                    .cornerRadius(14)
-                                    .shadow(color: .black.opacity(0.15), radius: 20, x: 0, y: 10)
-
-                                Text(viewModel.selectedType.rawValue)
-                                    .font(.system(size: 10, weight: .bold))
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 4)
-                                    .background(.secondary.opacity(0.1))
-                                    .cornerRadius(4)
-                            }
-                        } else {
-                            ContentUnavailableView("No Content", systemImage: "qrcode", description: Text("Configure settings to generate a QR code"))
+                            .textFieldStyle(.roundedBorder)
+                            .padding(.horizontal, 18)
                         }
                     }
 
-                    Spacer()
+                    // Appearance Card
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Appearance & Branding")
+                            .font(.headline)
+                            .padding(.horizontal, 18)
 
-                    // Actions Card
-                    if viewModel.qrImage != nil {
-                        VStack(spacing: 12) {
-                            CopyButton(textToCopy: nil, imageToCopy: viewModel.qrImage, label: "Copy Image")
-                                .buttonStyle(.borderedProminent)
-                                .controlSize(.large)
+                        HStack {
+                            ColorPicker("Foreground", selection: $viewModel.foregroundColor)
+                            Spacer()
+                            ColorPicker("Background", selection: $viewModel.backgroundColor)
+                        }
+                        .padding(.horizontal, 18)
 
-                            HStack(spacing: 12) {
+                        // Color Presets (2x2 Grid)
+                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                            ForEach(QRPreset.presets) { preset in
                                 Button(action: {
-                                    viewModel.exportPNG()
+                                    viewModel.foregroundColor = preset.foreground
+                                    viewModel.backgroundColor = preset.background
                                 }) {
-                                    Label("Save PNG...", systemImage: "square.and.arrow.down")
-                                        .frame(maxWidth: .infinity)
-                                }
-                                .buttonStyle(.bordered)
-                                .controlSize(.large)
-
-                                if let pngData = viewModel.pngData {
-                                    ShareLink(
-                                        item: pngData,
-                                        preview: SharePreview("QR Code", image: Image(nsImage: viewModel.qrImage ?? NSImage()))
-                                    ) {
-                                        Label("Share", systemImage: "square.and.arrow.up")
-                                            .frame(maxWidth: .infinity)
+                                    HStack {
+                                        Rectangle().fill(preset.foreground).frame(width: 16, height: 16)
+                                        Text(preset.name).font(.caption)
                                     }
-                                    .buttonStyle(.bordered)
-                                    .controlSize(.large)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(8)
+                                    .background(Color(nsColor: .controlBackgroundColor))
+                                    .cornerRadius(6)
                                 }
+                                .buttonStyle(.plain)
                             }
                         }
-                        .padding()
-                        .frame(maxWidth: 400)
+                        .padding(.horizontal, 18)
+
+                        // Quiet Zone
+                        VStack(alignment: .leading) {
+                            Text("Quiet Zone (Margin): \(viewModel.margin, specifier: "%.0f")")
+                                .font(.caption)
+                            Slider(value: $viewModel.margin, in: 0...4, step: 1)
+                        }
+                        .padding(.horizontal, 18)
+
+                        // Logo
+                        HStack {
+                            Text("Logo")
+                            Spacer()
+                            if let logo = viewModel.logo {
+                                Text("Selected").font(.caption).foregroundColor(.secondary)
+                                Button("Remove") { viewModel.removeLogo() }.controlSize(.small)
+                            } else {
+                                Button("Choose Logo...") { viewModel.selectLogo() }.controlSize(.small)
+                            }
+                        }
+                        .padding(.horizontal, 18)
+
+                        // Correction Level
+                        VStack(alignment: .leading) {
+                            Text("Error Correction")
+                                .font(.caption)
+                            Picker("", selection: $viewModel.correctionLevel) {
+                                ForEach(QRCorrectionLevel.allCases) { Text($0.label).tag($0) }
+                            }
+                            .disabled(viewModel.logo != nil)
+                        }
+                        .padding(.horizontal, 18)
+                    }
+
+                    // Export Resolution Card
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Export Resolution")
+                            .font(.headline)
+                            .padding(.horizontal, 18)
+
+                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                            ForEach([512, 1024, 2048, 4096], id: \.self) { size in
+                                Button("\(size) px") {
+                                    exportSize = CGFloat(size)
+                                    viewModel.outputDimension = CGFloat(size)
+                                    viewModel.generateQRCode()
+                                }
+                                .controlSize(.regular)
+                            }
+                        }
+                        .padding(.horizontal, 18)
                     }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color(nsColor: .controlBackgroundColor).opacity(0.5))
+                .padding(.vertical, 16)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .frame(minWidth: 370, idealWidth: 410, maxWidth: 450)
+
+            Divider()
+
+            // Right Live Preview Canvas
+            VStack(spacing: 24) {
+                Spacer()
+
+                if let qrImage = viewModel.qrImage {
+                    VStack(spacing: 16) {
+                        Image(nsImage: qrImage)
+                            .interpolation(.none)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(maxWidth: 300, maxHeight: 300)
+                            .padding(24)
+                            .background(Color.white)
+                            .cornerRadius(14)
+                            .shadow(color: .black.opacity(0.1), radius: 10)
+
+                        Text("Scan Ready • High Contrast")
+                            .font(.caption)
+                            .padding(8)
+                            .background(Color.green.opacity(0.1))
+                            .foregroundColor(.green)
+                            .cornerRadius(6)
+                    }
+                } else {
+                    Text("Enter details to generate live QR")
+                        .foregroundColor(.secondary)
+                }
+
+                // Action Buttons
+                HStack {
+                    Button("Copy Image") { viewModel.copyToClipboard() }
+                    Button("Save PNG...") { viewModel.exportPNG() }
+                    Button("Save SVG...") { viewModel.exportSVG() }
+                }
+
+                Spacer()
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color(nsColor: .controlBackgroundColor).opacity(0.3))
         }
     }
 }

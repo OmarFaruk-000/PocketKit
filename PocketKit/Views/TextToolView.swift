@@ -17,7 +17,7 @@ enum DeveloperTool: String, CaseIterable, Identifiable {
 struct TextToolView: View {
     @State private var viewModel = TextToolViewModel()
     @State private var selectedTool: DeveloperTool = .json
-    @State private var validationStatus: (isValid: Bool, message: String)?
+    @State private var showCopied = false
 
     var body: some View {
         HSplitView {
@@ -69,14 +69,35 @@ struct TextToolView: View {
                         .foregroundColor(.secondary)
                     Spacer()
 
+                    // Contextual Buttons
+                    HStack(spacing: 8) {
+                        switch selectedTool {
+                        case .json:
+                            Button("Format") { viewModel.formatJSON() }
+                            Button("Minify") { viewModel.minifyJSON() }
+                            Button("Validate") { viewModel.validateJSON() }
+                        case .base64:
+                            Button("Encode") { viewModel.encodeBase64() }
+                            Button("Decode") { viewModel.decodeBase64() }
+                        case .url:
+                            Button("Encode") { viewModel.urlEncode() }
+                            Button("Decode") { viewModel.urlDecode() }
+                        }
+                    }
+                    .controlSize(.small)
+
                     if !viewModel.outputText.isEmpty {
                         Button(action: {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(viewModel.outputText, forType: .string)
+                            viewModel.copyOutputToClipboard()
+                            withAnimation { showCopied = true }
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                                withAnimation { showCopied = false }
+                            }
                         }) {
-                            Label("Copy", systemImage: "doc.on.doc")
+                            Label(showCopied ? "Copied" : "Copy", systemImage: showCopied ? "checkmark" : "doc.on.doc")
                         }
                         .controlSize(.small)
+                        .foregroundColor(showCopied ? .green : .accentColor)
                     }
                 }
                 .padding(.horizontal, 12)
@@ -106,7 +127,7 @@ struct TextToolView: View {
 
             ToolbarItemGroup(placement: .secondaryAction) {
                 Button("Load Sample") {
-                    viewModel.inputText = "{\n  \"name\": \"PocketKit\",\n  \"version\": 1.0\n}"
+                    viewModel.loadSample(for: selectedTool)
                 }
                 Button(action: viewModel.pasteFromClipboard) {
                     Image(systemName: "doc.on.clipboard")
@@ -117,7 +138,8 @@ struct TextToolView: View {
             }
 
             ToolbarItem(placement: .status) {
-                if selectedTool == .json, let status = validationStatus {
+                if selectedTool == .json {
+                    let status = viewModel.validationStatus
                     Text(status.message)
                         .font(.caption)
                         .padding(.horizontal, 8)
@@ -134,7 +156,7 @@ struct TextToolView: View {
         }
         .onChange(of: viewModel.inputText) {
             if selectedTool == .json {
-                validationStatus = nil
+                // validation is handled by viewModel
             }
         }
     }

@@ -37,6 +37,15 @@ enum QRType: String, CaseIterable, Identifiable {
         case .vcard: return "person.crop.rectangle"
         }
     }
+
+    var encryptionOptions: [String] {
+        switch self {
+        case .wifi:
+            return ["WPA/WPA2", "WPA3", "WEP", "None"]
+        default:
+            return []
+        }
+    }
 }
 
 struct QRPreset: Identifiable {

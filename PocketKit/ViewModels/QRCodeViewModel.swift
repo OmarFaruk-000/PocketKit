@@ -58,19 +58,41 @@ final class QRCodeViewModel {
         didSet { generateQRCode() }
     }
     var outputDimension: CGFloat = 1024
+    var margin: CGFloat = 2 {
+        didSet { generateQRCode() }
+    }
+
+    var logo: NSImage? {
+        didSet { generateQRCode() }
+    }
 
     private(set) var qrImage: NSImage?
     private(set) var pngData: Data?
-    private let context = CIContext()
+    private(set) var svgData: String?
+
+    private var isPayloadValid: Bool {
+        switch selectedType {
+        case .urlText:
+            return !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .wifi:
+            return !wifiSSID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .vcard:
+            return !contactName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+    }
 
     var payload: String {
         switch selectedType {
         case .urlText:
             return inputText
         case .wifi:
-            // WIFI:T:WPA;S:SSID;P:PASSWORD;H:true;;
+            // Escape special characters for SSID/Password: \ , ; :
+            let esc = { (s: String) in s.replacingOccurrences(of: "\\", with: "\\\\")
+                                        .replacingOccurrences(of: ",", with: "\\,")
+                                        .replacingOccurrences(of: ";", with: "\\;")
+                                        .replacingOccurrences(of: ":", with: "\\:") }
             let encryption = wifiEncryption == "None" ? "nopass" : wifiEncryption
-            return "WIFI:T:\(encryption);S:\(wifiSSID);P:\(wifiPassword);H:\(wifiIsHidden ? "true" : "false");;"
+            return "WIFI:T:\(encryption);S:\(esc(wifiSSID));P:\(esc(wifiPassword));H:\(wifiIsHidden ? "true" : "false");;"
         case .vcard:
             return """
             BEGIN:VCARD
@@ -89,50 +111,41 @@ final class QRCodeViewModel {
     }
 
     func generateQRCode() {
-        let currentPayload = payload
-        guard !currentPayload.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        guard isPayloadValid else {
             qrImage = nil
             pngData = nil
+            svgData = nil
             return
         }
 
-        let data = Data(currentPayload.utf8)
-        let filter = CIFilter.qrCodeGenerator()
-        filter.setValue(data, forKey: "inputMessage")
-        filter.setValue(correctionLevel.rawValue, forKey: "inputCorrectionLevel")
+        let result = QRCodeService.shared.generate(
+            payload: payload,
+            correctionLevel: correctionLevel,
+            foregroundColor: foregroundColor,
+            backgroundColor: backgroundColor,
+            dimension: outputDimension,
+            margin: margin,
+            logo: logo
+        )
 
-        guard let outputCIImage = filter.outputImage else {
-            qrImage = nil
-            pngData = nil
-            return
-        }
+        self.qrImage = result.image
+        self.pngData = result.data
+        self.svgData = result.svgString
+    }
 
-        // Colorize using CIFalseColor
-        let colorFilter = CIFilter.falseColor()
-        colorFilter.inputImage = outputCIImage
-        colorFilter.color0 = CIColor(color: NSColor(foregroundColor)) ?? CIColor.black
-        colorFilter.color1 = CIColor(color: NSColor(backgroundColor)) ?? CIColor.white
+    func exportSVG() {
+        guard let svgData else { return }
 
-        guard let coloredImage = colorFilter.outputImage else {
-            qrImage = nil
-            pngData = nil
-            return
-        }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.svg]
+        panel.canCreateDirectories = true
+        panel.isExtensionHidden = false
+        panel.title = "Save QR Code as SVG"
+        panel.nameFieldStringValue = "QRCode.svg"
 
-        // Scale to high-res
-        let extent = coloredImage.extent
-        let scale = outputDimension / extent.width
-        let transformedImage = coloredImage.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-
-        if let cgImage = context.createCGImage(transformedImage, from: transformedImage.extent) {
-            let nsImage = NSImage(cgImage: cgImage, size: NSSize(width: outputDimension, height: outputDimension))
-            self.qrImage = nsImage
-
-            let rep = NSBitmapImageRep(cgImage: cgImage)
-            self.pngData = rep.representation(using: .png, properties: [:])
-        } else {
-            self.qrImage = nil
-            self.pngData = nil
+        panel.begin { response in
+            guard response == .OK, let url = panel.url else { return }
+            try? svgData.write(to: url, atomically: true, encoding: .utf8)
         }
     }
 
@@ -154,6 +167,39 @@ final class QRCodeViewModel {
         panel.begin { response in
             guard response == .OK, let url = panel.url else { return }
             self.saveImage(qrImage, to: url)
+        }
+    }
+
+    func selectLogo() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.png, .jpeg]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+
+        panel.begin { response in
+            guard response == .OK, let url = panel.url else { return }
+            self.logo = NSImage(contentsOf: url)
+        }
+    }
+
+    func removeLogo() {
+        self.logo = nil
+    }
+
+    func applySample() {
+        switch selectedType {
+        case .urlText:
+            inputText = "https://apple.com"
+        case .wifi:
+            wifiSSID = "MyWiFi"
+            wifiPassword = "password123"
+            wifiEncryption = "WPA"
+            wifiIsHidden = false
+        case .vcard:
+            contactName = "John Doe"
+            contactPhone = "123-456-7890"
+            contactEmail = "john.doe@example.com"
+            contactWebsite = "https://example.com"
         }
     }
 
