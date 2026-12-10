@@ -118,15 +118,11 @@ struct QRCodeStudioView: View {
                         .accessibilityLabel("Load sample data")
                     }
 
-                    Picker("", selection: $viewModel.selectedType) {
-                        ForEach(QRType.allCases) { type in
-                            Text(type.rawValue)
-                                .lineLimit(1)
-                                .fixedSize(horizontal: true, vertical: false)
-                                .tag(type)
-                        }
-                    }
-                    .pickerStyle(.segmented)
+                    LiquidGlassSegmentedControl(
+                        selection: $viewModel.selectedType,
+                        items: QRType.allCases,
+                        label: { $0.rawValue }
+                    )
                     .fixedSize(horizontal: true, vertical: false)
                     .accessibilityLabel("QR Code Type")
                 }
