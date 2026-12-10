@@ -1,23 +1,14 @@
 import SwiftUI
 
-/// A reusable segmented control with one persistent sliding glass lens.
+/// A reusable segmented control with 120fps physics-based sliding glass lens.
 ///
 /// Structure, bottom to top:
-/// - `zIndex(0)`: a subtle capsule track plus a single transparent optical
-///   droplet `Capsule`. No `.glassEffect` is used: a hand-built translucent
-///   fill + inner sheen + specular rim renders crystal-clear on any canvas
-///   (no chalky gray/white fill over dark backgrounds).
-/// - `zIndex(1)`: the foreground `HStack` of labels, optically magnified and
-///   brightened as the droplet glides over them.
+/// - `zIndex(0)`: track + a single transparent optical droplet `Capsule` lens.
+///   No `.glassEffect` fill; uses tint + sheen + rim to look like clear glass.
+/// - `zIndex(1)`: the foreground `HStack` of labels. Text is never given a
+///   glass effect, stays razor-sharp, and magnifies based on proximity to the lens.
 ///
-/// Motion is true Liquid Glass droplet physics: a simulation state
-/// (`visualX`, `velocityX`, `visualWidth`, `isAnimating`) runs at 120fps via
-/// `TimelineView`, integrating an under-damped spring toward the target. The
-/// droplet organically stretches along its velocity (spring-filtered — never
-/// raw trackpad velocity, which trembles) and rebounds on release. It pauses
-/// when settled (`|Δ| < 0.15pt` and `|v| < 1.0`) so idle CPU is 0%.
-/// `selection` is committed only on drag end, so the parent view never
-/// rebuilds mid-scrub and the glide stays uninterrupted.
+/// Motion uses a 120fps spring simulation for organic liquid movement.
 struct LiquidGlassSegmentedControl<Item: Hashable & Identifiable>: View {
     @Binding var selection: Item
     let items: [Item]
@@ -27,56 +18,38 @@ struct LiquidGlassSegmentedControl<Item: Hashable & Identifiable>: View {
 
     /// Measured static frame of every segment, keyed by item, in `"glassTrack"` space.
     @State private var segmentFrames: [Item: CGRect] = [:]
-    /// Live cursor x while dragging (`nil` once released; `selection` commits then).
+    /// Cursor x while dragging (`nil` when settled).
     @State private var dragX: CGFloat? = nil
-    /// Spring simulation state (120fps, see `simulationStep`).
+
+    /// Physics state for 120fps spring animation.
     @State private var visualX: CGFloat = 0
     @State private var velocityX: CGFloat = 0
     @State private var visualWidth: CGFloat = 0
-    @State private var isAnimating: Bool = false
-    /// Previous simulation tick, for `dt` computation.
-    @State private var lastTick: Date? = nil
-    /// Whether the lens has been seeded from a measured selection frame yet.
-    @State private var hasSeeded: Bool = false
-
-    private var isDragging: Bool { dragX != nil }
+    @State private var isAnimating = false
+    @State private var lastDate: Date? = nil
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 120.0, paused: !isAnimating)) { context in
-            controlBody(timelineDate: context.date)
-        }
-    }
+            let _ = stepPhysics(now: context.date)
+            ZStack(alignment: .leading) {
+                trackBackground.zIndex(0)
 
-    @ViewBuilder
-    private func controlBody(timelineDate: Date) -> some View {
-        // Step the simulation for this tick (no-op while paused/settled).
-        let _ = simulationStep(now: timelineDate)
-
-        ZStack(alignment: .leading) {
-            // MARK: Background — track + transparent optical droplet (zIndex 0)
-
-            trackBackground
-                .zIndex(0)
-
-            if let frame = segmentFrames[selection] {
-                let targetHeight = frame.height
-                // Organic stretch from the spring-filtered velocity only.
-                let stretch = min(abs(velocityX) / 950.0, 1.0)
                 slidingLens
-                    .frame(width: visualWidth, height: targetHeight)
-                    .offset(x: visualX - visualWidth / 2, y: frame.minY)
-                    .scaleEffect(x: 1.0 + stretch * 0.16, y: 1.0 - stretch * 0.07)
+                    .frame(width: visualWidth, height: 30)
+                    .offset(x: visualX - visualWidth / 2, y: 0)
+                    .scaleEffect(
+                        x: 1.0 + min(abs(velocityX) / 950.0, 1.0) * 0.16,
+                        y: 1.0 - min(abs(velocityX) / 950.0, 1.0) * 0.07
+                    )
                     .zIndex(0)
-            }
 
-            // MARK: Foreground — optically magnified labels (zIndex 1)
-
-            HStack(spacing: 2) {
-                ForEach(items) { item in
-                    segmentLabel(for: item)
+                HStack(spacing: 2) {
+                    ForEach(items) { item in
+                        segmentLabel(for: item)
+                    }
                 }
+                .zIndex(1)
             }
-            .zIndex(1)
         }
         .padding(3)
         .frame(height: 30)
@@ -84,62 +57,54 @@ struct LiquidGlassSegmentedControl<Item: Hashable & Identifiable>: View {
         .coordinateSpace(name: "glassTrack")
         .gesture(trackGesture)
         .accessibilityElement(children: .contain)
-        .onChange(of: selection) { _, _ in
-            // External/keyboard-driven selection change: glide the droplet.
-            isAnimating = true
-        }
+        .onChange(of: selection) { _, _ in isAnimating = true }
     }
 
-    // MARK: - Spring simulation (120fps)
+    // MARK: - Physics Integration (120fps Spring)
 
-    /// Advances the under-damped droplet spring by one tick and returns the
-    /// (ignored) date, so it can run inline during body evaluation.
-    private func simulationStep(now: Date) -> Date {
-        guard isAnimating, let selectionFrame = segmentFrames[selection] else {
-            lastTick = now
+    /// Advances the spring simulation. Called from the `TimelineView` tick.
+    private func stepPhysics(now: Date) -> Date {
+        guard let dt = physicsDelta(now: now) else { return now }
+        guard !items.isEmpty,
+              let first = segmentFrames[items.first!] ?? segmentFrames[selection],
+              let last = segmentFrames[items.last!] ?? segmentFrames[selection]
+        else { return now }
+
+        // If not seeded yet, snap to selection
+        if visualWidth == 0, let sel = segmentFrames[selection] {
+            visualX = sel.midX
+            visualWidth = sel.width
             return now
         }
 
-        // Seed once measurements exist so the first frame is already placed.
-        if !hasSeeded {
-            hasSeeded = true
-            visualX = selectionFrame.midX
-            visualWidth = selectionFrame.width
-            velocityX = 0
-            lastTick = now
-            return now
-        }
-
-        let dt: CGFloat
-        if let lastTick {
-            dt = min(now.timeIntervalSince(lastTick), 1.0 / 30.0)
-        } else {
-            dt = 1.0 / 120.0
-        }
-        lastTick = now
-        guard dt > 0 else { return now }
-
+        // Determine targets
         let desiredX: CGFloat
         let desiredWidth: CGFloat
-        if isDragging, let x = dragX {
-            desiredX = clampedToSegmentCenters(x)
+        let stiffness: CGFloat
+        let damping: CGFloat
+
+        if let dx = dragX {
+            let clampedX = min(max(dx, first.midX), last.midX)
+            desiredX = clampedX
             desiredWidth = interpolatedWidth(atX: visualX)
+            stiffness = 420
+            damping = 29
         } else {
-            desiredX = selectionFrame.midX
-            desiredWidth = selectionFrame.width
+            let selFrame = segmentFrames[selection] ?? first
+            desiredX = selFrame.midX
+            desiredWidth = selFrame.width
+            stiffness = 310
+            damping = 23
         }
 
-        let stiffness: CGFloat = isDragging ? 420 : 310
-        let damping: CGFloat = isDragging ? 29 : 23
+        // Spring integration (semi-implicit Euler)
         let accel = (desiredX - visualX) * stiffness - velocityX * damping
         velocityX += accel * dt
         visualX += velocityX * dt
         visualWidth += (desiredWidth - visualWidth) * min(dt * 24, 1.0)
 
-        // Settled within tolerance and crawling: park the clock (0% idle CPU).
-        if !isDragging,
-           abs(desiredX - visualX) < 0.15,
-           abs(velocityX) < 1.0 {
+        // Settle check (only when not dragging)
+        if dragX == nil && abs(desiredX - visualX) < 0.15 && abs(velocityX) < 1.0 {
             visualX = desiredX
             visualWidth = desiredWidth
             velocityX = 0
@@ -149,163 +114,113 @@ struct LiquidGlassSegmentedControl<Item: Hashable & Identifiable>: View {
         return now
     }
 
-    /// Clamps `x` between the first and last segments' centers.
-    private func clampedToSegmentCenters(_ x: CGFloat) -> CGFloat {
-        guard let first = segmentFrames[items.first!],
-              let last = segmentFrames[items.last!] else { return x }
-        return min(max(x, first.midX), last.midX)
+    private func physicsDelta(now: Date) -> CGFloat? {
+        defer { lastDate = now }
+        guard let last = lastDate else { return 1.0 / 120.0 }
+        let raw = now.timeIntervalSince(last)
+        guard raw > 0 else { return nil }
+        return min(raw, 1.0 / 30.0)
     }
 
-    /// Width linearly interpolated between neighboring segments whose centers
-    /// bracket `x` (exact segment width outside the end centers).
     private func interpolatedWidth(atX x: CGFloat) -> CGFloat {
-        let ordered = items.compactMap { item -> CGRect? in segmentFrames[item] }
-        guard !ordered.isEmpty else { return visualWidth }
-        if x <= ordered.first!.midX { return ordered.first!.width }
-        if x >= ordered.last!.midX { return ordered.last!.width }
-        for index in ordered.indices where index + 1 < ordered.count {
-            let left = ordered[index]
-            let right = ordered[index + 1]
-            if x > left.midX && x < right.midX {
-                let span = max(right.midX - left.midX, 1)
-                let t = (x - left.midX) / span
+        let ordered = items.compactMap { segmentFrames[$0] }
+        guard let l = ordered.first, let r = ordered.last else { return visualWidth }
+        let clampedX = min(max(x, l.midX), r.midX)
+        for i in 0..<ordered.count - 1 {
+            let left = ordered[i], right = ordered[i+1]
+            if clampedX >= left.midX && clampedX <= right.midX {
+                let t = (clampedX - left.midX) / max(right.midX - left.midX, 1)
                 return left.width + (right.width - left.width) * t
             }
         }
         return ordered.last!.width
     }
 
-    /// Nearest segment to `x` by center distance (commit target on release).
-    private func nearestItem(toX x: CGFloat) -> Item? {
-        var best: Item?
-        var bestDistance = CGFloat.greatestFiniteMagnitude
-        for item in items {
-            guard let frame = segmentFrames[item] else { continue }
-            let distance = abs(frame.midX - x)
-            if distance < bestDistance {
-                bestDistance = distance
-                best = item
-            }
-        }
-        return best
-    }
+    // MARK: - Background Layers
 
-    // MARK: - Background layers
-
-    /// Subtle outer track: near-invisible fill + hairline border.
     private var trackBackground: some View {
         Capsule()
             .fill(Color.white.opacity(0.035))
-            .overlay(
-                Capsule().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5)
-            )
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5))
     }
 
-    /// Clear tint for the droplet interior, adaptive to appearance so it
-    /// reads as glass (not fog) on both dark and light canvases.
-    private var lensTint: Color {
-        colorScheme == .dark
-            ? Color.white.opacity(0.07)
-            : Color.white.opacity(0.55)
-    }
-
-    /// The transparent optical droplet: clear tint interior, vertical inner
-    /// sheen, sharp top-lit specular rim, soft depth shadow.
     private var slidingLens: some View {
         Capsule()
-            .fill(lensTint)
-            .overlay(innerSheen)
-            .overlay(specularRim)
+            .fill(colorScheme == .dark ? Color.white.opacity(0.07) : Color.white.opacity(0.55))
+            .overlay(
+                Capsule().fill(LinearGradient(
+                    colors: [Color.white.opacity(0.14), Color.clear, Color.white.opacity(0.04)],
+                    startPoint: .top, endPoint: .bottom
+                ))
+            )
+            .overlay(
+                Capsule().strokeBorder(
+                    LinearGradient(
+                        colors: [Color.white.opacity(0.60), Color.white.opacity(0.12), Color.white.opacity(0.28)],
+                        startPoint: .top, endPoint: .bottom
+                    ),
+                    lineWidth: 0.9
+                )
+            )
             .shadow(color: Color.black.opacity(0.35), radius: 4, y: 2)
     }
 
-    /// Subtle vertical sheen across the top of the lens interior.
-    private var innerSheen: some View {
-        Capsule()
-            .fill(
-                LinearGradient(
-                    colors: [
-                        Color.white.opacity(0.14),
-                        Color.clear,
-                        Color.white.opacity(0.04)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            )
-    }
+    // MARK: - Foreground Labels
 
-    /// Top-lit specular rim so the droplet's curved edge catches light.
-    private var specularRim: some View {
-        Capsule()
-            .strokeBorder(
-                LinearGradient(
-                    colors: [
-                        Color.white.opacity(0.60),
-                        Color.white.opacity(0.12),
-                        Color.white.opacity(0.28)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                ),
-                lineWidth: 0.9
-            )
-    }
-
-    // MARK: - Foreground labels (zIndex 1, optically magnified)
-
-    /// One segment label. Measurement only — no button, no tap gesture, no
-    /// hit testing — so labels stay crisp, magnify gently as the droplet
-    /// refracts over them, and never block the drag.
-    @ViewBuilder
     private func segmentLabel(for item: Item) -> some View {
         let isSelected = selection == item
-        let rect = segmentFrames[item]
-        // Smooth proximity influence of the moving lens over this segment.
-        let influence: CGFloat = {
-            guard let rect else { return isSelected ? 1 : 0 }
-            let reach = max(rect.width * 0.72, 1.0)
-            return max(0.0, min(1.0, 1.0 - abs(visualX - rect.midX) / reach))
-        }()
+        let frame = segmentFrames[item]
+        let influence = frame.map { f in
+            max(0.0, min(1.0, 1.0 - abs(visualX - f.midX) / max(f.width * 0.72, 1.0)))
+        } ?? 0
 
-        Text(label(item))
+        return Text(label(item))
             .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
             .foregroundStyle(Color.primary.opacity(0.55 + influence * 0.45))
+            .scaleEffect(1.0 + influence * 0.035)
             .lineLimit(1)
             .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
             .contentShape(Capsule())
             .allowsHitTesting(false)
-            .scaleEffect(1.0 + influence * 0.035)
-            .onGeometryChange(for: CGRect.self, of: { proxy in
-                proxy.frame(in: .named("glassTrack"))
-            }, action: { newFrame in
+            .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named("glassTrack")) }, action: { newFrame in
                 segmentFrames[item] = newFrame
+                if visualWidth == 0 && item == selection {
+                    visualX = newFrame.midX
+                    visualWidth = newFrame.width
+                }
             })
             .accessibilityLabel(label(item))
             .accessibilityAddTraits(isSelected ? [.isSelected] : [])
     }
 
-    // MARK: - Unified click + drag-scrub gesture
+    // MARK: - Gesture Handling
 
-    /// One track-level gesture for both clicks and drags. During the drag
-    /// only `dragX` is updated (the external `selection` binding is NOT
-    /// mutated, so the parent never rebuilds mid-scrub and stalls the 120fps
-    /// glide). On release, the nearest segment is committed and the spring
-    /// keeps running until settled.
     private var trackGesture: some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .named("glassTrack"))
             .onChanged { value in
                 dragX = value.location.x
-                isAnimating = true
+                if !isAnimating { isAnimating = true }
+                // During drag, selection is only committed on release to
+                // keep the 120fps physics uninterrupted. However, if the
+                // user taps (minimal movement), we still commit onChanged
+                // via onEnded below. We do NOT mutate selection here.
             }
             .onEnded { value in
-                if let target = nearestItem(toX: value.location.x) {
+                if let target = nearestItem(atX: value.location.x) {
                     selection = target
                 }
                 dragX = nil
                 isAnimating = true
             }
+    }
+
+    private func nearestItem(atX x: CGFloat) -> Item? {
+        items.min(by: { a, b in
+            let da = abs((segmentFrames[a]?.midX ?? 0) - x)
+            let db = abs((segmentFrames[b]?.midX ?? 0) - x)
+            return da < db
+        })
     }
 }
