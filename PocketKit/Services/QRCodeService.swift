@@ -47,61 +47,66 @@ final class QRCodeService {
 
         guard let coloredImage = colorFilter.outputImage else { return (nil, nil, nil) }
 
-        // Scale - account for margin (quiet zone)
+        // Crisp nearest-neighbor rendering: draw the native-resolution (1px/module)
+        // colored QR into the quiet-zone-inset rect with interpolation disabled, so
+        // module edges stay pixel-sharp at 512/1024/2048/4096px output sizes.
         let moduleCount = outputCIImage.extent.width
         let totalModules = moduleCount + margin * 2
-        let scale = dimension / totalModules
-        let transform = CGAffineTransform(scaleX: scale, y: scale).translatedBy(x: margin, y: margin)
-        let translatedImage = coloredImage.transformed(by: transform)
+        guard let qrCGImage = context.createCGImage(coloredImage, from: coloredImage.extent) else { return (nil, nil, nil) }
 
-        // Render CIImage to CGImage
-        guard let qrCGImage = context.createCGImage(translatedImage, from: translatedImage.extent) else { return (nil, nil, nil) }
+        let pixelDimension = Int(dimension.rounded())
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: nil,
+            width: pixelDimension,
+            height: pixelDimension,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return (NSImage(cgImage: qrCGImage, size: NSSize(width: dimension, height: dimension)), nil, nil) }
 
-        // Composite Logo using CGContext (Thread-safe)
-        let finalImage: NSImage
+        ctx.interpolationQuality = .none
+        let backgroundCG = (NSColor(backgroundColor).usingColorSpace(.sRGB) ?? .white).cgColor
+        ctx.setFillColor(backgroundCG)
+        ctx.fill(CGRect(x: 0, y: 0, width: pixelDimension, height: pixelDimension))
+
+        let moduleSize = dimension / totalModules
+        let qrRect = CGRect(
+            x: margin * moduleSize,
+            y: margin * moduleSize,
+            width: moduleCount * moduleSize,
+            height: moduleCount * moduleSize
+        )
+        ctx.draw(qrCGImage, in: qrRect)
+
+        // Composite Logo using CGContext (thread-safe, no lockFocus)
         if let logo = logo {
-            let logoSize = dimension * 0.22
-            let logoRect = CGRect(
-                x: (dimension - logoSize) / 2,
-                y: (dimension - logoSize) / 2,
-                width: logoSize,
-                height: logoSize
-            )
+            let layout = logoLayout(dimension: dimension)
 
-            let colorSpace = CGColorSpaceCreateDeviceRGB()
-            guard let ctx = CGContext(
-                data: nil,
-                width: Int(dimension),
-                height: Int(dimension),
-                bitsPerComponent: 8,
-                bytesPerRow: 0,
-                space: colorSpace,
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-            ) else { return (NSImage(cgImage: qrCGImage, size: NSSize(width: dimension, height: dimension)), nil, nil) }
+            // Rounded backing pad matching the QR background color (total overlay <= 22%)
+            let padPath = CGPath(roundedRect: layout.padRect, cornerWidth: layout.cornerRadius, cornerHeight: layout.cornerRadius, transform: nil)
+            ctx.setFillColor(backgroundCG)
+            ctx.addPath(padPath)
+            ctx.fillPath()
 
-            ctx.draw(qrCGImage, in: CGRect(x: 0, y: 0, width: dimension, height: dimension))
-
-            // White backing for logo
-            let padding: CGFloat = 8
-            let paddedRect = logoRect.insetBy(dx: -padding, dy: -padding)
-            ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
-            ctx.fill(paddedRect)
-
-            // Draw logo
             if let logoCGImage = logo.cgImage(forProposedRect: nil, context: nil, hints: nil) {
-                ctx.draw(logoCGImage, in: logoRect)
+                ctx.saveGState()
+                let clipPath = CGPath(roundedRect: layout.logoRect, cornerWidth: layout.cornerRadius * 0.5, cornerHeight: layout.cornerRadius * 0.5, transform: nil)
+                ctx.addPath(clipPath)
+                ctx.clip()
+                ctx.interpolationQuality = .none
+                ctx.draw(logoCGImage, in: layout.logoRect)
+                ctx.restoreGState()
             }
-
-            if let finalCGImage = ctx.makeImage() {
-                finalImage = NSImage(cgImage: finalCGImage, size: NSSize(width: dimension, height: dimension))
-            } else {
-                finalImage = NSImage(cgImage: qrCGImage, size: NSSize(width: dimension, height: dimension))
-            }
-        } else {
-            finalImage = NSImage(cgImage: qrCGImage, size: NSSize(width: dimension, height: dimension))
         }
 
-        let rep = NSBitmapImageRep(cgImage: finalImage.cgImage(forProposedRect: nil, context: nil, hints: nil)!)
+        guard let finalCGImage = ctx.makeImage() else {
+            return (NSImage(cgImage: qrCGImage, size: NSSize(width: dimension, height: dimension)), nil, nil)
+        }
+        let finalImage = NSImage(cgImage: finalCGImage, size: NSSize(width: dimension, height: dimension))
+
+        let rep = NSBitmapImageRep(cgImage: finalCGImage)
         let pngData = rep.representation(using: .png, properties: [:])
 
         // Generate SVG
@@ -115,6 +120,34 @@ final class QRCodeService {
         )
 
         return (finalImage, pngData, svgString)
+    }
+
+    /// Fraction of the QR canvas width occupied by the *entire* logo overlay
+    /// (backing pad + logo). Kept <= 22% so finder/alignment patterns stay clear.
+    static let maxLogoOverlayFraction: CGFloat = 0.22
+
+    private struct LogoLayout {
+        let logoRect: CGRect
+        let padRect: CGRect
+        let cornerRadius: CGFloat
+    }
+
+    /// Single source of truth for logo size in both PNG and SVG pipelines.
+    private func logoLayout(dimension: CGFloat) -> LogoLayout {
+        let padSize = dimension * Self.maxLogoOverlayFraction
+        let padInset = padSize * 0.06
+        let padRect = CGRect(
+            x: (dimension - padSize) / 2,
+            y: (dimension - padSize) / 2,
+            width: padSize,
+            height: padSize
+        )
+        let logoRect = padRect.insetBy(dx: padInset, dy: padInset)
+        return LogoLayout(
+            logoRect: logoRect,
+            padRect: padRect,
+            cornerRadius: padSize * 0.18
+        )
     }
 
     private func getQRMatrix(outputCIImage: CIImage) -> [[Bool]] {
@@ -193,17 +226,18 @@ final class QRCodeService {
 
         svg += "    <path d=\"\(pathData)\" fill=\"\(fgHex)\"/>"
 
-        // Add logo if present
+        // Add logo if present — same layout as PNG (<= 22% overlay, background-colored
+        // rounded pad) so SVG exports match the PNG preview 1:1.
         if let logo = logo {
-            let logoSize = dimension * 0.25
-            let logoX = (dimension - logoSize) / 2
-            let logoY = (dimension - logoSize) / 2
+            let layout = logoLayout(dimension: dimension)
+            let base64 = logoToBase64(logo)
+            if !base64.isEmpty {
+                svg += """
 
-            // White backing
-            svg += """
-            <rect x="\(logoX - 4)" y="\(logoY - 4)" width="\(logoSize + 8)" height="\(logoSize + 8)" fill="white"/>
-            <image href="data:image/png;base64,\(logoToBase64(logo))" x="\(logoX)" y="\(logoY)" width="\(logoSize)" height="\(logoSize)"/>
+            <rect x="\(layout.padRect.origin.x)" y="\(layout.padRect.origin.y)" width="\(layout.padRect.width)" height="\(layout.padRect.height)" rx="\(layout.cornerRadius)" fill="\(bgHex)"/>
+            <image href="data:image/png;base64,\(base64)" x="\(layout.logoRect.origin.x)" y="\(layout.logoRect.origin.y)" width="\(layout.logoRect.width)" height="\(layout.logoRect.height)" preserveAspectRatio="xMidYMid meet"/>
             """
+            }
         }
 
         svg += """
@@ -242,14 +276,40 @@ final class QRCodeService {
         }
         return 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b)
     }
+
+    func calculateRelativeLuminance(of color: Color) -> CGFloat {
+        let c = NSColor(color).usingColorSpace(.sRGB) ?? .black
+        return calculateLuminance(r: c.redComponent, g: c.greenComponent, b: c.blueComponent)
+    }
 }
 
 extension QRCodeService {
+    /// Wi-Fi QR spec (ZXing): escape `\ ; , : "` in SSID/password.
+    /// Order matters — backslash first.
     static func escapeWifiString(_ string: String) -> String {
-        return string
+        string
             .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: ";", with: "\\;")
             .replacingOccurrences(of: ",", with: "\\,")
             .replacingOccurrences(of: ":", with: "\\:")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+    }
+
+    /// vCard 3.0 (RFC 2426 §4): escape backslash, semicolon, comma, line breaks.
+    static func escapeVCardString(_ string: String) -> String {
+        string
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\r\n", with: "\\n")
+            .replacingOccurrences(of: "\n", with: "\\n")
+            .replacingOccurrences(of: "\r", with: "\\n")
+            .replacingOccurrences(of: ";", with: "\\;")
+            .replacingOccurrences(of: ",", with: "\\,")
+    }
+
+    /// Safe UTF-8 byte budget per error-correction level. Keeps generated
+    /// modules dense-but-scannable and gives a deterministic guardrail.
+    static func byteCapacity(for level: QRCorrectionLevel, hasLogo: Bool) -> Int {
+        if hasLogo || level == .high { return 1250 }
+        return 2200
     }
 }
