@@ -112,6 +112,7 @@ struct TextToolView: View {
                 // Preferred: single row.
                 HStack(spacing: 10) {
                     toolPicker
+                        .fixedSize(horizontal: true, vertical: true)
                         .frame(maxWidth: 430)
 
                     if selectedTool == .url {
@@ -150,10 +151,12 @@ struct TextToolView: View {
                         Spacer()
                         copyButton
                     }
+                    .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
+            .fixedSize(horizontal: false, vertical: true)
 
             // JSON validation status — a status line, not a mode row.
             if selectedTool == .json {
@@ -181,7 +184,7 @@ struct TextToolView: View {
             label: { $0.rawValue }
         )
         .lineLimit(1)
-        .fixedSize(horizontal: true, vertical: false)
+        .fixedSize(horizontal: true, vertical: true) // Lock height — prevents giant oval expansion
         .accessibilityLabel("Select developer tool")
     }
 
@@ -268,7 +271,7 @@ struct TextToolView: View {
         )
         .frame(width: 180)
         .lineLimit(1)
-        .fixedSize(horizontal: true, vertical: false)
+        .fixedSize(horizontal: true, vertical: true)
         .accessibilityLabel("URL coding mode, full URL or single component")
         // Visual separation from the main tool picker comes solely from the
         // 10pt Spacer + Divider(height: 18) + 10pt Spacer in headerBar, so
