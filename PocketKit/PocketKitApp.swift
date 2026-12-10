@@ -9,7 +9,7 @@ import SwiftUI
 
 private struct MinWindowSizeModifier: ViewModifier {
     func body(content: Content) -> some View {
-        content.frame(minWidth: 360, minHeight: 380)
+        content.frame(minWidth: 380, minHeight: 440)
     }
 }
 

@@ -7,6 +7,14 @@
 
 import Foundation
 
+/// How a URL string is treated when percent-coding.
+/// - fullURL: the whole string is one URL (query delimiters ?, &, = pass through).
+/// - component: the string is a single query component (reserved delimiters are encoded).
+enum URLCodingMode {
+    case full
+    case component
+}
+
 final class DeveloperToolService {
     static let shared = DeveloperToolService()
     private init() {}
@@ -38,8 +46,18 @@ final class DeveloperToolService {
         return String(data: data, encoding: .utf8)
     }
 
-    func urlEncode(_ input: String) -> String? {
-        return input.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed)
+    func urlEncode(_ input: String, mode: URLCodingMode = .full) -> String? {
+        switch mode {
+        case .full:
+            return input.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed)
+        case .component:
+            // Single query component: also encode the query delimiters & and =
+            // (and +, which decoders read as a space), leaving only unreserved
+            // characters and percent-escapes intact.
+            var allowed = CharacterSet.urlQueryAllowed
+            allowed.remove(charactersIn: "&=+")
+            return input.addingPercentEncoding(withAllowedCharacters: allowed)
+        }
     }
 
     func urlDecode(_ input: String) -> String? {

@@ -27,7 +27,7 @@ struct QRCodeStudioView: View {
                 wideLayout
             }
         }
-        .frame(minWidth: 360, minHeight: 380)
+        .frame(minWidth: 380, minHeight: 440)
     }
 
     // MARK: - Wide Layout (Horizontal Split)

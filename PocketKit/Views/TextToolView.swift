@@ -40,7 +40,7 @@ struct TextToolView: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let isWide = geometry.size.width >= 680
+            let isWide = geometry.size.width >= 560
 
             VStack(spacing: 0) {
                 headerBar(isWide: isWide)
@@ -52,12 +52,12 @@ struct TextToolView: View {
                         pane(title: "INPUT", trailing: "\(viewModel.stats.characterCount) chars") {
                             inputEditor
                         }
-                        .frame(minWidth: 260, idealWidth: 350)
+                        .frame(minWidth: 240, idealWidth: 350)
 
                         pane(title: "OUTPUT", trailing: "") {
                             outputView
                         }
-                        .frame(minWidth: 260)
+                        .frame(minWidth: 240)
                     }
                 } else {
                     VSplitView {
@@ -86,14 +86,26 @@ struct TextToolView: View {
 
     // MARK: - Header
 
+    // One balanced row at every width:
+    //   [ segmented tool picker (max 430) ]  Spacer  [ URL-mode pill / utilities / actions / Copy ]
+    // ViewThatFits picks the single-line row when it fits (any width >= ~520pt,
+    // including the 380pt window minimum detail column once the CompactToolSwitcher
+    // is dismissed) and falls back to a wrapping two-row layout only on very
+    // narrow widths — never a fixed-width layout that overflows or clips.
+    // The URL mode pill sits inline right after the picker (wide) so it is
+    // never on a second line by itself before any control is disabled.
     @ViewBuilder
     private func headerBar(isWide: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if isWide {
-                // Single balanced row: picker (max 430) … Spacer … actions + utilities
+        VStack(alignment: .leading, spacing: 4) {
+            ViewThatFits(in: .horizontal) {
+                // Preferred: single row.
                 HStack(spacing: 10) {
                     toolPicker
                         .frame(maxWidth: 430)
+
+                    if selectedTool == .url {
+                        urlModeInline
+                    }
 
                     Spacer()
 
@@ -103,44 +115,30 @@ struct TextToolView: View {
                     actionButtons
                     copyButton
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-            } else {
-                // Compact: Row 1 = picker + Sample/Copy/Clear, Row 2 = actions full width
-                HStack(spacing: 8) {
-                    toolPicker
-                    Spacer()
-                    utilityButtons
-                }
-                .padding(.horizontal, 10)
-                .padding(.top, 8)
 
-                HStack(spacing: 8) {
-                    ForEach(Array(actionTitles.enumerated()), id: \.offset) { pair in
-                        Button(pair.element.title, action: pair.element.action)
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                            .frame(maxWidth: .infinity)
-                            .accessibilityLabel(pair.element.title)
+                // Fallback (very narrow): picker + URL pill on row 1,
+                // actions full-width on row 2.
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        toolPicker
+
+                        if selectedTool == .url {
+                            urlModeInline
+                        }
                     }
-                    copyButton
-                }
-                .padding(.horizontal, 10)
-                .padding(.bottom, 8)
 
-                if selectedTool == .url {
-                    urlModeRow
-                        .padding(.horizontal, 10)
-                        .padding(.bottom, 8)
+                    HStack(spacing: 8) {
+                        utilityButtons
+                        actionButtons
+                        Spacer()
+                        copyButton
+                    }
                 }
             }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
 
-            if isWide && selectedTool == .url {
-                urlModeRow
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 6)
-            }
-
+            // JSON validation status — a status line, not a mode row.
             if selectedTool == .json {
                 HStack(spacing: 6) {
                     Circle()
@@ -152,7 +150,7 @@ struct TextToolView: View {
                         .lineLimit(1)
                     Spacer()
                 }
-                .padding(.horizontal, isWide ? 12 : 10)
+                .padding(.horizontal, 12)
                 .padding(.bottom, 6)
                 .accessibilityLabel(viewModel.validationStatus.isValid ? "JSON is valid" : "JSON is invalid")
             }
@@ -242,31 +240,27 @@ struct TextToolView: View {
     }
 
     // Clearly labeled mode pill for URL — never an unlabeled switch.
-    // The service encodes/decodes the whole string, so this is a display-mode hint
-    // the user can see; encoding itself is unchanged.
-    private var urlModeRow: some View {
+    // Bound to the view model's mode: switching re-applies the last URL action
+    // with the new character set (see TextToolViewModel.urlMode).
+    // textFieldStyle(.plain) keeps the segmented control from flexing tall.
+    private var urlModeInline: some View {
         HStack(spacing: 8) {
             Text("URL mode:")
                 .font(.caption)
                 .foregroundColor(.secondary)
                 .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
 
-            Picker("URL mode", selection: $urlMode) {
-                Text("Full URL").tag(URLMode.full)
-                Text("Component").tag(URLMode.component)
+            Picker("URL mode", selection: $viewModel.urlMode) {
+                Text("Full URL").tag(URLCodingMode.full)
+                Text("Component").tag(URLCodingMode.component)
             }
             .pickerStyle(.segmented)
-            .frame(maxWidth: 220)
+            .textFieldStyle(.plain)
+            .frame(width: 180)
             .accessibilityLabel("URL mode: full URL or single component")
-
-            Spacer()
         }
-    }
-
-    @State private var urlMode: URLMode = .full
-
-    private enum URLMode {
-        case full, component
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     // MARK: - Panes

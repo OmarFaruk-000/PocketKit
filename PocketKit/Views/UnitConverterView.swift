@@ -7,7 +7,6 @@ import SwiftUI
 
 struct UnitConverterView: View {
     @State private var viewModel = UnitConverterViewModel()
-    @State private var filterText: String = ""
     @State private var history: [ConversionRecord] = []
     @State private var showFeedback: Bool = false
     @State private var feedbackMessage: String = ""
@@ -28,7 +27,7 @@ struct UnitConverterView: View {
 
                         Divider()
 
-                        HistorySidebar(history: history, onDelete: deleteHistoryItem)
+                        HistorySidebar(history: history, onDelete: deleteHistoryItem, onLoad: loadHistoryItem)
                             .frame(width: 260)
                             .background(Color(nsColor: .windowBackgroundColor))
                     }
@@ -66,7 +65,7 @@ struct UnitConverterView: View {
                 equivalentGrid
 
                 if includeHistoryBelow && !history.isEmpty {
-                    StackedHistorySection(history: history, onDelete: deleteHistoryItem)
+                    StackedHistorySection(history: history, onDelete: deleteHistoryItem, onLoad: loadHistoryItem)
                 }
             }
             .padding(16)
@@ -136,7 +135,7 @@ struct UnitConverterView: View {
                 }
             }
 
-            TextField("Filter units...", text: $filterText)
+            TextField("Filter units...", text: $viewModel.filterText)
                 .textFieldStyle(.plain)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
@@ -153,10 +152,9 @@ struct UnitConverterView: View {
     // MARK: - Hero input card
 
     private var heroInputCard: some View {
-        GeometryReader { proxy in
-            let isNarrow = proxy.size.width < 460
-
-            VStack(alignment: .leading, spacing: 14) {
+        // No GeometryReader: the card sizes to its content. Row 4 adapts via
+        // ViewThatFits below, so the card never needs a fixed height.
+        VStack(alignment: .leading, spacing: 14) {
                 // Row 1: caption + trailing source picker (SI/IEC lives in the category bar)
                 HStack(spacing: 12) {
                     Text("CONVERT FROM")
@@ -223,30 +221,28 @@ struct UnitConverterView: View {
                     .padding(.vertical, 2)
                 }
 
-                // Row 4: precision + Save to History (stacks when < 460pt)
-                if isNarrow {
-                    VStack(alignment: .leading, spacing: 10) {
-                        precisionPicker
-                        saveToHistoryButton
-                    }
-                } else {
+                // Row 4: precision + Save to History — side by side when it fits,
+                // stacked otherwise (no GeometryReader / fixed-height card).
+                ViewThatFits(in: .horizontal) {
                     HStack(alignment: .center, spacing: 12) {
                         precisionPicker
                         Spacer()
                         saveToHistoryButton
                     }
+                    VStack(alignment: .leading, spacing: 10) {
+                        precisionPicker
+                        saveToHistoryButton
+                    }
                 }
             }
-            .padding(18)
-            .background(AdaptiveCardBackground())
-            .cornerRadius(12)
-            .overlay(
-                RoundedRectangle(cornerRadius: 12)
-                    .strokeBorder(AdaptiveBorderColor(), lineWidth: 1)
-            )
-        }
-        // Rows: 24 + 56 + 30 + 34 + spacing 42 + padding 36 ≈ 222 wide, +~44 when stacked.
-        .frame(height: 232)
+        .padding(18)
+        .background(AdaptiveCardBackground())
+        .cornerRadius(12)
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(AdaptiveBorderColor(), lineWidth: 1)
+        )
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var sourceUnitPicker: some View {
@@ -273,7 +269,6 @@ struct UnitConverterView: View {
                 .fixedSize(horizontal: true, vertical: false)
 
             Picker("Precision", selection: $viewModel.decimalPrecision) {
-                Text("Auto").tag(8)
                 ForEach([2, 4, 6, 8], id: \.self) { prec in
                     Text("\(prec)").tag(prec)
                 }
@@ -310,7 +305,7 @@ struct UnitConverterView: View {
             columns: [GridItem(.adaptive(minimum: 200, maximum: 360), spacing: 12)],
             spacing: 12
         ) {
-            ForEach(viewModel.allConversions.filter { filterText.isEmpty || $0.name.localizedCaseInsensitiveContains(filterText) }) { conversion in
+            ForEach(viewModel.allConversions.filter { viewModel.filterText.isEmpty || $0.name.localizedCaseInsensitiveContains(viewModel.filterText) }) { conversion in
                 UnitResultCard(
                     conversion: conversion,
                     fromUnit: viewModel.fromUnit,
@@ -333,6 +328,13 @@ struct UnitConverterView: View {
     }
 
     // MARK: - Feedback / history plumbing
+
+    private func loadHistoryItem(_ item: ConversionRecord) {
+        viewModel.loadFromHistory(item)
+        if selectedIsDigitalStorage { /* mode already correct */ }
+        showFeedback(message: "Loaded \(item.fromValue) \(item.fromUnit)", isError: false)
+    }
+    private var selectedIsDigitalStorage: Bool { viewModel.selectedCategory == .digitalStorage }
 
     private func deleteHistoryItem(_ item: ConversionRecord) {
         history.removeAll(where: { $0.id == item.id })
@@ -358,6 +360,7 @@ struct UnitConverterView: View {
 private struct HistorySidebar: View {
     let history: [ConversionRecord]
     let onDelete: (ConversionRecord) -> Void
+    let onLoad: (ConversionRecord) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -387,6 +390,10 @@ private struct HistorySidebar: View {
                             .foregroundColor(.secondary)
                     }
                     .padding(.vertical, 6)
+                    .contentShape(Rectangle())
+                    .onTapGesture { onLoad(item) }
+                    .help("Load this conversion")
+                    .accessibilityLabel("Load \(item.fromValue) \(item.fromUnit) to \(item.toValue) \(item.toUnit)")
                     .swipeActions {
                         Button(role: .destructive, action: { onDelete(item) }) {
                             Label("Delete", systemImage: "trash")
@@ -405,6 +412,7 @@ private struct HistorySidebar: View {
 private struct StackedHistorySection: View {
     let history: [ConversionRecord]
     let onDelete: (ConversionRecord) -> Void
+    let onLoad: (ConversionRecord) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -437,6 +445,10 @@ private struct StackedHistorySection: View {
                         RoundedRectangle(cornerRadius: 8)
                             .strokeBorder(AdaptiveBorderColor(), lineWidth: 1)
                     )
+                    .contentShape(Rectangle())
+                    .onTapGesture { onLoad(item) }
+                    .help("Load this conversion")
+                    .accessibilityLabel("Load \(item.fromValue) \(item.fromUnit) to \(item.toValue) \(item.toUnit)")
                 }
             }
         }
