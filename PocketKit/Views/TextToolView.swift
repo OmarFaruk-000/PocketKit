@@ -30,6 +30,17 @@ enum DeveloperTool: String, CaseIterable, Identifiable {
     }
 }
 
+// Add Identifiable conformance to URLCodingMode for use in LiquidGlassSegmentedControl
+extension URLCodingMode: Identifiable {
+    var id: String { String(describing: self) }
+    var rawValue: String {
+        switch self {
+        case .full: return "Full URL"
+        case .component: return "Component"
+        }
+    }
+}
+
 struct TextToolView: View {
     @State private var viewModel = TextToolViewModel()
     @State private var selectedTool: DeveloperTool = .json
@@ -164,15 +175,11 @@ struct TextToolView: View {
     }
 
     private var toolPicker: some View {
-        Picker("Tool", selection: $selectedTool) {
-            ForEach(DeveloperTool.allCases) { tool in
-                Label(tool.rawValue, systemImage: tool.icon)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .tag(tool)
-            }
-        }
-        .pickerStyle(.segmented)
+        LiquidGlassSegmentedControl(
+            selection: $selectedTool,
+            items: DeveloperTool.allCases,
+            label: { $0.rawValue }
+        )
         .lineLimit(1)
         .fixedSize(horizontal: true, vertical: false)
         .accessibilityLabel("Select developer tool")
@@ -253,28 +260,19 @@ struct TextToolView: View {
     // Mode pill for URL mode.
     // Bound to the view model's mode: switching re-applies the last URL action
     // with the new character set (see TextToolViewModel.urlMode).
-    // textFieldStyle(.plain) keeps the segmented control from flexing tall.
     private var urlModeInline: some View {
-        Picker("URL mode", selection: $viewModel.urlMode) {
-            Text("Full URL")
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-                .tag(URLCodingMode.full)
-            Text("Component")
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-                .tag(URLCodingMode.component)
-        }
-        .pickerStyle(.segmented)
-        .textFieldStyle(.plain)
+        LiquidGlassSegmentedControl(
+            selection: $viewModel.urlMode,
+            items: [.full, .component],
+            label: { $0.rawValue }
+        )
         .frame(width: 180)
         .lineLimit(1)
         .fixedSize(horizontal: true, vertical: false)
         .accessibilityLabel("URL coding mode, full URL or single component")
-        // No custom background/border wrapper: the native segmented track
-        // (Liquid Glass thumb, hover, drag-scrubbing) must render untouched.
         // Visual separation from the main tool picker comes solely from the
-        // 10pt Spacer + Divider(height: 18) + 10pt Spacer in headerBar.
+        // 10pt Spacer + Divider(height: 18) + 10pt Spacer in headerBar, so
+        // the two Liquid Glass controls never touch or merge.
     }
 
     // MARK: - Panes
