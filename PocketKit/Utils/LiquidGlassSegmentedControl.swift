@@ -7,16 +7,17 @@ import SwiftUI
 ///   droplet `Capsule`. No `.glassEffect` is used: a hand-built translucent
 ///   fill + inner sheen + specular rim renders crystal-clear on any canvas
 ///   (no chalky gray/white fill over dark backgrounds).
-/// - `zIndex(1)`: the foreground `HStack` of labels. Text is never affected
-///   by vibrancy/glass, so it stays razor-sharp, and `.allowsHitTesting(false)`
-///   keeps labels from intercepting drags.
+/// - `zIndex(1)`: the foreground `HStack` of labels, optically magnified and
+///   brightened as the droplet glides over them.
 ///
-/// Motion is fully deterministic and zero-jitter: during a drag the lens
-/// follows `value.location.x` 1:1 with linear width interpolation between the
-/// two bracketing segments. There is NO velocity-based stretching anywhere
-/// (trackpad velocity fluctuates and visibly trembles). On release the lens
-/// settles onto the selected segment with a spring. Segment frames are
-/// measured with `onGeometryChange` inside the named `"glassTrack"` space.
+/// Motion is true Liquid Glass droplet physics: a simulation state
+/// (`visualX`, `velocityX`, `visualWidth`, `isAnimating`) runs at 120fps via
+/// `TimelineView`, integrating an under-damped spring toward the target. The
+/// droplet organically stretches along its velocity (spring-filtered — never
+/// raw trackpad velocity, which trembles) and rebounds on release. It pauses
+/// when settled (`|Δ| < 0.15pt` and `|v| < 1.0`) so idle CPU is 0%.
+/// `selection` is committed only on drag end, so the parent view never
+/// rebuilds mid-scrub and the glide stays uninterrupted.
 struct LiquidGlassSegmentedControl<Item: Hashable & Identifiable>: View {
     @Binding var selection: Item
     let items: [Item]
@@ -26,39 +27,49 @@ struct LiquidGlassSegmentedControl<Item: Hashable & Identifiable>: View {
 
     /// Measured static frame of every segment, keyed by item, in `"glassTrack"` space.
     @State private var segmentFrames: [Item: CGRect] = [:]
-    /// Live cursor x while dragging (`nil` when settled on `selection`).
+    /// Live cursor x while dragging (`nil` once released; `selection` commits then).
     @State private var dragX: CGFloat? = nil
+    /// Spring simulation state (120fps, see `simulationStep`).
+    @State private var visualX: CGFloat = 0
+    @State private var velocityX: CGFloat = 0
+    @State private var visualWidth: CGFloat = 0
+    @State private var isAnimating: Bool = false
+    /// Previous simulation tick, for `dt` computation.
+    @State private var lastTick: Date? = nil
+    /// Whether the lens has been seeded from a measured selection frame yet.
+    @State private var hasSeeded: Bool = false
 
-    private var settleAnimation: Animation {
-        .spring(response: 0.28, dampingFraction: 0.84)
-    }
-
-    /// The frame the lens renders at right now:
-    /// - settled (`dragX == nil`): the exact measured `CGRect` of `selection`;
-    /// - dragging: `centerX` follows the cursor 1:1, width lerp'd between the
-    ///   bracketing segments.
-    private var pillFrame: CGRect? {
-        if let x = dragX {
-            return interpolatedFrame(atX: x)?.frame
-        }
-        return segmentFrames[selection]
-    }
+    private var isDragging: Bool { dragX != nil }
 
     var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 120.0, paused: !isAnimating)) { context in
+            controlBody(timelineDate: context.date)
+        }
+    }
+
+    @ViewBuilder
+    private func controlBody(timelineDate: Date) -> some View {
+        // Step the simulation for this tick (no-op while paused/settled).
+        let _ = simulationStep(now: timelineDate)
+
         ZStack(alignment: .leading) {
             // MARK: Background — track + transparent optical droplet (zIndex 0)
 
             trackBackground
                 .zIndex(0)
 
-            if let frame = pillFrame {
+            if let frame = segmentFrames[selection] {
+                let targetHeight = frame.height
+                // Organic stretch from the spring-filtered velocity only.
+                let stretch = min(abs(velocityX) / 950.0, 1.0)
                 slidingLens
-                    .frame(width: frame.width, height: frame.height)
-                    .offset(x: frame.minX, y: frame.minY)
+                    .frame(width: visualWidth, height: targetHeight)
+                    .offset(x: visualX - visualWidth / 2, y: frame.minY)
+                    .scaleEffect(x: 1.0 + stretch * 0.16, y: 1.0 - stretch * 0.07)
                     .zIndex(0)
             }
 
-            // MARK: Foreground — razor-sharp labels (zIndex 1)
+            // MARK: Foreground — optically magnified labels (zIndex 1)
 
             HStack(spacing: 2) {
                 ForEach(items) { item in
@@ -71,11 +82,112 @@ struct LiquidGlassSegmentedControl<Item: Hashable & Identifiable>: View {
         .frame(height: 30)
         .fixedSize(horizontal: true, vertical: true)
         .coordinateSpace(name: "glassTrack")
-        // Animate only the settle (selection changes / drag end). While
-        // dragging, `dragX` changes drive the lens directly — no animation.
-        .animation(dragX == nil ? settleAnimation : nil, value: pillFrame)
         .gesture(trackGesture)
         .accessibilityElement(children: .contain)
+        .onChange(of: selection) { _, _ in
+            // External/keyboard-driven selection change: glide the droplet.
+            isAnimating = true
+        }
+    }
+
+    // MARK: - Spring simulation (120fps)
+
+    /// Advances the under-damped droplet spring by one tick and returns the
+    /// (ignored) date, so it can run inline during body evaluation.
+    private func simulationStep(now: Date) -> Date {
+        guard isAnimating, let selectionFrame = segmentFrames[selection] else {
+            lastTick = now
+            return now
+        }
+
+        // Seed once measurements exist so the first frame is already placed.
+        if !hasSeeded {
+            hasSeeded = true
+            visualX = selectionFrame.midX
+            visualWidth = selectionFrame.width
+            velocityX = 0
+            lastTick = now
+            return now
+        }
+
+        let dt: CGFloat
+        if let lastTick {
+            dt = min(now.timeIntervalSince(lastTick), 1.0 / 30.0)
+        } else {
+            dt = 1.0 / 120.0
+        }
+        lastTick = now
+        guard dt > 0 else { return now }
+
+        let desiredX: CGFloat
+        let desiredWidth: CGFloat
+        if isDragging, let x = dragX {
+            desiredX = clampedToSegmentCenters(x)
+            desiredWidth = interpolatedWidth(atX: visualX)
+        } else {
+            desiredX = selectionFrame.midX
+            desiredWidth = selectionFrame.width
+        }
+
+        let stiffness: CGFloat = isDragging ? 420 : 310
+        let damping: CGFloat = isDragging ? 29 : 23
+        let accel = (desiredX - visualX) * stiffness - velocityX * damping
+        velocityX += accel * dt
+        visualX += velocityX * dt
+        visualWidth += (desiredWidth - visualWidth) * min(dt * 24, 1.0)
+
+        // Settled within tolerance and crawling: park the clock (0% idle CPU).
+        if !isDragging,
+           abs(desiredX - visualX) < 0.15,
+           abs(velocityX) < 1.0 {
+            visualX = desiredX
+            visualWidth = desiredWidth
+            velocityX = 0
+            isAnimating = false
+        }
+
+        return now
+    }
+
+    /// Clamps `x` between the first and last segments' centers.
+    private func clampedToSegmentCenters(_ x: CGFloat) -> CGFloat {
+        guard let first = segmentFrames[items.first!],
+              let last = segmentFrames[items.last!] else { return x }
+        return min(max(x, first.midX), last.midX)
+    }
+
+    /// Width linearly interpolated between neighboring segments whose centers
+    /// bracket `x` (exact segment width outside the end centers).
+    private func interpolatedWidth(atX x: CGFloat) -> CGFloat {
+        let ordered = items.compactMap { item -> CGRect? in segmentFrames[item] }
+        guard !ordered.isEmpty else { return visualWidth }
+        if x <= ordered.first!.midX { return ordered.first!.width }
+        if x >= ordered.last!.midX { return ordered.last!.width }
+        for index in ordered.indices where index + 1 < ordered.count {
+            let left = ordered[index]
+            let right = ordered[index + 1]
+            if x > left.midX && x < right.midX {
+                let span = max(right.midX - left.midX, 1)
+                let t = (x - left.midX) / span
+                return left.width + (right.width - left.width) * t
+            }
+        }
+        return ordered.last!.width
+    }
+
+    /// Nearest segment to `x` by center distance (commit target on release).
+    private func nearestItem(toX x: CGFloat) -> Item? {
+        var best: Item?
+        var bestDistance = CGFloat.greatestFiniteMagnitude
+        for item in items {
+            guard let frame = segmentFrames[item] else { continue }
+            let distance = abs(frame.midX - x)
+            if distance < bestDistance {
+                bestDistance = distance
+                best = item
+            }
+        }
+        return best
     }
 
     // MARK: - Background layers
@@ -140,21 +252,32 @@ struct LiquidGlassSegmentedControl<Item: Hashable & Identifiable>: View {
             )
     }
 
-    // MARK: - Foreground labels (zIndex 1, never hit-tested)
+    // MARK: - Foreground labels (zIndex 1, optically magnified)
 
     /// One segment label. Measurement only — no button, no tap gesture, no
-    /// glass — so labels stay crisp and never block or dim under the drag.
+    /// hit testing — so labels stay crisp, magnify gently as the droplet
+    /// refracts over them, and never block the drag.
+    @ViewBuilder
     private func segmentLabel(for item: Item) -> some View {
         let isSelected = selection == item
-        return Text(label(item))
+        let rect = segmentFrames[item]
+        // Smooth proximity influence of the moving lens over this segment.
+        let influence: CGFloat = {
+            guard let rect else { return isSelected ? 1 : 0 }
+            let reach = max(rect.width * 0.72, 1.0)
+            return max(0.0, min(1.0, 1.0 - abs(visualX - rect.midX) / reach))
+        }()
+
+        Text(label(item))
             .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
-            .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+            .foregroundStyle(Color.primary.opacity(0.55 + influence * 0.45))
             .lineLimit(1)
             .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
             .contentShape(Capsule())
             .allowsHitTesting(false)
+            .scaleEffect(1.0 + influence * 0.035)
             .onGeometryChange(for: CGRect.self, of: { proxy in
                 proxy.frame(in: .named("glassTrack"))
             }, action: { newFrame in
@@ -166,71 +289,23 @@ struct LiquidGlassSegmentedControl<Item: Hashable & Identifiable>: View {
 
     // MARK: - Unified click + drag-scrub gesture
 
-    /// One track-level gesture for both clicks and drags. No per-segment
-    /// buttons/taps, no velocity anywhere — motion is a pure function of
-    /// the cursor's current x.
+    /// One track-level gesture for both clicks and drags. During the drag
+    /// only `dragX` is updated (the external `selection` binding is NOT
+    /// mutated, so the parent never rebuilds mid-scrub and stalls the 120fps
+    /// glide). On release, the nearest segment is committed and the spring
+    /// keeps running until settled.
     private var trackGesture: some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .named("glassTrack"))
             .onChanged { value in
                 dragX = value.location.x
-                if let target = interpolatedFrame(atX: value.location.x),
-                   selection != target.item {
-                    selection = target.item
-                }
+                isAnimating = true
             }
-            .onEnded { _ in
-                withAnimation(settleAnimation) {
-                    dragX = nil
+            .onEnded { value in
+                if let target = nearestItem(toX: value.location.x) {
+                    selection = target
                 }
+                dragX = nil
+                isAnimating = true
             }
-    }
-
-    // MARK: - Deterministic interpolation
-
-    /// Computes the lens frame (and owning item) for cursor position `x`.
-    ///
-    /// `x` is clamped between the first and last segments' `midX`. The two
-    /// neighboring segments bracketing `x` define
-    /// `t = (x - left.midX) / max(right.midX - left.midX, 1)`, from which the
-    /// width is linearly interpolated; `centerX` is exactly `x` (1:1 cursor
-    /// tracking, zero spring oscillation while dragging). The owning item
-    /// flips when `x` crosses a segment midpoint, so selection updates
-    /// cleanly without the lens snapping ahead of the cursor.
-    private func interpolatedFrame(atX x: CGFloat) -> (item: Item, frame: CGRect)? {
-        let ordered = items.compactMap { item -> (CGRect, Item)? in
-            segmentFrames[item].map { ($0, item) }
-        }
-        guard !ordered.isEmpty else { return nil }
-
-        let first = ordered.first!.0
-        let last = ordered.last!.0
-        let clampedX = min(max(x, first.midX), last.midX)
-
-        // Inside (or beyond the ends of) a single segment: use its exact rect.
-        if clampedX <= first.midX { return (ordered.first!.1, first) }
-        if clampedX >= last.midX { return (ordered.last!.1, last) }
-
-        for index in ordered.indices {
-            let left = ordered[index]
-            if index + 1 < ordered.count {
-                let right = ordered[index + 1]
-                if clampedX > left.0.midX && clampedX < right.0.midX {
-                    let span = max(right.0.midX - left.0.midX, 1)
-                    let t = (clampedX - left.0.midX) / span
-                    let width = left.0.width + (right.0.width - left.0.width) * t
-                    let height = left.0.height
-                    let frame = CGRect(
-                        x: clampedX - width / 2,
-                        y: left.0.minY,
-                        width: width,
-                        height: height
-                    )
-                    let item = t < 0.5 ? left.1 : right.1
-                    return (item, frame)
-                }
-            }
-        }
-
-        return (ordered.last!.1, last)
     }
 }
