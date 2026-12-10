@@ -144,11 +144,11 @@ struct QRCodeStudioView: View {
                         }
                     }
 
-                    Text("Scan Ready • High Contrast")
+                    Text(viewModel.contrastMessage)
                         .font(.caption)
                         .padding(8)
                         .background(Color(nsColor: .controlBackgroundColor))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(viewModel.contrastColor)
                         .cornerRadius(6)
                 }
             } else {
@@ -163,6 +163,13 @@ struct QRCodeStudioView: View {
                     } else {
                         Text("Enter details to generate live QR")
                             .foregroundColor(.secondary)
+                    }
+                    if let message = viewModel.validationMessage {
+                        Text(message)
+                            .font(.caption)
+                            .foregroundColor(.orange)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 12)
                     }
                 }
                 .frame(maxWidth: .infinity, minHeight: 200)
@@ -324,14 +331,18 @@ private struct DynamicInputCard: View {
                 VStack(spacing: 8) {
                     TextField("Full Name", text: $viewModel.contactName)
                         .accessibilityLabel("Contact full name")
-                    TextField("Organization", text: .constant(""))
+                    TextField("Organization", text: $viewModel.contactOrganization)
                         .accessibilityLabel("Contact organization")
+                    TextField("Title", text: $viewModel.contactTitle)
+                        .accessibilityLabel("Contact title")
                     TextField("Phone", text: $viewModel.contactPhone)
                         .accessibilityLabel("Contact phone")
                     TextField("Email", text: $viewModel.contactEmail)
                         .accessibilityLabel("Contact email")
                     TextField("Website", text: $viewModel.contactWebsite)
                         .accessibilityLabel("Contact website")
+                    TextField("Address", text: $viewModel.contactAddress)
+                        .accessibilityLabel("Contact address")
                 }
                 .textFieldStyle(.roundedBorder)
                 .overlay(
@@ -375,6 +386,12 @@ private struct AppearanceCard: View {
                 ColorPicker("Foreground", selection: $viewModel.foregroundColor)
                     .accessibilityLabel("QR code foreground color")
                 Spacer()
+                Button("Swap") {
+                    viewModel.swapColors()
+                }
+                .controlSize(.small)
+                .accessibilityLabel("Swap foreground and background colors")
+                Spacer()
                 ColorPicker("Background", selection: $viewModel.backgroundColor)
                     .accessibilityLabel("QR code background color")
             }
@@ -417,16 +434,25 @@ private struct AppearanceCard: View {
             .padding(.horizontal, 18)
 
             // Logo
-            HStack {
-                Text("Logo")
-                Spacer()
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("Logo")
+                    Spacer()
+                    if viewModel.logo != nil {
+                        Text("Selected").font(.caption).foregroundColor(.secondary)
+                        Button("Choose Logo...") { viewModel.selectLogo() }.controlSize(.small)
+                            .accessibilityLabel("Change logo image")
+                        Button("Remove Logo") { viewModel.removeLogo() }.controlSize(.small)
+                            .accessibilityLabel("Remove logo")
+                    } else {
+                        Button("Choose Logo...") { viewModel.selectLogo() }.controlSize(.small)
+                            .accessibilityLabel("Choose logo image")
+                    }
+                }
                 if viewModel.logo != nil {
-                    Text("Selected").font(.caption).foregroundColor(.secondary)
-                    Button("Remove") { viewModel.removeLogo() }.controlSize(.small)
-                        .accessibilityLabel("Remove logo")
-                } else {
-                    Button("Choose Logo...") { viewModel.selectLogo() }.controlSize(.small)
-                        .accessibilityLabel("Choose logo image")
+                    Text("Error correction locked to High (30%) while logo is active")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
                 }
             }
             .padding(.horizontal, 18)

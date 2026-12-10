@@ -38,6 +38,12 @@ final class QRCodeViewModel {
     var contactName: String = "" {
         didSet { generateQRCode() }
     }
+    var contactOrganization: String = "" {
+        didSet { generateQRCode() }
+    }
+    var contactTitle: String = "" {
+        didSet { generateQRCode() }
+    }
     var contactPhone: String = "" {
         didSet { generateQRCode() }
     }
@@ -45,6 +51,9 @@ final class QRCodeViewModel {
         didSet { generateQRCode() }
     }
     var contactWebsite: String = "" {
+        didSet { generateQRCode() }
+    }
+    var contactAddress: String = "" {
         didSet { generateQRCode() }
     }
 
@@ -63,10 +72,63 @@ final class QRCodeViewModel {
     }
 
     var logo: NSImage? {
-        didSet { generateQRCode() }
+        didSet {
+            if logo != nil {
+                correctionLevel = .high
+            }
+            generateQRCode()
+        }
     }
 
     var isGenerating: Bool = false
+
+    /// Non-intrusive validation message (capacity overflow etc.), shown under the preview.
+    private(set) var validationMessage: String?
+
+    /// Exact WCAG 2.x contrast ratio between foreground and background colors.
+    var contrastRatio: Double {
+        QRCodeService.shared.calculateContrastRatio(foreground: foregroundColor, background: backgroundColor)
+    }
+
+    /// True when foreground is darker than background (conventional, most-scannable polarity).
+    var isForegroundDarkerThanBackground: Bool {
+        QRCodeService.shared.calculateRelativeLuminance(of: foregroundColor)
+            < QRCodeService.shared.calculateRelativeLuminance(of: backgroundColor)
+    }
+
+    /// Computed contrast label for UI.
+    var contrastMessage: String {
+        let ratio = contrastRatio
+        let formatted = String(format: "%.1f", ratio)
+        if ratio >= 4.5 {
+            return isForegroundDarkerThanBackground
+                ? "Scan Ready • High Contrast (\(formatted):1)"
+                : "Inverted Colors • Some Scanners May Struggle"
+        } else if ratio >= 3.0 {
+            return isForegroundDarkerThanBackground
+                ? "Moderate Contrast (\(formatted):1) • Test Scan"
+                : "Inverted Colors • Some Scanners May Struggle"
+        } else {
+            return "Low Contrast (\(formatted):1) • May Fail to Scan"
+        }
+    }
+
+    /// Color for contrast badge (Green/Amber/Red).
+    var contrastColor: Color {
+        if contrastRatio >= 4.5 && isForegroundDarkerThanBackground {
+            return .green
+        } else if contrastRatio >= 3.0 {
+            return .orange
+        } else {
+            return .red
+        }
+    }
+
+    func swapColors() {
+        let oldForeground = foregroundColor
+        foregroundColor = backgroundColor
+        backgroundColor = oldForeground
+    }
 
     private(set) var qrImage: NSImage?
     private(set) var pngData: Data?
@@ -81,7 +143,8 @@ final class QRCodeViewModel {
         case .wifi:
             return !wifiSSID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         case .vcard:
-            return !contactName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            return [contactName, contactPhone, contactEmail]
+                .contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         }
     }
 
@@ -90,22 +153,36 @@ final class QRCodeViewModel {
         case .urlText:
             return inputText
         case .wifi:
-            let esc = { (s: String) in s.replacingOccurrences(of: "\\", with: "\\\\")
-                                        .replacingOccurrences(of: ",", with: "\\,")
-                                        .replacingOccurrences(of: ";", with: "\\;")
-                                        .replacingOccurrences(of: ":", with: "\\:") }
-            let encryption = wifiEncryption == "None" ? "nopass" : wifiEncryption
-            return "WIFI:T:\(encryption);S:\(esc(wifiSSID));P:\(esc(wifiPassword));H:\(wifiIsHidden ? "true" : "false");;"
+            let ssid = wifiSSID.trimmingCharacters(in: .whitespacesAndNewlines)
+            let escapedSSID = QRCodeService.escapeWifiString(ssid)
+            if wifiEncryption == "None" {
+                return "WIFI:T:nopass;S:\(escapedSSID);H:\(wifiIsHidden ? "true" : "false");;"
+            }
+            let encryption = wifiEncryption == "WPA/WPA2" ? "WPA" : wifiEncryption
+            let escapedPassword = QRCodeService.escapeWifiString(wifiPassword)
+            return "WIFI:T:\(encryption);S:\(escapedSSID);P:\(escapedPassword);H:\(wifiIsHidden ? "true" : "false");;"
         case .vcard:
-            return """
-            BEGIN:VCARD
-            VERSION:3.0
-            FN:\(contactName)
-            TEL:\(contactPhone)
-            EMAIL:\(contactEmail)
-            URL:\(contactWebsite)
-            END:VCARD
-            """
+            var lines = ["BEGIN:VCARD", "VERSION:3.0"]
+            let name = contactName.trimmingCharacters(in: .whitespacesAndNewlines)
+            let org = contactOrganization.trimmingCharacters(in: .whitespacesAndNewlines)
+            let title = contactTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+            let phone = contactPhone.trimmingCharacters(in: .whitespacesAndNewlines)
+            let email = contactEmail.trimmingCharacters(in: .whitespacesAndNewlines)
+            let website = contactWebsite.trimmingCharacters(in: .whitespacesAndNewlines)
+            let address = contactAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+
+            if !name.isEmpty { lines.append("FN:\(QRCodeService.escapeVCardString(name))") }
+            if !org.isEmpty { lines.append("ORG:\(QRCodeService.escapeVCardString(org))") }
+            if !title.isEmpty { lines.append("TITLE:\(QRCodeService.escapeVCardString(title))") }
+            if !phone.isEmpty { lines.append("TEL:\(QRCodeService.escapeVCardString(phone))") }
+            if !email.isEmpty { lines.append("EMAIL:\(QRCodeService.escapeVCardString(email))") }
+            if !website.isEmpty { lines.append("URL:\(QRCodeService.escapeVCardString(website))") }
+            if !address.isEmpty {
+                // ADR: POBox;Extended;Street;Locality;Region;PostalCode;Country
+                lines.append("ADR:;;\(QRCodeService.escapeVCardString(address));;;;")
+            }
+            lines.append("END:VCARD")
+            return lines.joined(separator: "\r\n")
         }
     }
 
@@ -123,8 +200,21 @@ final class QRCodeViewModel {
             pngData = nil
             svgData = nil
             isGenerating = false
+            validationMessage = nil
             return
         }
+
+        let payloadBytes = payload.utf8.count
+        let capacity = QRCodeService.byteCapacity(for: correctionLevel, hasLogo: logo != nil)
+        guard payloadBytes <= capacity else {
+            qrImage = nil
+            pngData = nil
+            svgData = nil
+            isGenerating = false
+            validationMessage = "Content exceeds QR capacity for current error correction level"
+            return
+        }
+        validationMessage = nil
 
         isGenerating = true
 
@@ -157,6 +247,7 @@ final class QRCodeViewModel {
         }
     }
 
+    @MainActor
     func exportSVG() async -> Bool {
         guard let svgData else { return false }
 
@@ -189,6 +280,7 @@ final class QRCodeViewModel {
         return true
     }
 
+    @MainActor
     func exportPNG() async -> Bool {
         guard let qrImage else { return false }
 
@@ -211,6 +303,7 @@ final class QRCodeViewModel {
         }
     }
 
+    @MainActor
     func selectLogo() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.png, .jpeg]
@@ -220,6 +313,7 @@ final class QRCodeViewModel {
         panel.begin { response in
             guard response == .OK, let url = panel.url else { return }
             self.logo = NSImage(contentsOf: url)
+            self.correctionLevel = .high
         }
     }
 
