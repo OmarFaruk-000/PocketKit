@@ -9,224 +9,495 @@ import UniformTypeIdentifiers
 struct QRCodeStudioView: View {
     @State private var viewModel = QRCodeViewModel()
     @State private var exportSize: CGFloat = 1024
+    @State private var showFeedback: Bool = false
+    @State private var feedbackMessage: String = ""
+    @State private var feedbackIsError: Bool = false
+
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
+        GeometryReader { geometry in
+            let isCompact = geometry.size.width < 680
+
+            if isCompact {
+                // Compact vertical layout
+                compactLayout
+            } else {
+                // Wide horizontal layout
+                wideLayout
+            }
+        }
+        .frame(minWidth: 360, minHeight: 380)
+    }
+
+    // MARK: - Wide Layout (Horizontal Split)
+    private var wideLayout: some View {
         HStack(spacing: 0) {
             // Left Configuration Column
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    // Header & Mode Switcher
-                    VStack(alignment: .leading, spacing: 12) {
-                        HStack {
-                            Text("QR Code Studio")
-                                .font(.system(size: 20, weight: .bold, design: .rounded))
-                            Spacer()
-                            Button("Sample") {
-                                viewModel.applySample()
-                            }
-                            .controlSize(.small)
-                        }
-
-                        Picker("", selection: $viewModel.selectedType) {
-                            ForEach(QRType.allCases) { type in
-                                Text(type.rawValue).tag(type)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                    }
-                    .padding(.horizontal, 18)
-                    .padding(.top, 16)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                    // Dynamic Input Card
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("Content")
-                            .font(.headline)
-                            .padding(.horizontal, 18)
-
-                        switch viewModel.selectedType {
-                        case .urlText:
-                            VStack(spacing: 8) {
-                                TextEditor(text: $viewModel.inputText)
-                                    .frame(height: 96)
-                                    .textFieldStyle(.plain)
-                                    .padding(8)
-                                    .background(Color(nsColor: .textBackgroundColor))
-                                    .cornerRadius(8)
-
-                                HStack {
-                                    Button("Clear") { viewModel.inputText = "" }
-                                    Spacer()
-                                    Button("Paste") {
-                                        if let clipboard = NSPasteboard.general.string(forType: .string) {
-                                            viewModel.inputText = clipboard
-                                        }
-                                    }
-                                }
-                            }
-                            .padding(.horizontal, 18)
-
-                        case .wifi:
-                            VStack(spacing: 8) {
-                                TextField("Network Name (SSID)", text: $viewModel.wifiSSID)
-                                SecureField("Password", text: $viewModel.wifiPassword)
-                                Picker("Security", selection: $viewModel.wifiEncryption) {
-                                    ForEach(QRType.wifi.encryptionOptions, id: \.self) { Text($0).tag($0) }
-                                }
-                                Toggle("Hidden Network", isOn: $viewModel.wifiIsHidden)
-                            }
-                            .textFieldStyle(.roundedBorder)
-                            .padding(.horizontal, 18)
-
-                        case .vcard:
-                            VStack(spacing: 8) {
-                                TextField("Full Name", text: $viewModel.contactName)
-                                TextField("Organization", text: .constant("")) // Needs ViewModel update
-                                TextField("Phone", text: $viewModel.contactPhone)
-                                TextField("Email", text: $viewModel.contactEmail)
-                                TextField("Website", text: $viewModel.contactWebsite)
-                            }
-                            .textFieldStyle(.roundedBorder)
-                            .padding(.horizontal, 18)
-                        }
-                    }
-
-                    // Appearance Card
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("Appearance & Branding")
-                            .font(.headline)
-                            .padding(.horizontal, 18)
-
-                        HStack {
-                            ColorPicker("Foreground", selection: $viewModel.foregroundColor)
-                            Spacer()
-                            ColorPicker("Background", selection: $viewModel.backgroundColor)
-                        }
-                        .padding(.horizontal, 18)
-
-                        // Color Presets (2x2 Grid)
-                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                            ForEach(QRPreset.presets) { preset in
-                                Button(action: {
-                                    viewModel.foregroundColor = preset.foreground
-                                    viewModel.backgroundColor = preset.background
-                                }) {
-                                    HStack {
-                                        Rectangle().fill(preset.foreground).frame(width: 16, height: 16)
-                                        Text(preset.name).font(.caption)
-                                    }
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(8)
-                                    .background(Color(nsColor: .controlBackgroundColor))
-                                    .cornerRadius(6)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        .padding(.horizontal, 18)
-
-                        // Quiet Zone
-                        VStack(alignment: .leading) {
-                            Text("Quiet Zone (Margin): \(viewModel.margin, specifier: "%.0f")")
-                                .font(.caption)
-                            Slider(value: $viewModel.margin, in: 0...4, step: 1)
-                        }
-                        .padding(.horizontal, 18)
-
-                        // Logo
-                        HStack {
-                            Text("Logo")
-                            Spacer()
-                            if let logo = viewModel.logo {
-                                Text("Selected").font(.caption).foregroundColor(.secondary)
-                                Button("Remove") { viewModel.removeLogo() }.controlSize(.small)
-                            } else {
-                                Button("Choose Logo...") { viewModel.selectLogo() }.controlSize(.small)
-                            }
-                        }
-                        .padding(.horizontal, 18)
-
-                        // Correction Level
-                        VStack(alignment: .leading) {
-                            Text("Error Correction")
-                                .font(.caption)
-                            Picker("", selection: $viewModel.correctionLevel) {
-                                ForEach(QRCorrectionLevel.allCases) { Text($0.label).tag($0) }
-                            }
-                            .disabled(viewModel.logo != nil)
-                        }
-                        .padding(.horizontal, 18)
-                    }
-
-                    // Export Resolution Card
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("Export Resolution")
-                            .font(.headline)
-                            .padding(.horizontal, 18)
-
-                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                            ForEach([512, 1024, 2048, 4096], id: \.self) { size in
-                                Button("\(size) px") {
-                                    exportSize = CGFloat(size)
-                                    viewModel.outputDimension = CGFloat(size)
-                                    viewModel.generateQRCode()
-                                }
-                                .controlSize(.regular)
-                            }
-                        }
-                        .padding(.horizontal, 18)
-                    }
-                }
-                .padding(.vertical, 16)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .frame(minWidth: 370, idealWidth: 410, maxWidth: 450)
+            configurationColumn
+                .frame(minWidth: 370, idealWidth: 410, maxWidth: 450)
 
             Divider()
 
             // Right Live Preview Canvas
-            VStack(spacing: 24) {
-                Spacer()
+            previewColumn
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .background(Color(nsColor: .controlBackgroundColor))
+    }
 
-                if let qrImage = viewModel.qrImage {
-                    VStack(spacing: 16) {
+    // MARK: - Compact Layout (Vertical Stack)
+    private var compactLayout: some View {
+        ScrollView {
+            VStack(spacing: 20) {
+                configurationColumn
+                    .frame(maxWidth: .infinity)
+
+                Divider()
+                    .padding(.horizontal, 12)
+
+                previewColumn
+                    .frame(maxWidth: .infinity)
+            }
+            .padding(.vertical, 16)
+        }
+        .background(Color(nsColor: .controlBackgroundColor))
+    }
+
+    // MARK: - Configuration Column (Shared)
+    private var configurationColumn: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                // Header & Mode Switcher
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        Text("QR Code Studio")
+                            .font(.system(size: 20, weight: .bold, design: .rounded))
+                        Spacer()
+                        Button("Sample") {
+                            viewModel.applySample()
+                        }
+                        .controlSize(.small)
+                        .accessibilityLabel("Load sample data")
+                    }
+
+                    Picker("", selection: $viewModel.selectedType) {
+                        ForEach(QRType.allCases) { type in
+                            Text(type.rawValue).tag(type)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityLabel("QR Code Type")
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                // Dynamic Input Card
+                DynamicInputCard(viewModel: viewModel)
+                    .padding(.horizontal, 18)
+
+                // Appearance Card
+                AppearanceCard(viewModel: viewModel)
+                    .padding(.horizontal, 18)
+
+                // Export Resolution Card
+                ExportResolutionCard(viewModel: viewModel, exportSize: $exportSize)
+                    .padding(.horizontal, 18)
+            }
+            .padding(.vertical, 16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    // MARK: - Preview Column (Shared)
+    private var previewColumn: some View {
+        VStack(spacing: 24) {
+            Spacer(minLength: 20)
+
+            if let qrImage = viewModel.qrImage {
+                VStack(spacing: 16) {
+                    ZStack {
                         Image(nsImage: qrImage)
                             .interpolation(.none)
                             .resizable()
                             .scaledToFit()
-                            .frame(maxWidth: 300, maxHeight: 300)
+                            .frame(maxWidth: .infinity, maxHeight: 300)
                             .padding(24)
-                            .background(Color.white)
+                            .background(Color(nsColor: .windowBackgroundColor))
                             .cornerRadius(14)
                             .shadow(color: .black.opacity(0.1), radius: 10)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 14)
+                                    .strokeBorder(adaptiveBorderColor, lineWidth: 1)
+                            )
+                            .accessibilityLabel("QR Code preview")
+                            .accessibilityValue("QR Code generated with \(viewModel.selectedType.rawValue) type")
 
-                        Text("Scan Ready • High Contrast")
-                            .font(.caption)
-                            .padding(8)
-                            .background(Color.green.opacity(0.1))
-                            .foregroundColor(.green)
-                            .cornerRadius(6)
+                        if viewModel.isGenerating {
+                            ProgressView()
+                                .controlSize(.large)
+                                .frame(width: 60, height: 60)
+                                .background(Color(nsColor: .controlBackgroundColor).opacity(0.9))
+                                .cornerRadius(10)
+                                .accessibilityLabel("Generating QR code")
+                        }
                     }
-                } else {
-                    Text("Enter details to generate live QR")
+
+                    Text("Scan Ready • High Contrast")
+                        .font(.caption)
+                        .padding(8)
+                        .background(Color(nsColor: .controlBackgroundColor))
                         .foregroundColor(.secondary)
+                        .cornerRadius(6)
                 }
-
-                // Action Buttons
-                HStack {
-                    Button("Copy Image") { viewModel.copyToClipboard() }
-                    Button("Save PNG...") { viewModel.exportPNG() }
-                    Button("Save SVG...") { viewModel.exportSVG() }
+            } else {
+                VStack(spacing: 16) {
+                    if viewModel.isGenerating {
+                        ProgressView()
+                            .controlSize(.large)
+                            .frame(width: 60, height: 60)
+                            .background(Color(nsColor: .controlBackgroundColor).opacity(0.9))
+                            .cornerRadius(10)
+                            .accessibilityLabel("Generating QR code")
+                    } else {
+                        Text("Enter details to generate live QR")
+                            .foregroundColor(.secondary)
+                    }
                 }
-
-                Spacer()
+                .frame(maxWidth: .infinity, minHeight: 200)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(nsColor: .controlBackgroundColor).opacity(0.3))
+
+            // Action Buttons
+            HStack(spacing: 12) {
+                Button("Copy Image") {
+                    let success = viewModel.copyToClipboard()
+                    showFeedback(message: success ? "Copied to clipboard" : "Failed to copy", isError: !success)
+                }
+                .accessibilityLabel("Copy QR code image to clipboard")
+
+                Button("Save PNG...") {
+                    Task {
+                        let success = await viewModel.exportPNG()
+                        await MainActor.run {
+                            showFeedback(message: success ? "Saved as PNG" : "Save cancelled or failed", isError: !success)
+                        }
+                    }
+                }
+                .accessibilityLabel("Save QR code as PNG")
+
+                Button("Save SVG...") {
+                    Task {
+                        let success = await viewModel.exportSVG()
+                        await MainActor.run {
+                            showFeedback(message: success ? "Saved as SVG" : "Save cancelled or failed", isError: !success)
+                        }
+                    }
+                }
+                .accessibilityLabel("Save QR code as SVG")
+            }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 12)
+            .background(adaptiveCardBackground)
+            .cornerRadius(10)
+            .overlay(
+                RoundedRectangle(cornerRadius: 10)
+                    .strokeBorder(adaptiveBorderColor, lineWidth: 1)
+            )
+
+            Spacer(minLength: 20)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(nsColor: .controlBackgroundColor))
+        .overlay(feedbackOverlay)
+    }
+
+    // MARK: - Computed Properties for Adaptive Colors
+    private var adaptiveBorderColor: Color {
+        colorScheme == .light ? Color.black.opacity(0.24) : Color.white.opacity(0.20)
+    }
+
+    private var adaptiveCardBackground: Color {
+        colorScheme == .light ? Color(nsColor: .controlBackgroundColor) : Color.white.opacity(0.05)
+    }
+
+    private var feedbackOverlay: some View {
+        VStack {
+            if showFeedback {
+                Text(feedbackMessage)
+                    .font(.system(size: 13, weight: .medium))
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(feedbackIsError ? Color.red.opacity(0.9) : adaptiveCardBackground)
+                    .foregroundColor(feedbackIsError ? .white : .primary)
+                    .cornerRadius(8)
+                    .shadow(color: .black.opacity(0.15), radius: 8, x: 0, y: 4)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .zIndex(1)
+            }
+            Spacer()
+        }
+        .padding(.top, 20)
+        .animation(.spring(response: 0.3, dampingFraction: 0.8), value: showFeedback)
+    }
+
+    private func showFeedback(message: String, isError: Bool) {
+        feedbackMessage = message
+        feedbackIsError = isError
+        withAnimation { showFeedback = true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            withAnimation { showFeedback = false }
+        }
+    }
+}
+
+// MARK: - Dynamic Input Card
+private struct DynamicInputCard: View {
+    @Bindable var viewModel: QRCodeViewModel
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var adaptiveBorderColor: Color {
+        colorScheme == .light ? Color.black.opacity(0.24) : Color.white.opacity(0.20)
+    }
+
+    private var adaptiveCardBackground: Color {
+        colorScheme == .light ? Color(nsColor: .controlBackgroundColor) : Color.white.opacity(0.05)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Content")
+                .font(.headline)
+                .padding(.horizontal, 18)
+
+            switch viewModel.selectedType {
+            case .urlText:
+                VStack(spacing: 8) {
+                    TextEditor(text: $viewModel.inputText)
+                        .frame(height: 96)
+                        .textFieldStyle(.plain)
+                        .padding(8)
+                        .background(Color(nsColor: .textBackgroundColor))
+                        .cornerRadius(8)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8)
+                                .strokeBorder(adaptiveBorderColor, lineWidth: 1)
+                        )
+                        .accessibilityLabel("QR Code content input")
+
+                    HStack {
+                        Button("Clear") { viewModel.inputText = "" }
+                            .accessibilityLabel("Clear input")
+                        Spacer()
+                        Button("Paste") {
+                            if let clipboard = NSPasteboard.general.string(forType: .string) {
+                                viewModel.inputText = clipboard
+                            }
+                        }
+                        .accessibilityLabel("Paste from clipboard")
+                    }
+                }
+                .padding(.horizontal, 18)
+
+            case .wifi:
+                VStack(spacing: 8) {
+                    TextField("Network Name (SSID)", text: $viewModel.wifiSSID)
+                        .accessibilityLabel("WiFi network name")
+                    SecureField("Password", text: $viewModel.wifiPassword)
+                        .accessibilityLabel("WiFi password")
+                    Picker("Security", selection: $viewModel.wifiEncryption) {
+                        ForEach(QRType.wifi.encryptionOptions, id: \.self) { Text($0).tag($0) }
+                    }
+                    .accessibilityLabel("WiFi encryption type")
+                    Toggle("Hidden Network", isOn: $viewModel.wifiIsHidden)
+                        .accessibilityLabel("Hidden network")
+                }
+                .textFieldStyle(.roundedBorder)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6)
+                        .strokeBorder(adaptiveBorderColor, lineWidth: 1)
+                )
+                .padding(.horizontal, 18)
+
+            case .vcard:
+                VStack(spacing: 8) {
+                    TextField("Full Name", text: $viewModel.contactName)
+                        .accessibilityLabel("Contact full name")
+                    TextField("Organization", text: .constant(""))
+                        .accessibilityLabel("Contact organization")
+                    TextField("Phone", text: $viewModel.contactPhone)
+                        .accessibilityLabel("Contact phone")
+                    TextField("Email", text: $viewModel.contactEmail)
+                        .accessibilityLabel("Contact email")
+                    TextField("Website", text: $viewModel.contactWebsite)
+                        .accessibilityLabel("Contact website")
+                }
+                .textFieldStyle(.roundedBorder)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6)
+                        .strokeBorder(adaptiveBorderColor, lineWidth: 1)
+                )
+                .padding(.horizontal, 18)
+            }
+        }
+        .padding(.vertical, 12)
+        .background(adaptiveCardBackground)
+        .cornerRadius(10)
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .strokeBorder(adaptiveBorderColor, lineWidth: 1)
+        )
+    }
+}
+
+// MARK: - Appearance Card
+private struct AppearanceCard: View {
+    @Bindable var viewModel: QRCodeViewModel
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var adaptiveBorderColor: Color {
+        colorScheme == .light ? Color.black.opacity(0.24) : Color.white.opacity(0.20)
+    }
+
+    private var adaptiveCardBackground: Color {
+        colorScheme == .light ? Color(nsColor: .controlBackgroundColor) : Color.white.opacity(0.05)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Appearance & Branding")
+                .font(.headline)
+                .padding(.horizontal, 18)
+
+            HStack {
+                ColorPicker("Foreground", selection: $viewModel.foregroundColor)
+                    .accessibilityLabel("QR code foreground color")
+                Spacer()
+                ColorPicker("Background", selection: $viewModel.backgroundColor)
+                    .accessibilityLabel("QR code background color")
+            }
+            .padding(.horizontal, 18)
+
+            // Color Presets (2x2 Grid)
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                ForEach(QRPreset.presets) { preset in
+                    Button(action: {
+                        viewModel.foregroundColor = preset.foreground
+                        viewModel.backgroundColor = preset.background
+                    }) {
+                        HStack {
+                            Rectangle().fill(preset.foreground).frame(width: 16, height: 16)
+                            Text(preset.name).font(.caption)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(8)
+                        .background(adaptiveCardBackground)
+                        .cornerRadius(6)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6)
+                                .strokeBorder(adaptiveBorderColor, lineWidth: 1)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Apply \(preset.name) color preset")
+                }
+            }
+            .padding(.horizontal, 18)
+
+            // Quiet Zone
+            VStack(alignment: .leading) {
+                Text("Quiet Zone (Margin): \(viewModel.margin, specifier: "%.0f")")
+                    .font(.caption)
+                Slider(value: $viewModel.margin, in: 0...4, step: 1)
+                    .accessibilityLabel("Quiet zone margin")
+                    .accessibilityValue("\(viewModel.margin, specifier: "%.0f") modules")
+            }
+            .padding(.horizontal, 18)
+
+            // Logo
+            HStack {
+                Text("Logo")
+                Spacer()
+                if viewModel.logo != nil {
+                    Text("Selected").font(.caption).foregroundColor(.secondary)
+                    Button("Remove") { viewModel.removeLogo() }.controlSize(.small)
+                        .accessibilityLabel("Remove logo")
+                } else {
+                    Button("Choose Logo...") { viewModel.selectLogo() }.controlSize(.small)
+                        .accessibilityLabel("Choose logo image")
+                }
+            }
+            .padding(.horizontal, 18)
+
+            // Correction Level
+            VStack(alignment: .leading) {
+                Text("Error Correction")
+                    .font(.caption)
+                Picker("", selection: $viewModel.correctionLevel) {
+                    ForEach(QRCorrectionLevel.allCases) { Text($0.label).tag($0) }
+                }
+                .disabled(viewModel.logo != nil)
+                .accessibilityLabel("Error correction level")
+            }
+            .padding(.horizontal, 18)
+        }
+        .padding(.vertical, 12)
+        .background(adaptiveCardBackground)
+        .cornerRadius(10)
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .strokeBorder(adaptiveBorderColor, lineWidth: 1)
+        )
+    }
+}
+
+// MARK: - Export Resolution Card
+private struct ExportResolutionCard: View {
+    @Bindable var viewModel: QRCodeViewModel
+    @Binding var exportSize: CGFloat
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var adaptiveBorderColor: Color {
+        colorScheme == .light ? Color.black.opacity(0.24) : Color.white.opacity(0.20)
+    }
+
+    private var adaptiveCardBackground: Color {
+        colorScheme == .light ? Color(nsColor: .controlBackgroundColor) : Color.white.opacity(0.05)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Export Resolution")
+                .font(.headline)
+                .padding(.horizontal, 18)
+
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                ForEach([512, 1024, 2048, 4096], id: \.self) { size in
+                    Button("\(size) px") {
+                        exportSize = CGFloat(size)
+                        viewModel.outputDimension = CGFloat(size)
+                        viewModel.generateQRCode()
+                    }
+                    .controlSize(.regular)
+                    .accessibilityLabel("Set export resolution to \(size) pixels")
+                }
+            }
+            .padding(.horizontal, 18)
+        }
+        .padding(.vertical, 12)
+        .background(adaptiveCardBackground)
+        .cornerRadius(10)
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .strokeBorder(adaptiveBorderColor, lineWidth: 1)
+        )
     }
 }
 
 #Preview {
     QRCodeStudioView()
+        .frame(width: 900, height: 600)
 }

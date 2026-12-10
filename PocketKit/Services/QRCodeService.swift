@@ -52,18 +52,56 @@ final class QRCodeService {
         let totalModules = moduleCount + margin * 2
         let scale = dimension / totalModules
         let transform = CGAffineTransform(scaleX: scale, y: scale).translatedBy(x: margin, y: margin)
-        let transformedImage = coloredImage.transformed(by: transform)
+        let translatedImage = coloredImage.transformed(by: transform)
 
-        guard let cgImage = context.createCGImage(transformedImage, from: transformedImage.extent) else { return (nil, nil, nil) }
+        // Render CIImage to CGImage
+        guard let qrCGImage = context.createCGImage(translatedImage, from: translatedImage.extent) else { return (nil, nil, nil) }
 
-        var nsImage = NSImage(cgImage: cgImage, size: NSSize(width: dimension, height: dimension))
-
-        // Add logo if present
+        // Composite Logo using CGContext (Thread-safe)
+        let finalImage: NSImage
         if let logo = logo {
-            nsImage = addLogo(to: nsImage, logo: logo)
+            let logoSize = dimension * 0.22
+            let logoRect = CGRect(
+                x: (dimension - logoSize) / 2,
+                y: (dimension - logoSize) / 2,
+                width: logoSize,
+                height: logoSize
+            )
+
+            let colorSpace = CGColorSpaceCreateDeviceRGB()
+            guard let ctx = CGContext(
+                data: nil,
+                width: Int(dimension),
+                height: Int(dimension),
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: colorSpace,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return (NSImage(cgImage: qrCGImage, size: NSSize(width: dimension, height: dimension)), nil, nil) }
+
+            ctx.draw(qrCGImage, in: CGRect(x: 0, y: 0, width: dimension, height: dimension))
+
+            // White backing for logo
+            let padding: CGFloat = 8
+            let paddedRect = logoRect.insetBy(dx: -padding, dy: -padding)
+            ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+            ctx.fill(paddedRect)
+
+            // Draw logo
+            if let logoCGImage = logo.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+                ctx.draw(logoCGImage, in: logoRect)
+            }
+
+            if let finalCGImage = ctx.makeImage() {
+                finalImage = NSImage(cgImage: finalCGImage, size: NSSize(width: dimension, height: dimension))
+            } else {
+                finalImage = NSImage(cgImage: qrCGImage, size: NSSize(width: dimension, height: dimension))
+            }
+        } else {
+            finalImage = NSImage(cgImage: qrCGImage, size: NSSize(width: dimension, height: dimension))
         }
 
-        let rep = NSBitmapImageRep(cgImage: nsImage.cgImage(forProposedRect: nil, context: nil, hints: nil)!)
+        let rep = NSBitmapImageRep(cgImage: finalImage.cgImage(forProposedRect: nil, context: nil, hints: nil)!)
         let pngData = rep.representation(using: .png, properties: [:])
 
         // Generate SVG
@@ -76,7 +114,7 @@ final class QRCodeService {
             logo: logo
         )
 
-        return (nsImage, pngData, svgString)
+        return (finalImage, pngData, svgString)
     }
 
     private func getQRMatrix(outputCIImage: CIImage) -> [[Bool]] {
@@ -123,15 +161,15 @@ final class QRCodeService {
         let bgColor = NSColor(backgroundColor).usingColorSpace(.sRGB) ?? .white
 
         let fgHex = String(format: "#%02X%02X%02X",
-            Int((fgColor.redComponent ?? 0) * 255),
-            Int((fgColor.greenComponent ?? 0) * 255),
-            Int((fgColor.blueComponent ?? 0) * 255)
+            Int(fgColor.redComponent * 255),
+            Int(fgColor.greenComponent * 255),
+            Int(fgColor.blueComponent * 255)
         )
 
         let bgHex = String(format: "#%02X%02X%02X",
-            Int((bgColor.redComponent ?? 1) * 255),
-            Int((bgColor.greenComponent ?? 1) * 255),
-            Int((bgColor.blueComponent ?? 1) * 255)
+            Int(bgColor.redComponent * 255),
+            Int(bgColor.greenComponent * 255),
+            Int(bgColor.blueComponent * 255)
         )
 
         var svg = """
@@ -185,35 +223,12 @@ final class QRCodeService {
         return pngData.base64EncodedString()
     }
 
-    private func addLogo(to baseImage: NSImage, logo: NSImage) -> NSImage {
-        let size = baseImage.size
-        let newImage = NSImage(size: size)
-        newImage.lockFocus()
-        baseImage.draw(in: NSRect(origin: .zero, size: size))
-
-        let logoSize = NSSize(width: size.width * 0.25, height: size.height * 0.25)
-        let logoRect = NSRect(
-            x: (size.width - logoSize.width) / 2,
-            y: (size.height - logoSize.height) / 2,
-            width: logoSize.width,
-            height: logoSize.height
-        )
-
-        // White backing for logo
-        NSColor.white.setFill()
-        NSBezierPath(rect: logoRect.insetBy(dx: -4, dy: -4)).fill()
-
-        logo.draw(in: logoRect)
-        newImage.unlockFocus()
-        return newImage
-    }
-
     func calculateContrastRatio(foreground: Color, background: Color) -> Double {
         let fg = NSColor(foreground).usingColorSpace(.sRGB) ?? .black
         let bg = NSColor(background).usingColorSpace(.sRGB) ?? .white
 
-        let fgLuminance = calculateLuminance(r: fg.redComponent ?? 0, g: fg.greenComponent ?? 0, b: fg.blueComponent ?? 0)
-        let bgLuminance = calculateLuminance(r: bg.redComponent ?? 1, g: bg.greenComponent ?? 1, b: bg.blueComponent ?? 1)
+        let fgLuminance = calculateLuminance(r: fg.redComponent, g: fg.greenComponent, b: fg.blueComponent)
+        let bgLuminance = calculateLuminance(r: bg.redComponent, g: bg.greenComponent, b: bg.blueComponent)
 
         let lighter = max(fgLuminance, bgLuminance)
         let darker = min(fgLuminance, bgLuminance)

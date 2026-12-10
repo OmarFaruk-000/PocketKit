@@ -12,152 +12,362 @@ enum DeveloperTool: String, CaseIterable, Identifiable {
     case url = "URL Encode/Decode"
 
     var id: String { rawValue }
+
+    var icon: String {
+        switch self {
+        case .json: return "curlybraces"
+        case .base64: return "lock.doc"
+        case .url: return "link"
+        }
+    }
+
+    var shortName: String {
+        switch self {
+        case .json: return "JSON"
+        case .base64: return "Base64"
+        case .url: return "URL"
+        }
+    }
 }
 
 struct TextToolView: View {
     @State private var viewModel = TextToolViewModel()
     @State private var selectedTool: DeveloperTool = .json
     @State private var showCopied = false
+    @State private var showFeedback: Bool = false
+    @State private var feedbackMessage: String = ""
+    @State private var feedbackIsError: Bool = false
 
     var body: some View {
-        HSplitView {
-            // Input Section
-            VStack(alignment: .leading, spacing: 0) {
-                HStack {
-                    Text("INPUT")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundColor(.secondary)
-                    Spacer()
-                    Text("\(viewModel.stats.characterCount) chars")
-                        .font(.system(size: 10))
-                        .foregroundColor(.secondary)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 4)
-                .background(Color.primary.opacity(0.03))
-                .frame(maxWidth: .infinity, alignment: .leading)
+        GeometryReader { geometry in
+            let isWide = geometry.size.width >= 680
 
-                HStack(spacing: 0) {
-                    // Line number gutter
-                    ScrollView(.vertical, showsIndicators: false) {
-                        VStack(alignment: .trailing, spacing: 0) {
-                            ForEach(1...max(1, lineCount), id: \.self) { i in
-                                Text("\(i)")
-                                    .font(.system(.body, design: .monospaced))
-                                    .foregroundColor(.secondary.opacity(0.5))
-                                    .frame(width: 30, height: 20)
-                            }
+            VStack(spacing: 0) {
+                headerBar(isWide: isWide)
+                    .background(AdaptiveCardBackground())
+                    .overlay(Divider(), alignment: .bottom)
+
+                if isWide {
+                    HSplitView {
+                        pane(title: "INPUT", trailing: "\(viewModel.stats.characterCount) chars") {
+                            inputEditor
                         }
-                    }
-                    .padding(.vertical, 8)
-                    .background(Color.primary.opacity(0.05))
+                        .frame(minWidth: 260, idealWidth: 350)
 
-                    TextEditor(text: $viewModel.inputText)
-                        .font(.system(.body, design: .monospaced))
-                        .scrollContentBackground(.hidden)
-                        .padding(8)
-                        .background(Color(nsColor: .textBackgroundColor))
-                }
-            }
-            .frame(minWidth: 200)
-
-            // Output Section
-            VStack(alignment: .leading, spacing: 0) {
-                HStack {
-                    Text("OUTPUT")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundColor(.secondary)
-                    Spacer()
-
-                    // Contextual Buttons
-                    HStack(spacing: 8) {
-                        switch selectedTool {
-                        case .json:
-                            Button("Format") { viewModel.formatJSON() }
-                            Button("Minify") { viewModel.minifyJSON() }
-                            Button("Validate") { viewModel.validateJSON() }
-                        case .base64:
-                            Button("Encode") { viewModel.encodeBase64() }
-                            Button("Decode") { viewModel.decodeBase64() }
-                        case .url:
-                            Button("Encode") { viewModel.urlEncode() }
-                            Button("Decode") { viewModel.urlDecode() }
+                        pane(title: "OUTPUT", trailing: "") {
+                            outputView
                         }
+                        .frame(minWidth: 260)
                     }
-                    .controlSize(.small)
-
-                    if !viewModel.outputText.isEmpty {
-                        Button(action: {
-                            viewModel.copyOutputToClipboard()
-                            withAnimation { showCopied = true }
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-                                withAnimation { showCopied = false }
-                            }
-                        }) {
-                            Label(showCopied ? "Copied" : "Copy", systemImage: showCopied ? "checkmark" : "doc.on.doc")
+                } else {
+                    VSplitView {
+                        pane(title: "INPUT", trailing: "\(viewModel.stats.characterCount) chars") {
+                            inputEditor
                         }
-                        .controlSize(.small)
-                        .foregroundColor(showCopied ? .green : .accentColor)
+                        .frame(minHeight: 140, idealHeight: 220)
+
+                        pane(title: "OUTPUT", trailing: "") {
+                            outputView
+                        }
+                        .frame(minHeight: 140)
                     }
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 4)
-                .background(Color.primary.opacity(0.03))
-
-                // Syntax highlighted output
-                ScrollView {
-                    Text(highlightJSON(viewModel.outputText))
-                        .font(.system(.body, design: .monospaced))
-                        .padding(8)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .background(Color(nsColor: .controlBackgroundColor))
             }
-            .frame(minWidth: 200)
-        }
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Picker("Tool", selection: $selectedTool) {
-                    ForEach(DeveloperTool.allCases) { tool in
-                        Text(tool.rawValue).tag(tool)
-                    }
-                }
-                .pickerStyle(.segmented)
-            }
-
-            ToolbarItemGroup(placement: .secondaryAction) {
-                Button("Load Sample") {
-                    viewModel.loadSample(for: selectedTool)
-                }
-                Button(action: viewModel.pasteFromClipboard) {
-                    Image(systemName: "doc.on.clipboard")
-                }
-                Button(action: viewModel.clear) {
-                    Image(systemName: "trash")
-                }
-            }
-
-            ToolbarItem(placement: .status) {
-                if selectedTool == .json {
-                    let status = viewModel.validationStatus
-                    Text(status.message)
-                        .font(.caption)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(Capsule().fill(status.isValid ? Color.green.opacity(0.2) : Color.red.opacity(0.2)))
-                        .foregroundColor(status.isValid ? .green : .red)
-                }
-            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color(nsColor: .controlBackgroundColor))
         }
         .alert("Error", isPresented: $viewModel.showAlert) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(viewModel.alertMessage ?? "An unknown error occurred.")
         }
-        .onChange(of: viewModel.inputText) {
-            if selectedTool == .json {
-                // validation is handled by viewModel
+        .overlay(feedbackOverlay)
+    }
+
+    // MARK: - Header
+
+    @ViewBuilder
+    private func headerBar(isWide: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if isWide {
+                // Single balanced row: picker (max 430) … Spacer … actions + utilities
+                HStack(spacing: 10) {
+                    toolPicker
+                        .frame(maxWidth: 430)
+
+                    Spacer()
+
+                    utilityButtons
+                    Divider()
+                        .frame(height: 20)
+                    actionButtons
+                    copyButton
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+            } else {
+                // Compact: Row 1 = picker + Sample/Copy/Clear, Row 2 = actions full width
+                HStack(spacing: 8) {
+                    toolPicker
+                    Spacer()
+                    utilityButtons
+                }
+                .padding(.horizontal, 10)
+                .padding(.top, 8)
+
+                HStack(spacing: 8) {
+                    ForEach(Array(actionTitles.enumerated()), id: \.offset) { pair in
+                        Button(pair.element.title, action: pair.element.action)
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .frame(maxWidth: .infinity)
+                            .accessibilityLabel(pair.element.title)
+                    }
+                    copyButton
+                }
+                .padding(.horizontal, 10)
+                .padding(.bottom, 8)
+
+                if selectedTool == .url {
+                    urlModeRow
+                        .padding(.horizontal, 10)
+                        .padding(.bottom, 8)
+                }
             }
+
+            if isWide && selectedTool == .url {
+                urlModeRow
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 6)
+            }
+
+            if selectedTool == .json {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(viewModel.validationStatus.isValid ? Color.green : Color.red)
+                        .frame(width: 8, height: 8)
+                    Text(viewModel.validationStatus.message)
+                        .font(.caption)
+                        .foregroundColor(viewModel.validationStatus.isValid ? .green : .red)
+                        .lineLimit(1)
+                    Spacer()
+                }
+                .padding(.horizontal, isWide ? 12 : 10)
+                .padding(.bottom, 6)
+                .accessibilityLabel(viewModel.validationStatus.isValid ? "JSON is valid" : "JSON is invalid")
+            }
+        }
+    }
+
+    private var toolPicker: some View {
+        Picker("Tool", selection: $selectedTool) {
+            ForEach(DeveloperTool.allCases) { tool in
+                Label(tool.rawValue, systemImage: tool.icon).tag(tool)
+            }
+        }
+        .pickerStyle(.segmented)
+        .accessibilityLabel("Select developer tool")
+    }
+
+    private var utilityButtons: some View {
+        HStack(spacing: 6) {
+            Button("Sample") {
+                viewModel.loadSample(for: selectedTool)
+                showFeedback(message: "Sample loaded", isError: false)
+            }
+            .accessibilityLabel("Load sample")
+
+            Button("Clear") {
+                viewModel.clear()
+            }
+            .accessibilityLabel("Clear input and output")
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private var copyButton: some View {
+        Button {
+            viewModel.copyOutputToClipboard()
+            showFeedback(message: "Copied to clipboard", isError: false)
+            withAnimation { showCopied = true }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                withAnimation { showCopied = false }
+            }
+        } label: {
+            Label(showCopied ? "Copied" : "Copy", systemImage: showCopied ? "checkmark" : "doc.on.doc")
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+        }
+        .buttonStyle(.borderedProminent)
+        .controlSize(.small)
+        .tint(showCopied ? .green : .accentColor)
+        .accessibilityLabel(showCopied ? "Copied to clipboard" : "Copy output to clipboard")
+        .disabled(viewModel.outputText.isEmpty)
+        .opacity(viewModel.outputText.isEmpty ? 0.4 : 1.0)
+    }
+
+    private var actionTitles: [(title: String, action: () -> Void)] {
+        switch selectedTool {
+        case .json:
+            return [
+                ("Format", { viewModel.formatJSON() }),
+                ("Minify", { viewModel.minifyJSON() }),
+                ("Validate", { viewModel.validateJSON() })
+            ]
+        case .base64:
+            return [
+                ("Encode", { viewModel.encodeBase64() }),
+                ("Decode", { viewModel.decodeBase64() })
+            ]
+        case .url:
+            return [
+                ("Encode", { viewModel.urlEncode() }),
+                ("Decode", { viewModel.urlDecode() })
+            ]
+        }
+    }
+
+    private var actionButtons: some View {
+        HStack(spacing: 6) {
+            ForEach(Array(actionTitles.enumerated()), id: \.offset) { pair in
+                Button(pair.element.title, action: pair.element.action)
+                    .accessibilityLabel(pair.element.title)
+            }
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    // Clearly labeled mode pill for URL — never an unlabeled switch.
+    // The service encodes/decodes the whole string, so this is a display-mode hint
+    // the user can see; encoding itself is unchanged.
+    private var urlModeRow: some View {
+        HStack(spacing: 8) {
+            Text("URL mode:")
+                .font(.caption)
+                .foregroundColor(.secondary)
+                .lineLimit(1)
+
+            Picker("URL mode", selection: $urlMode) {
+                Text("Full URL").tag(URLMode.full)
+                Text("Component").tag(URLMode.component)
+            }
+            .pickerStyle(.segmented)
+            .frame(maxWidth: 220)
+            .accessibilityLabel("URL mode: full URL or single component")
+
+            Spacer()
+        }
+    }
+
+    @State private var urlMode: URLMode = .full
+
+    private enum URLMode {
+        case full, component
+    }
+
+    // MARK: - Panes
+
+    @ViewBuilder
+    private func pane<Content: View>(title: String, trailing: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text(title)
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundColor(.secondary)
+                Spacer()
+                if !trailing.isEmpty {
+                    Text(trailing)
+                        .font(.system(size: 10))
+                        .foregroundColor(.secondary)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(AdaptiveCardBackground())
+
+            content()
+        }
+        .background(AdaptiveCardBackground())
+        .cornerRadius(8)
+        .overlay(
+            RoundedRectangle(cornerRadius: 8)
+                .strokeBorder(AdaptiveBorderColor(), lineWidth: 1)
+        )
+        .padding(12)
+    }
+
+    private var inputEditor: some View {
+        HStack(spacing: 0) {
+            LineNumberGutter(lineCount: lineCount)
+                .frame(width: 40)
+                .background(AdaptiveCardBackground())
+                .overlay(
+                    Rectangle()
+                        .fill(Color.primary.opacity(0.24))
+                        .frame(width: 1),
+                    alignment: .trailing
+                )
+
+            TextEditor(text: $viewModel.inputText)
+                .font(.system(.body, design: .monospaced))
+                .scrollContentBackground(.hidden)
+                .padding(8)
+                .background(Color(nsColor: .textBackgroundColor))
+                .accessibilityLabel("Input text editor")
+                .focusable()
+        }
+        .overlay(
+            RoundedRectangle(cornerRadius: 0)
+                .strokeBorder(AdaptiveBorderColor(), lineWidth: 1)
+        )
+    }
+
+    private var outputView: some View {
+        ScrollView {
+            Text(highlightJSON(viewModel.outputText))
+                .font(.system(.body, design: .monospaced))
+                .padding(8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .textSelection(.enabled)
+        }
+        .background(Color(nsColor: .textBackgroundColor))
+        .overlay(
+            RoundedRectangle(cornerRadius: 0)
+                .strokeBorder(AdaptiveBorderColor(), lineWidth: 1)
+        )
+        .accessibilityLabel("Output text")
+    }
+
+    private var feedbackOverlay: some View {
+        VStack {
+            if showFeedback {
+                Text(feedbackMessage)
+                    .font(.system(size: 13, weight: .medium))
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(feedbackIsError ? Color.red.opacity(0.9) : Color(nsColor: .controlBackgroundColor))
+                    .foregroundColor(feedbackIsError ? .white : .primary)
+                    .cornerRadius(8)
+                    .shadow(color: .black.opacity(0.15), radius: 8, x: 0, y: 4)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .zIndex(1)
+            }
+            Spacer()
+        }
+        .padding(.top, 20)
+        .animation(.spring(response: 0.3, dampingFraction: 0.8), value: showFeedback)
+    }
+
+    private func showFeedback(message: String, isError: Bool) {
+        feedbackMessage = message
+        feedbackIsError = isError
+        withAnimation { showFeedback = true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            withAnimation { showFeedback = false }
         }
     }
 
@@ -169,31 +379,35 @@ struct TextToolView: View {
         var attributedString = AttributedString(text)
         let nsRange = NSRange(text.startIndex..., in: text)
         let regex = try? NSRegularExpression(pattern: "\"[^\"]+\":")
-
-        if let match = regex?.firstMatch(in: text, range: nsRange) {
-            if let range = Range(match.range, in: attributedString) {
-                attributedString[range].foregroundColor = .blue
-            }
+        if let match = regex?.firstMatch(in: text, range: nsRange),
+           let range = Range(match.range, in: attributedString) {
+            attributedString[range].foregroundColor = .blue
         }
         return attributedString
     }
 }
 
-private struct StatBadge: View {
-    let label: String
-    let value: String
+private struct LineNumberGutter: View {
+    let lineCount: Int
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(label.uppercased())
-                .font(.system(size: 9, weight: .bold))
-                .foregroundColor(.secondary)
-            Text(value)
-                .font(.system(size: 14, weight: .semibold, design: .rounded))
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .trailing, spacing: 0) {
+                ForEach(1...max(1, lineCount), id: \.self) { i in
+                    Text("\(i)")
+                        .font(.system(.body, design: .monospaced))
+                        .foregroundColor(.secondary.opacity(0.5))
+                        .frame(width: 36, height: 20, alignment: .trailing)
+                        .padding(.trailing, 8)
+                }
+            }
+            .padding(.vertical, 8)
         }
+        .background(AdaptiveCardBackground())
     }
 }
 
 #Preview {
     TextToolView()
+        .frame(width: 900, height: 600)
 }

@@ -8,7 +8,7 @@
 import SwiftUI
 import AppKit
 
-@Observable
+@Observable @MainActor
 final class TextToolViewModel {
     var inputText: String = "{\n  \"name\": \"PocketKit\",\n  \"platform\": \"macOS\",\n  \"features\": [\"QR Code\", \"Unit Converter\", \"Developer Tools\"]\n}" {
         didSet {
@@ -83,21 +83,21 @@ final class TextToolViewModel {
         outputText = ""
         validationTask?.cancel()
 
-        Task.detached { [weak self, input = self.inputText] in
+        Task { [weak self] in
+            guard let self else { return }
             do {
-                guard let service = self?.service else { return }
-                let result = try service.formatJSON(input)
+                let result = try service.formatJSON(self.inputText)
                 await MainActor.run {
-                    self?.outputText = result
-                    self?.validationStatus = (true, "Valid JSON", nil, nil)
+                    self.outputText = result
+                    self.validationStatus = (true, "Valid JSON", nil, nil)
                 }
             } catch let error as NSError {
                 await MainActor.run {
-                    self?.outputText = ""
-                    if let location = self?.service.getErrorLocation(in: input, error: error) {
-                        self?.validationStatus = (false, error.localizedDescription, location.line, location.column)
+                    self.outputText = ""
+                    if let location = self.service.getErrorLocation(in: self.inputText, error: error) {
+                        self.validationStatus = (false, error.localizedDescription, location.line, location.column)
                     } else {
-                        self?.validationStatus = (false, error.localizedDescription, nil, nil)
+                        self.validationStatus = (false, error.localizedDescription, nil, nil)
                     }
                 }
             }
@@ -108,21 +108,21 @@ final class TextToolViewModel {
         outputText = ""
         validationTask?.cancel()
 
-        Task.detached { [weak self, input = self.inputText] in
+        Task { [weak self] in
+            guard let self else { return }
             do {
-                guard let service = self?.service else { return }
-                let result = try service.minifyJSON(input)
+                let result = try service.minifyJSON(self.inputText)
                 await MainActor.run {
-                    self?.outputText = result
-                    self?.validationStatus = (true, "Valid JSON", nil, nil)
+                    self.outputText = result
+                    self.validationStatus = (true, "Valid JSON", nil, nil)
                 }
             } catch let error as NSError {
                 await MainActor.run {
-                    self?.outputText = ""
-                    if let location = self?.service.getErrorLocation(in: input, error: error) {
-                        self?.validationStatus = (false, error.localizedDescription, location.line, location.column)
+                    self.outputText = ""
+                    if let location = self.service.getErrorLocation(in: self.inputText, error: error) {
+                        self.validationStatus = (false, error.localizedDescription, location.line, location.column)
                     } else {
-                        self?.validationStatus = (false, error.localizedDescription, nil, nil)
+                        self.validationStatus = (false, error.localizedDescription, nil, nil)
                     }
                 }
             }
@@ -131,17 +131,17 @@ final class TextToolViewModel {
 
     func validateJSON() {
         validationTask?.cancel()
-        validationTask = Task.detached { [weak self, input = self.inputText] in
-            guard let service = self?.service else { return }
-            let (isValid, message) = service.validateJSON(input)
+        validationTask = Task { [weak self] in
+            guard let self else { return }
+            let (isValid, message) = self.service.validateJSON(self.inputText)
 
             var line: Int? = nil
             var column: Int? = nil
-            if !isValid, let data = input.data(using: .utf8) {
+            if !isValid, let data = self.inputText.data(using: .utf8) {
                 do {
                     _ = try JSONSerialization.jsonObject(with: data, options: [])
                 } catch let error as NSError {
-                    if let location = service.getErrorLocation(in: input, error: error) {
+                    if let location = self.service.getErrorLocation(in: self.inputText, error: error) {
                         line = location.line
                         column = location.column
                     }
@@ -149,27 +149,27 @@ final class TextToolViewModel {
             }
 
             await MainActor.run {
-                self?.validationStatus = (isValid, message, line, column)
+                self.validationStatus = (isValid, message, line, column)
             }
         }
     }
 
     func debouncedValidate() {
         validationTask?.cancel()
-        validationTask = Task.detached { [weak self, input = self.inputText] in
-            guard let service = self?.service else { return }
+        validationTask = Task { [weak self] in
+            guard let self else { return }
             try? await Task.sleep(nanoseconds: 500_000_000) // 500ms debounce
             guard !Task.isCancelled else { return }
 
-            let (isValid, message) = service.validateJSON(input)
+            let (isValid, message) = self.service.validateJSON(self.inputText)
 
             var line: Int? = nil
             var column: Int? = nil
-            if !isValid, let data = input.data(using: .utf8) {
+            if !isValid, let data = self.inputText.data(using: .utf8) {
                 do {
                     _ = try JSONSerialization.jsonObject(with: data, options: [])
                 } catch let error as NSError {
-                    if let location = service.getErrorLocation(in: input, error: error) {
+                    if let location = self.service.getErrorLocation(in: self.inputText, error: error) {
                         line = location.line
                         column = location.column
                     }
@@ -177,7 +177,7 @@ final class TextToolViewModel {
             }
 
             await MainActor.run {
-                self?.validationStatus = (isValid, message, line, column)
+                self.validationStatus = (isValid, message, line, column)
             }
         }
     }
