@@ -104,6 +104,8 @@ struct TextToolView: View {
                         .frame(maxWidth: 430)
 
                     if selectedTool == .url {
+                        Spacer().frame(width: 10)
+                        Divider().frame(height: 16)
                         urlModeInline
                     }
 
@@ -123,6 +125,8 @@ struct TextToolView: View {
                         toolPicker
 
                         if selectedTool == .url {
+                            Spacer().frame(width: 10)
+                            Divider().frame(height: 16)
                             urlModeInline
                         }
                     }
@@ -160,10 +164,15 @@ struct TextToolView: View {
     private var toolPicker: some View {
         Picker("Tool", selection: $selectedTool) {
             ForEach(DeveloperTool.allCases) { tool in
-                Label(tool.rawValue, systemImage: tool.icon).tag(tool)
+                Label(tool.rawValue, systemImage: tool.icon)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .tag(tool)
             }
         }
         .pickerStyle(.segmented)
+        .lineLimit(1)
+        .fixedSize(horizontal: true, vertical: false)
         .accessibilityLabel("Select developer tool")
     }
 
@@ -239,28 +248,27 @@ struct TextToolView: View {
         .fixedSize(horizontal: true, vertical: false)
     }
 
-    // Clearly labeled mode pill for URL — never an unlabeled switch.
+    // Mode pill for URL mode.
     // Bound to the view model's mode: switching re-applies the last URL action
     // with the new character set (see TextToolViewModel.urlMode).
     // textFieldStyle(.plain) keeps the segmented control from flexing tall.
     private var urlModeInline: some View {
-        HStack(spacing: 8) {
-            Text("URL mode:")
-                .font(.caption)
-                .foregroundColor(.secondary)
+        Picker("URL mode", selection: $viewModel.urlMode) {
+            Text("Full URL")
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
-
-            Picker("URL mode", selection: $viewModel.urlMode) {
-                Text("Full URL").tag(URLCodingMode.full)
-                Text("Component").tag(URLCodingMode.component)
-            }
-            .pickerStyle(.segmented)
-            .textFieldStyle(.plain)
-            .frame(width: 180)
-            .accessibilityLabel("URL mode: full URL or single component")
+                .tag(URLCodingMode.full)
+            Text("Component")
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .tag(URLCodingMode.component)
         }
+        .pickerStyle(.segmented)
+        .textFieldStyle(.plain)
+        .frame(width: 180)
+        .lineLimit(1)
         .fixedSize(horizontal: true, vertical: false)
+        .accessibilityLabel("URL coding mode, full URL or single component")
     }
 
     // MARK: - Panes
