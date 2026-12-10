@@ -105,7 +105,8 @@ struct TextToolView: View {
 
                     if selectedTool == .url {
                         Spacer().frame(width: 10)
-                        Divider().frame(height: 16)
+                        Divider().frame(height: 18)
+                        Spacer().frame(width: 10)
                         urlModeInline
                     }
 
@@ -126,7 +127,8 @@ struct TextToolView: View {
 
                         if selectedTool == .url {
                             Spacer().frame(width: 10)
-                            Divider().frame(height: 16)
+                            Divider().frame(height: 18)
+                            Spacer().frame(width: 10)
                             urlModeInline
                         }
                     }
@@ -269,6 +271,10 @@ struct TextToolView: View {
         .lineLimit(1)
         .fixedSize(horizontal: true, vertical: false)
         .accessibilityLabel("URL coding mode, full URL or single component")
+        // No custom background/border wrapper: the native segmented track
+        // (Liquid Glass thumb, hover, drag-scrubbing) must render untouched.
+        // Visual separation from the main tool picker comes solely from the
+        // 10pt Spacer + Divider(height: 18) + 10pt Spacer in headerBar.
     }
 
     // MARK: - Panes

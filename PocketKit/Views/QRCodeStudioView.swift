@@ -17,37 +17,74 @@ struct QRCodeStudioView: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let isCompact = geometry.size.width < 680
+            // Width tiers drive only preview sizing; the 680pt two-pane vs.
+            // stacked breakpoint (and the 380x440 window minimum) is unchanged.
+            let tier = previewTier(for: geometry.size.width)
 
-            if isCompact {
+            if tier == .compact {
                 // Compact vertical layout
-                compactLayout
+                compactLayout(tier: tier)
             } else {
                 // Wide horizontal layout
-                wideLayout
+                wideLayout(tier: tier)
             }
         }
         .frame(minWidth: 380, minHeight: 440)
     }
 
+    // MARK: - Preview Width Tiers
+
+    /// QR preview sizing tier. `<680` matches the existing stacked breakpoint;
+    /// `>=860` is Expanded (large card/image), `680...860` is Medium.
+    private enum PreviewTier: Equatable {
+        case compact
+        case medium
+        case expanded
+
+        var imageSize: CGFloat {
+            switch self {
+            case .compact: return 170
+            case .medium: return 210
+            case .expanded: return 300
+            }
+        }
+
+        var cardMaxWidth: CGFloat {
+            switch self {
+            case .compact, .medium: return 420
+            case .expanded: return 580
+            }
+        }
+    }
+
+    private func previewTier(for width: CGFloat) -> PreviewTier {
+        if width >= 860 { return .expanded }
+        if width >= 680 { return .medium }
+        return .compact
+    }
+
     // MARK: - Wide Layout (Horizontal Split)
-    private var wideLayout: some View {
+    private func wideLayout(tier: PreviewTier) -> some View {
         HStack(spacing: 0) {
             // Left Configuration Column
             configurationColumn
                 .frame(minWidth: 370, idealWidth: 410, maxWidth: 450)
 
+            // Continuous full-height divider: stretches edge-to-edge with
+            // no floating/broken segments between the two panes.
             Divider()
+                .frame(maxHeight: .infinity)
 
             // Right Live Preview Canvas
-            previewColumn
+            previewColumn(tier: tier)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(nsColor: .controlBackgroundColor))
     }
 
     // MARK: - Compact Layout (Vertical Stack)
-    private var compactLayout: some View {
+    private func compactLayout(tier: PreviewTier) -> some View {
         ScrollView {
             VStack(spacing: 20) {
                 configurationColumn
@@ -56,7 +93,7 @@ struct QRCodeStudioView: View {
                 Divider()
                     .padding(.horizontal, 12)
 
-                previewColumn
+                previewColumn(tier: tier)
                     .frame(maxWidth: .infinity)
             }
             .padding(.vertical, 16)
@@ -83,10 +120,14 @@ struct QRCodeStudioView: View {
 
                     Picker("", selection: $viewModel.selectedType) {
                         ForEach(QRType.allCases) { type in
-                            Text(type.rawValue).tag(type)
+                            Text(type.rawValue)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .tag(type)
                         }
                     }
                     .pickerStyle(.segmented)
+                    .fixedSize(horizontal: true, vertical: false)
                     .accessibilityLabel("QR Code Type")
                 }
                 .padding(.horizontal, 18)
@@ -111,45 +152,79 @@ struct QRCodeStudioView: View {
     }
 
     // MARK: - Preview Column (Shared)
-    private var previewColumn: some View {
-        VStack(spacing: 24) {
-            Spacer(minLength: 20)
+    private func previewColumn(tier: PreviewTier) -> some View {
+        // Top-aligned: starts flush with the left column's top padding with
+        // no floating top Spacer; the only flexible space is at the bottom.
+        // Expanded gets 24pt outer padding so the enlarged card fills the
+        // right pane gracefully; other tiers keep the 16pt inset.
+        let outerPadding: CGFloat = tier == .expanded ? 24 : 16
+        return VStack(alignment: .center, spacing: 16) {
+            previewCard(tier: tier)
+            Spacer(minLength: 0)
+        }
+        .padding(.top, outerPadding)
+        .padding(.horizontal, outerPadding)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(Color(nsColor: .controlBackgroundColor))
+        .overlay(feedbackOverlay)
+    }
 
+    // Single clean preview card: QR image, WCAG contrast badge directly
+    // beneath it, live spec strip, and the three actions in one row.
+    private func previewCard(tier: PreviewTier) -> some View {
+        VStack(alignment: .center, spacing: 16) {
             if let qrImage = viewModel.qrImage {
-                VStack(spacing: 16) {
-                    ZStack {
-                        Image(nsImage: qrImage)
-                            .interpolation(.none)
-                            .resizable()
-                            .scaledToFit()
-                            .frame(maxWidth: .infinity, maxHeight: 300)
-                            .padding(24)
-                            .background(Color(nsColor: .windowBackgroundColor))
-                            .cornerRadius(14)
-                            .shadow(color: .black.opacity(0.1), radius: 10)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 14)
-                                    .strokeBorder(adaptiveBorderColor, lineWidth: 1)
-                            )
-                            .accessibilityLabel("QR Code preview")
-                            .accessibilityValue("QR Code generated with \(viewModel.selectedType.rawValue) type")
+                ZStack {
+                    Image(nsImage: qrImage)
+                        .interpolation(.none)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: tier.imageSize, height: tier.imageSize)
+                        .accessibilityLabel("QR Code preview")
+                        .accessibilityValue("QR Code generated with \(viewModel.selectedType.rawValue) type")
 
-                        if viewModel.isGenerating {
-                            ProgressView()
-                                .controlSize(.large)
-                                .frame(width: 60, height: 60)
-                                .background(Color(nsColor: .controlBackgroundColor).opacity(0.9))
-                                .cornerRadius(10)
-                                .accessibilityLabel("Generating QR code")
-                        }
+                    if viewModel.isGenerating {
+                        ProgressView()
+                            .controlSize(.large)
+                            .frame(width: 60, height: 60)
+                            .background(Color(nsColor: .controlBackgroundColor).opacity(0.9))
+                            .cornerRadius(10)
+                            .accessibilityLabel("Generating QR code")
                     }
+                }
 
-                    Text(viewModel.contrastMessage)
-                        .font(.caption)
-                        .padding(8)
-                        .background(Color(nsColor: .controlBackgroundColor))
-                        .foregroundColor(viewModel.contrastColor)
+                Text(viewModel.contrastMessage)
+                    .font(.caption)
+                    .padding(8)
+                    .background(Color(nsColor: .controlBackgroundColor))
+                    .foregroundColor(viewModel.contrastColor)
+                    .cornerRadius(6)
+
+                // Live QR Spec Strip
+                HStack(spacing: 8) {
+                    Text("EC: \(viewModel.correctionLevel.rawValue) • \(viewModel.correctionLevel.label.replacingOccurrences(of: " (", with: "").replacingOccurrences(of: ")", with: ""))")
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(adaptiveCardBackground)
                         .cornerRadius(6)
+                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(adaptiveBorderColor, lineWidth: 1))
+
+                    Text("\(Int(viewModel.outputDimension)) px")
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(adaptiveCardBackground)
+                        .cornerRadius(6)
+                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(adaptiveBorderColor, lineWidth: 1))
+
+                    Text("\(viewModel.payload.utf8.count) bytes")
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(adaptiveCardBackground)
+                        .cornerRadius(6)
+                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(adaptiveBorderColor, lineWidth: 1))
                 }
             } else {
                 VStack(spacing: 16) {
@@ -175,7 +250,7 @@ struct QRCodeStudioView: View {
                 .frame(maxWidth: .infinity, minHeight: 200)
             }
 
-            // Action Buttons
+            // Action Buttons — one clean, evenly aligned row inside the card.
             HStack(spacing: 12) {
                 Button("Copy Image") {
                     let success = viewModel.copyToClipboard()
@@ -203,20 +278,15 @@ struct QRCodeStudioView: View {
                 }
                 .accessibilityLabel("Save QR code as SVG")
             }
-            .padding(.horizontal, 24)
-            .padding(.vertical, 12)
-            .background(adaptiveCardBackground)
-            .cornerRadius(10)
-            .overlay(
-                RoundedRectangle(cornerRadius: 10)
-                    .strokeBorder(adaptiveBorderColor, lineWidth: 1)
-            )
-
-            Spacer(minLength: 20)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(nsColor: .controlBackgroundColor))
-        .overlay(feedbackOverlay)
+        .padding(16)
+        .frame(maxWidth: tier == .expanded ? 580 : 420)
+        .background(adaptiveCardBackground)
+        .cornerRadius(12)
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(adaptiveBorderColor, lineWidth: 1)
+        )
     }
 
     // MARK: - Computed Properties for Adaptive Colors
