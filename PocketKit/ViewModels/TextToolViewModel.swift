@@ -194,11 +194,26 @@ final class TextToolViewModel {
         }
     }
 
+    /// URL percent-coding mode (see URLCodingMode). Changing it re-applies the
+    /// last URL action so the output updates immediately, once the user has run one.
+    var urlMode: URLCodingMode = .full {
+        didSet {
+            guard hasPerformedURLAction else { return }
+            if lastURLActionWasDecode { urlDecode() } else { urlEncode() }
+        }
+    }
+    private var hasPerformedURLAction = false
+    private var lastURLActionWasDecode = false
+
     func urlEncode() {
-        outputText = service.urlEncode(inputText) ?? ""
+        hasPerformedURLAction = true
+        lastURLActionWasDecode = false
+        outputText = service.urlEncode(inputText, mode: urlMode) ?? ""
     }
 
     func urlDecode() {
+        hasPerformedURLAction = true
+        lastURLActionWasDecode = true
         outputText = service.urlDecode(inputText) ?? ""
     }
 

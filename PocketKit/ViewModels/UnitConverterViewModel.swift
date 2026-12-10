@@ -46,8 +46,11 @@ final class UnitConverterViewModel {
     // NEW: Digital Storage Mode
     var digitalStorageMode: DigitalStorageMode = .siDecimal
 
-    // NEW: Decimal Precision
-    var decimalPrecision: Int = 2
+    // NEW: Decimal Precision — fraction digits for displayed values.
+    // Changing it re-renders all conversions from the current input.
+    var decimalPrecision: Int = 2 {
+        didSet { updateAllConversions() }
+    }
 
     private var isUpdatingSource: Bool = false
     private var isUpdatingTarget: Bool = false
@@ -154,5 +157,17 @@ final class UnitConverterViewModel {
             toUnit: toUnit.name,
             timestamp: Date()
         )
+    }
+
+    /// Restores a saved conversion into the converter: category, source unit,
+    /// and input value (which re-derives all conversions via the normal path).
+    func loadFromHistory(_ record: ConversionRecord) {
+        if let category = UnitCategory(rawValue: record.category) {
+            selectedCategory = category
+        }
+        if let index = currentUnits.firstIndex(where: { $0.name == record.fromUnit }) {
+            fromUnitIndex = index
+        }
+        fromValueString = record.fromValue
     }
 }

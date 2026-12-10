@@ -11,6 +11,9 @@ struct ContentView: View {
     @State private var selectedTool: ToolSection? = .qrCode
     @State private var commandTarget: ToolSection?
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
+    /// Set when the user taps the sidebar button in the compact switcher, so a
+    /// width-driven sync doesn't immediately flip them back to detail-only.
+    @State private var manualSidebarOverride = false
 
     var body: some View {
         GeometryReader { geometry in
@@ -51,10 +54,14 @@ struct ContentView: View {
             } detail: {
                 VStack(spacing: 0) {
                     // Compact tool switcher when sidebar is collapsed
+                    // Shown whenever the window is compact OR the sidebar is
+                    // collapsed at any width (e.g. restored .detailOnly at
+                    // mid-width), so the user can always switch tools / reopen it.
                     if isCompact || columnVisibility == .detailOnly {
                         CompactToolSwitcher(
                             selectedTool: $selectedTool,
-                            columnVisibility: $columnVisibility
+                            columnVisibility: $columnVisibility,
+                            manualOverride: $manualSidebarOverride
                         )
                         .padding(.horizontal, 12)
                         .padding(.vertical, 8)
@@ -70,7 +77,7 @@ struct ContentView: View {
                     }
                 }
             }
-            .frame(minWidth: 360, minHeight: 380)
+            .frame(minWidth: 380, minHeight: 440)
             .onChange(of: commandTarget) { _, newValue in
                 if let newValue {
                     selectedTool = newValue
@@ -84,6 +91,12 @@ struct ContentView: View {
             }
             .onChange(of: geometry.size.width) { _, newWidth in
                 let shouldBeCompact = newWidth < 680
+                // Growing back to a wide window always restores the sidebar and
+                // clears any manual override.
+                if !shouldBeCompact { manualSidebarOverride = false }
+                // While the user has manually shown the sidebar in a compact
+                // window, don't flip them back to detail-only on resize.
+                guard !(shouldBeCompact && manualSidebarOverride) else { return }
                 if shouldBeCompact != (columnVisibility == .detailOnly) {
                     withAnimation(.easeInOut(duration: 0.2)) {
                         columnVisibility = shouldBeCompact ? .detailOnly : .all
@@ -110,11 +123,13 @@ struct ContentView: View {
 struct CompactToolSwitcher: View {
     @Binding var selectedTool: ToolSection?
     @Binding var columnVisibility: NavigationSplitViewVisibility
+    @Binding var manualOverride: Bool
 
     var body: some View {
         HStack(spacing: 8) {
             // Show sidebar button
             Button {
+                manualOverride = true
                 withAnimation(.easeInOut(duration: 0.2)) {
                     columnVisibility = .all
                 }
@@ -136,7 +151,17 @@ struct CompactToolSwitcher: View {
             // Tool picker
             Picker("", selection: Binding(
                 get: { selectedTool ?? .qrCode },
-                set: { selectedTool = $0 }
+                set: { newTool in
+                    selectedTool = newTool
+                    // Picking a tool dismisses a manually-shown sidebar so the
+                    // compact detail fills the window again.
+                    if manualOverride {
+                        manualOverride = false
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            columnVisibility = .detailOnly
+                        }
+                    }
+                }
             )) {
                 ForEach(ToolSection.allCases) { tool in
                     Text(tool.rawValue).tag(tool)
@@ -148,6 +173,17 @@ struct CompactToolSwitcher: View {
             .accessibilityLabel("Select utility")
 
             Spacer()
+
+            // Keyboard shortcut hints (same shortcuts as sidebar tooltips / menu).
+            HStack(spacing: 10) {
+                ForEach(ToolSection.allCases) { tool in
+                    Text("⌘\(tool.shortcutNumber)")
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .foregroundColor(.secondary)
+                        .help(tool.rawValue)
+                }
+            }
+            .accessibilityHidden(true)
         }
     }
 }
