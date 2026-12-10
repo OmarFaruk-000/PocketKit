@@ -66,9 +66,13 @@ final class QRCodeViewModel {
         didSet { generateQRCode() }
     }
 
+    var isGenerating: Bool = false
+
     private(set) var qrImage: NSImage?
     private(set) var pngData: Data?
     private(set) var svgData: String?
+
+    private var generationCounter: UInt64 = 0
 
     private var isPayloadValid: Bool {
         switch selectedType {
@@ -86,7 +90,6 @@ final class QRCodeViewModel {
         case .urlText:
             return inputText
         case .wifi:
-            // Escape special characters for SSID/Password: \ , ; :
             let esc = { (s: String) in s.replacingOccurrences(of: "\\", with: "\\\\")
                                         .replacingOccurrences(of: ",", with: "\\,")
                                         .replacingOccurrences(of: ";", with: "\\;")
@@ -111,30 +114,51 @@ final class QRCodeViewModel {
     }
 
     func generateQRCode() {
+        // Increment counter immediately to invalidate previous tasks
+        let currentGeneration = generationCounter + 1
+        generationCounter = currentGeneration
+
         guard isPayloadValid else {
             qrImage = nil
             pngData = nil
             svgData = nil
+            isGenerating = false
             return
         }
 
-        let result = QRCodeService.shared.generate(
-            payload: payload,
-            correctionLevel: correctionLevel,
-            foregroundColor: foregroundColor,
-            backgroundColor: backgroundColor,
-            dimension: outputDimension,
-            margin: margin,
-            logo: logo
-        )
+        isGenerating = true
 
-        self.qrImage = result.image
-        self.pngData = result.data
-        self.svgData = result.svgString
+        let payload = self.payload
+        let correctionLevel = self.correctionLevel
+        let foregroundColor = self.foregroundColor
+        let backgroundColor = self.backgroundColor
+        let dimension = self.outputDimension
+        let margin = self.margin
+        let logo = self.logo
+
+        Task.detached(priority: .userInitiated) {
+            let result = await QRCodeService.shared.generate(
+                payload: payload,
+                correctionLevel: correctionLevel,
+                foregroundColor: foregroundColor,
+                backgroundColor: backgroundColor,
+                dimension: dimension,
+                margin: margin,
+                logo: logo
+            )
+
+            await MainActor.run {
+                guard self.generationCounter == currentGeneration else { return }
+                self.qrImage = result.image
+                self.pngData = result.data
+                self.svgData = result.svgString
+                self.isGenerating = false
+            }
+        }
     }
 
-    func exportSVG() {
-        guard let svgData else { return }
+    func exportSVG() async -> Bool {
+        guard let svgData else { return false }
 
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.svg]
@@ -143,19 +167,30 @@ final class QRCodeViewModel {
         panel.title = "Save QR Code as SVG"
         panel.nameFieldStringValue = "QRCode.svg"
 
-        panel.begin { response in
-            guard response == .OK, let url = panel.url else { return }
-            try? svgData.write(to: url, atomically: true, encoding: .utf8)
+        return await withCheckedContinuation { continuation in
+            panel.begin { response in
+                guard response == .OK, let url = panel.url else {
+                    continuation.resume(returning: false)
+                    return
+                }
+                do {
+                    try svgData.write(to: url, atomically: true, encoding: .utf8)
+                    continuation.resume(returning: true)
+                } catch {
+                    continuation.resume(returning: false)
+                }
+            }
         }
     }
 
-    func copyToClipboard() {
-        guard let qrImage else { return }
+    func copyToClipboard() -> Bool {
+        guard let qrImage else { return false }
         PasteboardHelper.copy(image: qrImage)
+        return true
     }
 
-    func exportPNG() {
-        guard let qrImage else { return }
+    func exportPNG() async -> Bool {
+        guard let qrImage else { return false }
 
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.png]
@@ -164,9 +199,15 @@ final class QRCodeViewModel {
         panel.title = "Save QR Code"
         panel.nameFieldStringValue = "QRCode.png"
 
-        panel.begin { response in
-            guard response == .OK, let url = panel.url else { return }
-            self.saveImage(qrImage, to: url)
+        return await withCheckedContinuation { continuation in
+            panel.begin { response in
+                guard response == .OK, let url = panel.url else {
+                    continuation.resume(returning: false)
+                    return
+                }
+                let success = self.saveImage(qrImage, to: url)
+                continuation.resume(returning: success)
+            }
         }
     }
 
@@ -203,13 +244,18 @@ final class QRCodeViewModel {
         }
     }
 
-    private func saveImage(_ image: NSImage, to url: URL) {
+    private func saveImage(_ image: NSImage, to url: URL) -> Bool {
         guard let tiffData = image.tiffRepresentation,
               let bitmapImage = NSBitmapImageRep(data: tiffData),
               let pngData = bitmapImage.representation(using: .png, properties: [:]) else {
-            return
+            return false
         }
 
-        try? pngData.write(to: url)
+        do {
+            try pngData.write(to: url)
+            return true
+        } catch {
+            return false
+        }
     }
 }

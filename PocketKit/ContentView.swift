@@ -7,77 +7,89 @@
 
 import SwiftUI
 
-enum ToolSection: String, CaseIterable, Identifiable {
-    case qrCode = "QR Code Studio"
-    case unitConverter = "Unit Converter"
-    case textTools = "Developer Tools"
-
-    var id: String { rawValue }
-
-    var icon: String {
-        switch self {
-        case .qrCode: return "qrcode"
-        case .unitConverter: return "arrow.left.arrow.right"
-        case .textTools: return "chevron.left.forwardslash.chevron.right"
-        }
-    }
-}
-
 struct ContentView: View {
     @State private var selectedTool: ToolSection? = .qrCode
+    @State private var commandTarget: ToolSection?
+    @State private var columnVisibility: NavigationSplitViewVisibility = .all
 
     var body: some View {
-        NavigationSplitView {
-            VStack(alignment: .leading, spacing: 0) {
-                // Refined App Header
-                AppHeaderView()
-                    .padding(.horizontal, 16)
-                    .padding(.top, 20)
-                    .padding(.bottom, 24)
+        GeometryReader { geometry in
+            let windowWidth = geometry.size.width
+            let isCompact = windowWidth < 680
 
-                List(selection: $selectedTool) {
-                    Section {
-                        ForEach(ToolSection.allCases) { tool in
-                            NavigationLink(value: tool) {
-                                Label {
-                                    Text(tool.rawValue)
-                                        .fontWeight(.medium)
-                                } icon: {
-                                    Image(systemName: tool.icon)
-                                        .symbolRenderingMode(.hierarchical)
+            NavigationSplitView(columnVisibility: $columnVisibility) {
+                // Sidebar
+                VStack(alignment: .leading, spacing: 0) {
+                    AppHeaderView()
+                        .padding(.horizontal, 16)
+                        .padding(.top, 20)
+                        .padding(.bottom, 24)
+
+                    List(selection: $selectedTool) {
+                        Section {
+                            ForEach(ToolSection.allCases) { tool in
+                                NavigationLink(value: tool) {
+                                    Label {
+                                        Text(tool.rawValue)
+                                            .fontWeight(.medium)
+                                    } icon: {
+                                        Image(systemName: tool.icon)
+                                            .symbolRenderingMode(.hierarchical)
+                                    }
+                                    .help("⌘\(tool.shortcutNumber)")
                                 }
                             }
-                            .help("⌘\(tool.shortcutNumber)")
+                        } header: {
+                            Text("UTILITIES")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundColor(.secondary)
                         }
-                    } header: {
-                        Text("UTILITIES")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundColor(.secondary)
+                    }
+                    .listStyle(.sidebar)
+                }
+                .frame(minWidth: 190, idealWidth: 215, maxWidth: 250)
+            } detail: {
+                VStack(spacing: 0) {
+                    // Compact tool switcher when sidebar is collapsed
+                    if isCompact || columnVisibility == .detailOnly {
+                        CompactToolSwitcher(
+                            selectedTool: $selectedTool,
+                            columnVisibility: $columnVisibility
+                        )
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(Color(nsColor: .windowBackgroundColor))
+                        .overlay(Divider(), alignment: .bottom)
+                    }
+
+                    if let selectedTool {
+                        selectedToolView(selectedTool)
+                            .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        ContentUnavailableView("Select a Tool", systemImage: "macwindow.badge.plus")
                     }
                 }
-                .listStyle(.sidebar)
             }
-            .frame(minWidth: 220)
-        } detail: {
-            if let selectedTool {
-                selectedToolView(selectedTool)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .toolbar {
-                        // Global Toolbar placeholder - will be populated by child views
+            .frame(minWidth: 360, minHeight: 380)
+            .onChange(of: commandTarget) { _, newValue in
+                if let newValue {
+                    selectedTool = newValue
+                    commandTarget = nil
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("NavigateToTool"))) { notification in
+                if let tool = notification.userInfo?["tool"] as? ToolSection {
+                    commandTarget = tool
+                }
+            }
+            .onChange(of: geometry.size.width) { _, newWidth in
+                let shouldBeCompact = newWidth < 680
+                if shouldBeCompact != (columnVisibility == .detailOnly) {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        columnVisibility = shouldBeCompact ? .detailOnly : .all
                     }
-            } else {
-                ContentUnavailableView("Select a Tool", systemImage: "macwindow.badge.plus")
+                }
             }
-        }
-        .frame(minWidth: 850, minHeight: 600)
-        .background {
-            // Invisible buttons for keyboard shortcuts
-            Group {
-                Button("") { selectedTool = .qrCode }.keyboardShortcut("1", modifiers: .command)
-                Button("") { selectedTool = .unitConverter }.keyboardShortcut("2", modifiers: .command)
-                Button("") { selectedTool = .textTools }.keyboardShortcut("3", modifiers: .command)
-            }
-            .opacity(0)
         }
     }
 
@@ -90,6 +102,52 @@ struct ContentView: View {
             UnitConverterView()
         case .textTools:
             TextToolView()
+        }
+    }
+}
+
+// MARK: - Compact Tool Switcher
+struct CompactToolSwitcher: View {
+    @Binding var selectedTool: ToolSection?
+    @Binding var columnVisibility: NavigationSplitViewVisibility
+
+    var body: some View {
+        HStack(spacing: 8) {
+            // Show sidebar button
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    columnVisibility = .all
+                }
+            } label: {
+                Image(systemName: "sidebar.left")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundColor(.primary)
+            }
+            .buttonStyle(.plain)
+            .frame(width: 28, height: 28)
+            .background(Color(nsColor: .controlBackgroundColor))
+            .cornerRadius(6)
+            .overlay(
+                RoundedRectangle(cornerRadius: 6)
+                    .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
+            )
+            .accessibilityLabel("Show sidebar")
+
+            // Tool picker
+            Picker("", selection: Binding(
+                get: { selectedTool ?? .qrCode },
+                set: { selectedTool = $0 }
+            )) {
+                ForEach(ToolSection.allCases) { tool in
+                    Text(tool.rawValue).tag(tool)
+                }
+            }
+            .pickerStyle(.menu)
+            .frame(maxWidth: 180)
+            .labelsHidden()
+            .accessibilityLabel("Select utility")
+
+            Spacer()
         }
     }
 }
@@ -122,16 +180,6 @@ struct AppHeaderView: View {
                     .font(.system(size: 10, weight: .medium))
                     .foregroundColor(.secondary)
             }
-        }
-    }
-}
-
-extension ToolSection {
-    var shortcutNumber: String {
-        switch self {
-        case .qrCode: return "1"
-        case .unitConverter: return "2"
-        case .textTools: return "3"
         }
     }
 }
