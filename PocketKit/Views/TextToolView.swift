@@ -93,6 +93,11 @@ struct TextToolView: View {
             Text(viewModel.alertMessage ?? "An unknown error occurred.")
         }
         .overlay(feedbackOverlay)
+        .onChange(of: viewModel.inputText) { _, _ in
+            if selectedTool == .json {
+                viewModel.debouncedValidate()
+            }
+        }
     }
 
     // MARK: - Header
@@ -162,11 +167,11 @@ struct TextToolView: View {
             if selectedTool == .json {
                 HStack(spacing: 6) {
                     Circle()
-                        .fill(viewModel.validationStatus.isValid ? Color.green : Color.red)
+                        .fill(viewModel.validationStatus.message == "Ready" ? Color.secondary : (viewModel.validationStatus.isValid ? Color.green : Color.red))
                         .frame(width: 8, height: 8)
                     Text(viewModel.validationStatus.message)
                         .font(.caption)
-                        .foregroundColor(viewModel.validationStatus.isValid ? .green : .red)
+                        .foregroundColor(viewModel.validationStatus.message == "Ready" ? .secondary : (viewModel.validationStatus.isValid ? .green : .red))
                         .lineLimit(1)
                     Spacer()
                 }
@@ -310,45 +315,20 @@ struct TextToolView: View {
     }
 
     private var inputEditor: some View {
-        HStack(spacing: 0) {
-            LineNumberGutter(lineCount: lineCount)
-                .frame(width: 40)
-                .background(AdaptiveCardBackground())
-                .overlay(
-                    Rectangle()
-                        .fill(Color.primary.opacity(0.24))
-                        .frame(width: 1),
-                    alignment: .trailing
-                )
-
-            TextEditor(text: $viewModel.inputText)
-                .font(.system(.body, design: .monospaced))
-                .scrollContentBackground(.hidden)
-                .padding(8)
-                .background(Color(nsColor: .textBackgroundColor))
-                .accessibilityLabel("Input text editor")
-                .focusable()
-        }
-        .overlay(
-            RoundedRectangle(cornerRadius: 0)
-                .strokeBorder(AdaptiveBorderColor(), lineWidth: 1)
-        )
+        LineNumberedJSONEditor(text: $viewModel.inputText)
+            .overlay(
+                RoundedRectangle(cornerRadius: 0)
+                    .strokeBorder(AdaptiveBorderColor(), lineWidth: 1)
+            )
     }
 
     private var outputView: some View {
-        ScrollView {
-            Text(highlightJSON(viewModel.outputText))
-                .font(.system(.body, design: .monospaced))
-                .padding(8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .textSelection(.enabled)
-        }
-        .background(Color(nsColor: .textBackgroundColor))
-        .overlay(
-            RoundedRectangle(cornerRadius: 0)
-                .strokeBorder(AdaptiveBorderColor(), lineWidth: 1)
-        )
-        .accessibilityLabel("Output text")
+        ReadOnlyCodeOutputView(plainText: viewModel.outputText)
+            .overlay(
+                RoundedRectangle(cornerRadius: 0)
+                    .strokeBorder(AdaptiveBorderColor(), lineWidth: 1)
+            )
+            .accessibilityLabel("Output text")
     }
 
     private var feedbackOverlay: some View {
@@ -380,40 +360,6 @@ struct TextToolView: View {
         }
     }
 
-    private var lineCount: Int {
-        viewModel.inputText.isEmpty ? 1 : viewModel.inputText.components(separatedBy: .newlines).count
-    }
-
-    private func highlightJSON(_ text: String) -> AttributedString {
-        var attributedString = AttributedString(text)
-        let nsRange = NSRange(text.startIndex..., in: text)
-        let regex = try? NSRegularExpression(pattern: "\"[^\"]+\":")
-        if let match = regex?.firstMatch(in: text, range: nsRange),
-           let range = Range(match.range, in: attributedString) {
-            attributedString[range].foregroundColor = .blue
-        }
-        return attributedString
-    }
-}
-
-private struct LineNumberGutter: View {
-    let lineCount: Int
-
-    var body: some View {
-        ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .trailing, spacing: 0) {
-                ForEach(1...max(1, lineCount), id: \.self) { i in
-                    Text("\(i)")
-                        .font(.system(.body, design: .monospaced))
-                        .foregroundColor(.secondary.opacity(0.5))
-                        .frame(width: 36, height: 20, alignment: .trailing)
-                        .padding(.trailing, 8)
-                }
-            }
-            .padding(.vertical, 8)
-        }
-        .background(AdaptiveCardBackground())
-    }
 }
 
 #Preview {
