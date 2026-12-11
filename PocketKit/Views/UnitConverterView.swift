@@ -2,6 +2,8 @@
 //  UnitConverterView.swift
 //  PocketKit
 //
+//  Created by Md. Omar Faruk on 12/9/26.
+//
 
 import SwiftUI
 
@@ -11,28 +13,41 @@ struct UnitConverterView: View {
     @State private var showFeedback: Bool = false
     @State private var feedbackMessage: String = ""
     @State private var feedbackIsError: Bool = false
+    @State private var copiedHistoryID: UUID?
+    @State private var pendingDeleteEntry: ConversionRecord?
+    @State private var showDeleteConfirmation: Bool = false
+    @State private var showClearConfirmation: Bool = false
+    @State private var showBulkDeleteConfirmation: Bool = false
     private let historyService = HistoryStorageService.shared
 
     var body: some View {
-        // ZStack is used ONLY here, at the outermost root, for the floating toast.
         ZStack(alignment: .bottom) {
             GeometryReader { geometry in
                 let detailWidth = geometry.size.width
 
                 if detailWidth >= 860 {
-                    // Wide: converter on the left, Recent sidebar on the right.
                     HStack(spacing: 0) {
                         mainConverterScroll(includeHistoryBelow: false)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                         Divider()
 
-                        HistorySidebar(history: history, onDelete: deleteHistoryItem, onLoad: loadHistoryItem)
-                            .frame(width: 260)
+                        HistorySidebar(
+                            history: $history,
+                            viewModel: viewModel,
+                            copiedHistoryID: $copiedHistoryID,
+                            onDelete: { item in
+                                pendingDeleteEntry = item
+                                showDeleteConfirmation = true
+                            },
+                            onClear: { showClearConfirmation = true },
+                            onBulkDelete: { showBulkDeleteConfirmation = true },
+                            onLoad: loadHistoryItem
+                        )
+                            .frame(width: 280)
                             .background(Color(nsColor: .windowBackgroundColor))
                     }
                 } else {
-                    // Narrow (< 860): single vertical scroll, Recent below the grid.
                     mainConverterScroll(includeHistoryBelow: true)
                 }
             }
@@ -53,9 +68,29 @@ struct UnitConverterView: View {
         }
         .animation(.spring(response: 0.3, dampingFraction: 0.8), value: showFeedback)
         .onAppear(perform: loadHistory)
+        .alert(Text("Delete This Calculation?"), isPresented: $showDeleteConfirmation, actions: {
+            Button("Delete", role: .destructive) {
+                if let item = pendingDeleteEntry { deleteHistoryItem(item) }
+            }
+            Button("Cancel", role: .cancel) {}
+        }, message: { Text("This entry will be permanently removed from your conversion history.") })
+        .alert("Clear History?", isPresented: $showClearConfirmation, actions: {
+            Button("Clear History", role: .destructive) {
+                history.removeAll()
+                historyService.saveHistory(history)
+            }
+            Button("Cancel", role: .cancel) {}
+        }, message: { Text("All calculations will be deleted. This action cannot be undone.") })
+        .alert(Text(viewModel.selectedHistoryIDs.count == 1 ? "Delete 1 Calculation?" : "Delete \(viewModel.selectedHistoryIDs.count) Calculations?"), isPresented: $showBulkDeleteConfirmation, actions: {
+            Button("Delete", role: .destructive) {
+                history.removeAll { viewModel.selectedHistoryIDs.contains($0.id) }
+                historyService.saveHistory(history)
+                viewModel.selectedHistoryIDs.removeAll()
+                viewModel.isEditingHistory = false
+            }
+            Button("Cancel", role: .cancel) {}
+        }, message: { Text(viewModel.selectedHistoryIDs.count == 1 ? "This entry will be permanently removed from your conversion history." : "This will permanently remove the selected entries from your conversion history.") })
     }
-
-    // MARK: - Main scrollable column (strict vertical stack, zero overlap)
 
     private func mainConverterScroll(includeHistoryBelow: Bool = false) -> some View {
         ScrollView {
@@ -65,7 +100,18 @@ struct UnitConverterView: View {
                 equivalentGrid
 
                 if includeHistoryBelow && !history.isEmpty {
-                    StackedHistorySection(history: history, onDelete: deleteHistoryItem, onLoad: loadHistoryItem)
+                    StackedHistorySection(
+                        history: $history,
+                        viewModel: viewModel,
+                        copiedHistoryID: $copiedHistoryID,
+                        onDelete: { item in
+                            pendingDeleteEntry = item
+                            showDeleteConfirmation = true
+                        },
+                        onClear: { showClearConfirmation = true },
+                        onBulkDelete: { showBulkDeleteConfirmation = true },
+                        onLoad: loadHistoryItem
+                    )
                 }
             }
             .padding(16)
@@ -74,101 +120,78 @@ struct UnitConverterView: View {
         .background(Color(nsColor: .controlBackgroundColor))
     }
 
-    // MARK: - Category bar
-
     private var categoryBar: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(UnitCategory.allCases) { category in
-                            Button {
-                                viewModel.selectedCategory = category
-                            } label: {
-                                Text(category.rawValue)
-                                    .font(.system(size: 13, weight: .medium))
-                                    .lineLimit(1)
-                                    .fixedSize(horizontal: true, vertical: false)
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 8)
-                                    .background(viewModel.selectedCategory == category ? Color.accentColor : Color(nsColor: .controlBackgroundColor))
-                                    .foregroundColor(viewModel.selectedCategory == category ? .white : .primary)
-                                    .cornerRadius(8)
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 8)
-                                            .strokeBorder(AdaptiveBorderColor(), lineWidth: 1)
-                                    )
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("\(category.rawValue) category")
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(ConversionCategory.allCases) { category in
+                        Button {
+                            viewModel.selectedCategory = category
+                        } label: {
+                            Text(category.rawValue)
+                                .font(.system(size: 13, weight: .medium))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 8)
+                                .background(viewModel.selectedCategory == category ? Color.accentColor : Color(nsColor: .controlBackgroundColor))
+                                .foregroundColor(viewModel.selectedCategory == category ? .white : .primary)
+                                .cornerRadius(8)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8)
+                                        .strokeBorder(Color.secondary.opacity(0.2), lineWidth: 1)
+                                )
                         }
-                    }
-                    .padding(.vertical, 2)
-                }
-
-                if viewModel.selectedCategory == .digitalStorage {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            ForEach([DigitalStorageMode.siDecimal, DigitalStorageMode.binaryIEC], id: \.self) { mode in
-                                Button {
-                                    viewModel.digitalStorageMode = mode
-                                } label: {
-                                    Text(mode == .siDecimal ? "SI (1000)" : "IEC (1024)")
-                                        .font(.system(size: 12, weight: .medium))
-                                        .lineLimit(1)
-                                        .fixedSize(horizontal: true, vertical: false)
-                                        .padding(.horizontal, 12)
-                                        .padding(.vertical, 6)
-                                        .background(viewModel.digitalStorageMode == mode ? Color.accentColor : Color(nsColor: .controlBackgroundColor))
-                                        .foregroundColor(viewModel.digitalStorageMode == mode ? .white : .primary)
-                                        .cornerRadius(6)
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 6)
-                                                .strokeBorder(AdaptiveBorderColor(), lineWidth: 1)
-                                        )
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        .padding(.vertical, 2)
+                        .buttonStyle(.plain)
                     }
                 }
             }
 
-            TextField("Filter units...", text: $viewModel.filterText)
-                .textFieldStyle(.plain)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(Color(nsColor: .textBackgroundColor))
-                .cornerRadius(8)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8)
-                        .strokeBorder(AdaptiveBorderColor(), lineWidth: 1)
-                )
-                .accessibilityLabel("Filter units")
+            TextField("Filter units...", text: Binding(
+                get: { viewModel.searchText },
+                set: { viewModel.searchText = $0 }
+            ))
+            .textFieldStyle(.plain)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(Color(nsColor: .textBackgroundColor))
+            .cornerRadius(8)
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.secondary.opacity(0.2), lineWidth: 1))
         }
     }
 
-    // MARK: - Hero input card
-
     private var heroInputCard: some View {
-        // No GeometryReader: the card sizes to its content. Row 4 adapts via
-        // ViewThatFits below, so the card never needs a fixed height.
         VStack(alignment: .leading, spacing: 14) {
-                // Row 1: caption + trailing source picker (SI/IEC lives in the category bar)
+            HStack(spacing: 12) {
+                Text("CONVERT FROM")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                Spacer()
+                sourceUnitPicker
+            }
+
+            if viewModel.selectedCategory == .digitalStorage {
                 HStack(spacing: 12) {
-                    Text("CONVERT FROM")
+                    Text("Storage Standard")
                         .font(.caption)
                         .foregroundColor(.secondary)
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
-
                     Spacer()
-
-                    sourceUnitPicker
+                    Picker("Storage Standard", selection: $viewModel.digitalStorageMode) {
+                        Text("SI (1000)").tag(DigitalStorageMode.siDecimal)
+                        Text("IEC (1024)").tag(DigitalStorageMode.binaryIEC)
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .frame(width: 150)
+                    .controlSize(.small)
                 }
+            }
 
-                // Row 2: large numeric input + Clear + Copy
+            VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 10) {
                     TextField("0.0", text: $viewModel.fromValueString)
                         .font(.system(size: 32, weight: .bold, design: .rounded))
@@ -178,71 +201,46 @@ struct UnitConverterView: View {
                         .padding(.vertical, 10)
                         .background(Color(nsColor: .textBackgroundColor))
                         .cornerRadius(8)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8)
-                                .strokeBorder(AdaptiveBorderColor(), lineWidth: 1)
-                        )
-                        .accessibilityLabel("Input value")
+                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.secondary.opacity(0.2), lineWidth: 1))
 
-                    Button {
-                        viewModel.fromValueString = "0"
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundColor(.secondary)
+                    Button { viewModel.fromValueString = "0" } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundColor(.secondary)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Clear input")
 
                     Button {
                         PasteboardHelper.copy(text: viewModel.fromValueString)
                         showFeedback(message: "Copied value", isError: false)
                     } label: {
-                        Image(systemName: "doc.on.doc")
-                            .foregroundColor(.accentColor)
+                        Image(systemName: "doc.on.doc").foregroundColor(.accentColor)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Copy input value")
                 }
 
-                // Row 3: horizontally scrollable preset pills
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach([1, 5, 10, 100, 1024], id: \.self) { val in
-                            Button(val == 1024 ? "1,024" : "\(val)") {
-                                viewModel.fromValueString = "\(val)"
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .accessibilityLabel("Set value to \(val)")
-                        }
-                    }
-                    .padding(.vertical, 2)
-                }
-
-                // Row 4: precision + Save to History — side by side when it fits,
-                // stacked otherwise (no GeometryReader / fixed-height card).
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .center, spacing: 12) {
-                        precisionPicker
-                        Spacer()
-                        saveToHistoryButton
-                    }
-                    VStack(alignment: .leading, spacing: 10) {
-                        precisionPicker
-                        saveToHistoryButton
-                    }
+                if viewModel.isBelowAbsoluteZero {
+                    Text("Below absolute zero (-273.15 °C / 0 K) — physically impossible temperature")
+                        .font(.caption)
+                        .foregroundColor(.orange)
+                        .padding(.leading, 4)
                 }
             }
+
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: 12) {
+                    precisionPicker
+                    Spacer()
+                    saveToHistoryButton
+                }
+                VStack(alignment: .leading, spacing: 10) {
+                    precisionPicker
+                    saveToHistoryButton
+                }
+            }
+        }
         .padding(18)
-        .background(AdaptiveCardBackground())
+        .background(Color(nsColor: .controlBackgroundColor))
         .cornerRadius(12)
-        .overlay(
-            RoundedRectangle(cornerRadius: 12)
-                .strokeBorder(AdaptiveBorderColor(), lineWidth: 1)
-        )
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.secondary.opacity(0.2), lineWidth: 1))
     }
 
     private var sourceUnitPicker: some View {
@@ -251,31 +249,27 @@ struct UnitConverterView: View {
                 Text(viewModel.currentUnits[index].name).tag(index)
             }
         }
+        .labelsHidden()
         .pickerStyle(.menu)
         .frame(minWidth: 140)
-        .overlay(
-            RoundedRectangle(cornerRadius: 6)
-                .strokeBorder(AdaptiveBorderColor(), lineWidth: 1)
-        )
-        .accessibilityLabel("Source unit")
     }
 
     private var precisionPicker: some View {
         HStack(spacing: 8) {
             Text("Precision")
-                .font(.caption)
-                .foregroundColor(.secondary)
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
+                .font(.caption)
+                .foregroundColor(.secondary)
 
             Picker("Precision", selection: $viewModel.decimalPrecision) {
                 ForEach([2, 4, 6, 8], id: \.self) { prec in
                     Text("\(prec)").tag(prec)
                 }
             }
+            .labelsHidden()
             .pickerStyle(.segmented)
-            .frame(width: 190)
-            .accessibilityLabel("Decimal precision")
+            .frame(width: 140)
         }
     }
 
@@ -290,26 +284,25 @@ struct UnitConverterView: View {
             showFeedback(message: "Saved to history", isError: false)
         } label: {
             Text("Save to History")
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
         }
         .buttonStyle(.borderedProminent)
-        .controlSize(.regular)
-        .accessibilityLabel("Save conversion to history")
     }
-
-    // MARK: - Equivalent values grid
 
     private var equivalentGrid: some View {
         LazyVGrid(
             columns: [GridItem(.adaptive(minimum: 200, maximum: 360), spacing: 12)],
             spacing: 12
         ) {
-            ForEach(viewModel.allConversions.filter { viewModel.filterText.isEmpty || $0.name.localizedCaseInsensitiveContains(viewModel.filterText) }) { conversion in
+            ForEach(viewModel.allConversions.filter { viewModel.searchText.isEmpty || $0.name.localizedCaseInsensitiveContains(viewModel.searchText) }) { conversion in
                 UnitResultCard(
                     conversion: conversion,
                     fromUnit: viewModel.fromUnit,
-                    onUse: { useConversion(conversion) },
+                    onUse: {
+                        if let index = viewModel.currentUnits.firstIndex(where: { $0.name == conversion.name }) {
+                            viewModel.fromUnitIndex = index
+                            viewModel.fromValueString = conversion.value
+                        }
+                    },
                     onCopy: {
                         PasteboardHelper.copy(text: conversion.value)
                         showFeedback(message: "Copied \(conversion.value)", isError: false)
@@ -319,22 +312,10 @@ struct UnitConverterView: View {
         }
     }
 
-    private func useConversion(_ conversion: ConvertedValue) {
-        if let index = viewModel.currentUnits.firstIndex(where: { $0.name == conversion.name }) {
-            viewModel.fromUnitIndex = index
-            viewModel.fromValueString = conversion.value
-            showFeedback(message: "Using \(conversion.name)", isError: false)
-        }
-    }
-
-    // MARK: - Feedback / history plumbing
-
     private func loadHistoryItem(_ item: ConversionRecord) {
         viewModel.loadFromHistory(item)
-        if selectedIsDigitalStorage { /* mode already correct */ }
         showFeedback(message: "Loaded \(item.fromValue) \(item.fromUnit)", isError: false)
     }
-    private var selectedIsDigitalStorage: Bool { viewModel.selectedCategory == .digitalStorage }
 
     private func deleteHistoryItem(_ item: ConversionRecord) {
         history.removeAll(where: { $0.id == item.id })
@@ -355,108 +336,250 @@ struct UnitConverterView: View {
     }
 }
 
-// MARK: - History sidebar (wide layout only)
-
 private struct HistorySidebar: View {
-    let history: [ConversionRecord]
+    @Binding var history: [ConversionRecord]
+    var viewModel: UnitConverterViewModel
+    @Binding var copiedHistoryID: UUID?
     let onDelete: (ConversionRecord) -> Void
+    let onClear: () -> Void
+    let onBulkDelete: () -> Void
     let onLoad: (ConversionRecord) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Recent")
-                .font(.headline)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
+            HStack {
+                Text("Recent")
+                    .font(.headline)
+                Spacer()
+                if !history.isEmpty {
+                    if viewModel.isEditingHistory {
+                        Button("Done") { viewModel.isEditingHistory = false; viewModel.deselectAllHistory() }
+                    } else {
+                        Button("Edit") { viewModel.isEditingHistory = true }
+                        Button("Clear") { onClear() }
+                    }
+                }
+            }
+            .padding(16)
 
-            if history.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "clock.arrow.circlepath")
-                        .font(.system(size: 24))
-                        .foregroundColor(.secondary)
-                    Text("No history yet")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                List(history) { item in
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("\(item.fromValue) \(item.fromUnit) → \(item.toValue) \(item.toUnit)")
-                            .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                            .lineLimit(1)
-                        Text(item.category)
-                            .font(.system(size: 9))
-                            .foregroundColor(.secondary)
+            if viewModel.isEditingHistory {
+                HStack {
+                    Button(viewModel.selectedHistoryIDs.count == history.count ? "Deselect All" : "Select All") {
+                        if viewModel.selectedHistoryIDs.count == history.count { viewModel.deselectAllHistory() }
+                        else { viewModel.selectAllHistory(history) }
                     }
-                    .padding(.vertical, 6)
-                    .contentShape(Rectangle())
-                    .onTapGesture { onLoad(item) }
-                    .help("Load this conversion")
-                    .accessibilityLabel("Load \(item.fromValue) \(item.fromUnit) to \(item.toValue) \(item.toUnit)")
-                    .swipeActions {
-                        Button(role: .destructive, action: { onDelete(item) }) {
-                            Label("Delete", systemImage: "trash")
-                        }
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Color.accentColor)
+                    .buttonStyle(.plain)
+
+                    Spacer()
+
+                    let count = viewModel.selectedHistoryIDs.count
+                    Button("Delete Selected (\(count))") {
+                        onBulkDelete()
                     }
+                    .disabled(count == 0)
+                    .font(.system(size: 12, weight: .medium))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(
+                        Capsule()
+                            .fill(count > 0 ? Color.red : Color.primary.opacity(0.08))
+                    )
+                    .foregroundStyle(count > 0 ? Color.white : Color.secondary)
+                    .buttonStyle(.plain)
                 }
-                .listStyle(.sidebar)
+                .padding(.horizontal, 14)
+                .padding(.bottom, 8)
+            }
+
+            List(history) { item in
+                historyRow(item)
+            }
+            .listStyle(.sidebar)
+        }
+    }
+
+    private func historyRow(_ item: ConversionRecord) -> some View {
+        HStack(spacing: 12) {
+            if viewModel.isEditingHistory {
+                Button { viewModel.toggleHistorySelection(item.id) } label: {
+                    Image(systemName: viewModel.selectedHistoryIDs.contains(item.id) ? "checkmark.circle.fill" : "circle")
+                        .foregroundStyle(viewModel.selectedHistoryIDs.contains(item.id) ? Color.accentColor : Color.secondary)
+                }
+                .buttonStyle(.plain)
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(item.fromValue) \(extractSymbol(from: item.fromUnit))  →  \(item.toValue) \(extractSymbol(from: item.toUnit))")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(Color.primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+
+                Text("\(cleanUnitName(item.fromUnit)) to \(cleanUnitName(item.toUnit))")
+                    .font(.system(size: 11, weight: .regular))
+                    .foregroundStyle(Color.secondary)
+                    .lineLimit(1)
+            }
+
+            Spacer()
+
+            if !viewModel.isEditingHistory {
+                if copiedHistoryID == item.id {
+                    Image(systemName: "checkmark").foregroundColor(.green)
+                } else {
+                    Button {
+                        PasteboardHelper.copy(text: item.toValue)
+                        copiedHistoryID = item.id
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { copiedHistoryID = nil }
+                    } label: { Image(systemName: "doc.on.doc") }.buttonStyle(.plain)
+
+                    Button { onDelete(item) } label: { Image(systemName: "trash") }.buttonStyle(.plain)
+                }
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.vertical, 8)
+        .padding(.horizontal, 14)
+        .contentShape(Rectangle())
+        .onTapGesture { if !viewModel.isEditingHistory { onLoad(item) } else { viewModel.toggleHistorySelection(item.id) } }
+        .contextMenu {
+            Button("Restore Conversion") { onLoad(item) }
+            Button("Copy Converted Value") { PasteboardHelper.copy(text: item.toValue) }
+            Button("Delete") { onDelete(item) }
+        }
+    }
+
+    private func extractSymbol(from name: String) -> String {
+        if let open = name.firstIndex(of: "("),
+           let close = name.lastIndex(of: ")"),
+           open < close {
+            return String(name[name.index(after: open)..<close])
+        }
+        return ""
+    }
+
+    private func cleanUnitName(_ name: String) -> String {
+        if let range = name.range(of: " (", options: .backwards) {
+            return String(name[..<range.lowerBound])
+        }
+        return name
     }
 }
 
-// MARK: - Stacked history (narrow layout, below the grid)
-
 private struct StackedHistorySection: View {
-    let history: [ConversionRecord]
+    @Binding var history: [ConversionRecord]
+    var viewModel: UnitConverterViewModel
+    @Binding var copiedHistoryID: UUID?
     let onDelete: (ConversionRecord) -> Void
+    let onClear: () -> Void
+    let onBulkDelete: () -> Void
     let onLoad: (ConversionRecord) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Recent")
-                .font(.headline)
+            HStack {
+                Text("Recent")
+                    .font(.headline)
+                Spacer()
+                if !history.isEmpty {
+                    if viewModel.isEditingHistory {
+                        Button("Done") { viewModel.isEditingHistory = false; viewModel.deselectAllHistory() }
+                    } else {
+                        Button("Edit") { viewModel.isEditingHistory = true }
+                        Button("Clear") { onClear() }
+                    }
+                }
+            }
+            .padding(.horizontal, 14)
 
-            LazyVStack(spacing: 6) {
-                ForEach(history.prefix(10)) { item in
-                    HStack(spacing: 10) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("\(item.fromValue) \(item.fromUnit) → \(item.toValue) \(item.toUnit)")
-                                .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                                .lineLimit(1)
-                            Text(item.category)
-                                .font(.system(size: 9))
-                                .foregroundColor(.secondary)
-                        }
-                        Spacer()
-                        Button(role: .destructive, action: { onDelete(item) }) {
-                            Image(systemName: "trash")
-                                .foregroundColor(.red)
+            if viewModel.isEditingHistory {
+                HStack {
+                    Button(viewModel.selectedHistoryIDs.count == history.count ? "Deselect All" : "Select All") {
+                        if viewModel.selectedHistoryIDs.count == history.count { viewModel.deselectAllHistory() }
+                        else { viewModel.selectAllHistory(history) }
+                    }
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Color.accentColor)
+                    .buttonStyle(.plain)
+
+                    Spacer()
+
+                    let count = viewModel.selectedHistoryIDs.count
+                    Button("Delete Selected (\(count))") {
+                        onBulkDelete()
+                    }
+                    .disabled(count == 0)
+                    .font(.system(size: 12, weight: .medium))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(
+                        Capsule()
+                            .fill(count > 0 ? Color.red : Color.primary.opacity(0.08))
+                    )
+                    .foregroundStyle(count > 0 ? Color.white : Color.secondary)
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 14)
+            }
+
+            ForEach(history.prefix(10)) { item in
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(item.fromValue) \(extractSymbol(from: item.fromUnit))  →  \(item.toValue) \(extractSymbol(from: item.toUnit))")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(Color.primary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+
+                        Text("\(cleanUnitName(item.fromUnit)) to \(cleanUnitName(item.toUnit))")
+                            .font(.system(size: 11, weight: .regular))
+                            .foregroundStyle(Color.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    if !viewModel.isEditingHistory {
+                        Button { onDelete(item) } label: { Image(systemName: "trash") }.buttonStyle(.plain)
+                    } else {
+                         Button { viewModel.toggleHistorySelection(item.id) } label: {
+                            Image(systemName: viewModel.selectedHistoryIDs.contains(item.id) ? "checkmark.circle.fill" : "circle")
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("Delete history item")
                     }
-                    .padding(10)
-                    .background(AdaptiveCardBackground())
-                    .cornerRadius(8)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8)
-                            .strokeBorder(AdaptiveBorderColor(), lineWidth: 1)
-                    )
-                    .contentShape(Rectangle())
-                    .onTapGesture { onLoad(item) }
-                    .help("Load this conversion")
-                    .accessibilityLabel("Load \(item.fromValue) \(item.fromUnit) to \(item.toValue) \(item.toUnit)")
+                }
+                .padding(.vertical, 8)
+                .padding(.horizontal, 14)
+                .background(Color(nsColor: .controlBackgroundColor))
+                .cornerRadius(8)
+                .contentShape(Rectangle())
+                .onTapGesture { if !viewModel.isEditingHistory { onLoad(item) } else { viewModel.toggleHistorySelection(item.id) } }
+                .contextMenu {
+                    Button("Restore Conversion") { onLoad(item) }
+                    Button("Copy Converted Value") { PasteboardHelper.copy(text: item.toValue) }
+                    Button("Delete") { onDelete(item) }
                 }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func extractSymbol(from name: String) -> String {
+        if let open = name.firstIndex(of: "("),
+           let close = name.lastIndex(of: ")"),
+           open < close {
+            return String(name[name.index(after: open)..<close])
+        }
+        return ""
+    }
+
+    private func cleanUnitName(_ name: String) -> String {
+        if let range = name.range(of: " (", options: .backwards) {
+            return String(name[..<range.lowerBound])
+        }
+        return name
     }
 }
-
-// MARK: - Unit result card
 
 private struct UnitResultCard: View {
     let conversion: ConvertedValue
@@ -464,91 +587,24 @@ private struct UnitResultCard: View {
     let onUse: () -> Void
     let onCopy: () -> Void
 
-    private var symbol: String {
-        guard let open = conversion.name.firstIndex(of: "("),
-              let close = conversion.name.lastIndex(of: ")"),
-              open < close else { return "" }
-        return String(conversion.name[conversion.name.index(after: open)..<close])
-    }
-
-    private var displayName: String {
-        if let range = conversion.name.range(of: " (", options: .backwards) {
-            return String(conversion.name[..<range.lowerBound])
-        }
-        return conversion.name
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            // Top row: unit name + symbol badge
-            HStack(spacing: 8) {
-                Text(displayName)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(.secondary)
-                    .lineLimit(1)
-
-                Spacer()
-
-                if !symbol.isEmpty {
-                    Text(symbol)
-                        .font(.system(size: 11, weight: .bold, design: .monospaced))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
-                        .background(Color.secondary.opacity(0.12))
-                        .cornerRadius(4)
-                        .lineLimit(1)
-                }
-            }
-
-            // Middle row: converted value
-            Text(conversion.value.isEmpty ? "—" : conversion.value)
-                .font(.system(size: 20, weight: .bold, design: .rounded))
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-
-            // Bottom row: full unit rate + Use / Copy
-            HStack(spacing: 8) {
-                Text("1 \(fromUnit.name) = \(conversion.value) \(conversion.name)")
-                    .font(.system(size: 11))
-                    .foregroundColor(Color(nsColor: .tertiaryLabelColor))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-
-                Spacer()
-
-                Button {
-                    onCopy()
-                } label: {
-                    Image(systemName: "doc.on.doc")
-                        .font(.system(size: 11))
-                }
-                .buttonStyle(.plain)
-                .help("Copy value")
-                .accessibilityLabel("Copy \(conversion.name) value")
-
+            Text(conversion.name)
+                .font(.caption)
+            Text(conversion.value)
+                .font(.title2.bold().monospacedDigit())
+            HStack {
+                Button("Copy", action: onCopy)
                 Button("Use", action: onUse)
-                    .buttonStyle(.plain)
-                    .font(.caption)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .accessibilityLabel("Use \(conversion.name) as source")
             }
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(AdaptiveCardBackground())
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .padding(14)
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.55))
         .cornerRadius(10)
         .overlay(
-            RoundedRectangle(cornerRadius: 10)
-                .strokeBorder(AdaptiveBorderColor(), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.09), lineWidth: 1)
         )
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Result card for \(conversion.name)")
     }
-}
-
-#Preview {
-    UnitConverterView()
-        .frame(width: 1000, height: 700)
 }

@@ -6,17 +6,19 @@
 //
 
 import SwiftUI
+import Observation
 
 @Observable
 final class UnitConverterViewModel {
-    var selectedCategory: UnitCategory = .length {
-        didSet {
-            resetUnits()
-        }
+    var selectedCategory: ConversionCategory = .length {
+        didSet { resetUnits() }
     }
 
-    var filterText: String = "" {
-        didSet { updateAllConversions() }
+    private var categoryFilters: [ConversionCategory: String] = [:]
+
+    var searchText: String {
+        get { categoryFilters[selectedCategory] ?? "" }
+        set { categoryFilters[selectedCategory] = newValue; updateAllConversions() }
     }
 
     var fromUnitIndex: Int = 0 {
@@ -43,14 +45,17 @@ final class UnitConverterViewModel {
 
     var allConversions: [ConvertedValue] = []
 
-    // NEW: Digital Storage Mode
-    var digitalStorageMode: DigitalStorageMode = .siDecimal
+    var digitalStorageMode: DigitalStorageMode = .siDecimal {
+        didSet { resetUnits() }
+    }
 
-    // NEW: Decimal Precision — fraction digits for displayed values.
-    // Changing it re-renders all conversions from the current input.
     var decimalPrecision: Int = 2 {
         didSet { updateAllConversions() }
     }
+
+    // New History State
+    var isEditingHistory: Bool = false
+    var selectedHistoryIDs: Set<UUID> = []
 
     private var isUpdatingSource: Bool = false
     private var isUpdatingTarget: Bool = false
@@ -69,9 +74,14 @@ final class UnitConverterViewModel {
         return currentUnits[toUnitIndex]
     }
 
-    init() {
-        resetUnits()
+    var isBelowAbsoluteZero: Bool {
+        guard selectedCategory == .temperature,
+              let value = Double(fromValueString.replacingOccurrences(of: ",", with: ".")) else { return false }
+        let kelvin = UnitConversionService.shared.convert(value: value, from: fromUnit, to: currentUnits.first(where: { $0.name.contains("Kelvin") })!)
+        return kelvin < -1e-9
     }
+
+    init() { resetUnits() }
 
     func resetUnits() {
         fromUnitIndex = 0
@@ -80,94 +90,86 @@ final class UnitConverterViewModel {
         convertFromSource()
     }
 
-    func swapUnits() {
-        let tempIndex = fromUnitIndex
-        fromUnitIndex = toUnitIndex
-        toUnitIndex = tempIndex
-
-        // Swap values as well or recompute
-        fromValueString = toValueString
-        convertFromSource()
-    }
-
     func convertFromSource() {
         updateAllConversions()
-
         guard let value = Double(fromValueString.replacingOccurrences(of: ",", with: ".")) else {
-            isUpdatingTarget = true
-            toValueString = ""
-            isUpdatingTarget = false
+            isUpdatingTarget = true; toValueString = ""; isUpdatingTarget = false
             return
         }
-
-        let result = UnitConversionService.shared.convert(value: value, from: fromUnit.unit, to: toUnit.unit)
-
-        isUpdatingTarget = true
-        toValueString = formatValue(result)
-        isUpdatingTarget = false
+        let result = UnitConversionService.shared.convert(value: value, from: fromUnit, to: toUnit)
+        isUpdatingTarget = true; toValueString = formatValue(result); isUpdatingTarget = false
     }
 
     func convertFromTarget() {
         guard let value = Double(toValueString.replacingOccurrences(of: ",", with: ".")) else {
-            isUpdatingSource = true
-            fromValueString = ""
-            isUpdatingSource = false
+            isUpdatingSource = true; fromValueString = ""; isUpdatingSource = false
             return
         }
-
-        let result = UnitConversionService.shared.convert(value: value, from: toUnit.unit, to: fromUnit.unit)
-
-        isUpdatingSource = true
-        fromValueString = formatValue(result)
-        isUpdatingSource = false
-
+        let result = UnitConversionService.shared.convert(value: value, from: toUnit, to: fromUnit)
+        isUpdatingSource = true; fromValueString = formatValue(result); isUpdatingSource = false
         updateAllConversions()
     }
 
-    private func updateAllConversions() {
+    func updateAllConversions() {
         guard let value = Double(fromValueString.replacingOccurrences(of: ",", with: ".")) else {
             allConversions = []
             return
         }
-
         allConversions = currentUnits.map { namedUnit in
-            let result = UnitConversionService.shared.convert(value: value, from: fromUnit.unit, to: namedUnit.unit)
+            let result = UnitConversionService.shared.convert(value: value, from: fromUnit, to: namedUnit)
             return ConvertedValue(name: namedUnit.name, value: formatValue(result))
         }
     }
 
-    private func formatValue(_ value: Double) -> String {
-        if value.isNaN || value.isInfinite {
-            return ""
+    func formatValue(_ value: Double) -> String {
+        if value.isNaN || value.isInfinite { return "" }
+        if abs(value) >= 1e12 || (abs(value) > 0 && abs(value) < pow(10.0, -Double(decimalPrecision))) {
+            let formatter = NumberFormatter()
+            formatter.numberStyle = .scientific
+            formatter.positiveFormat = "0.00e+00"
+            formatter.maximumFractionDigits = decimalPrecision
+            formatter.exponentSymbol = "e"
+            return formatter.string(from: NSNumber(value: value)) ?? "\(value)"
         }
         let formatter = NumberFormatter()
         formatter.maximumFractionDigits = decimalPrecision
         formatter.minimumFractionDigits = 0
         formatter.numberStyle = .decimal
-        return formatter.string(from: NSNumber(value: value)) ?? "\(value)"
+        formatter.groupingSeparator = ","
+        formatter.usesGroupingSeparator = true
+        return formatter.string(from: NSNumber(value: value)) ?? String(format: "%.\(decimalPrecision)f", value)
     }
 
     func makeRecord() -> ConversionRecord? {
         guard !fromValueString.isEmpty, !toValueString.isEmpty else { return nil }
-        return ConversionRecord(
-            category: selectedCategory.rawValue,
-            fromValue: fromValueString,
-            fromUnit: fromUnit.name,
-            toValue: toValueString,
-            toUnit: toUnit.name,
-            timestamp: Date()
-        )
+        guard let value = Double(fromValueString.replacingOccurrences(of: ",", with: ".")),
+              value.isFinite else { return nil }
+        return ConversionRecord(category: selectedCategory.rawValue, fromValue: fromValueString, fromUnit: fromUnit.name, toValue: toValueString, toUnit: toUnit.name, timestamp: Date())
     }
 
-    /// Restores a saved conversion into the converter: category, source unit,
-    /// and input value (which re-derives all conversions via the normal path).
     func loadFromHistory(_ record: ConversionRecord) {
-        if let category = UnitCategory(rawValue: record.category) {
-            selectedCategory = category
-        }
-        if let index = currentUnits.firstIndex(where: { $0.name == record.fromUnit }) {
-            fromUnitIndex = index
-        }
+        if let category = ConversionCategory(rawValue: record.category) { selectedCategory = category }
+        if let index = currentUnits.firstIndex(where: { $0.name == record.fromUnit }) { fromUnitIndex = index }
         fromValueString = record.fromValue
     }
+
+    func toggleHistorySelection(_ id: UUID) {
+        if selectedHistoryIDs.contains(id) { selectedHistoryIDs.remove(id) }
+        else { selectedHistoryIDs.insert(id) }
+    }
+
+    func selectAllHistory(_ allIDs: [ConversionRecord]) { selectedHistoryIDs = Set(allIDs.map { $0.id }) }
+    func deselectAllHistory() { selectedHistoryIDs.removeAll() }
+
+    func deleteSelectedHistory(from history: inout [ConversionRecord]) {
+        history.removeAll { selectedHistoryIDs.contains($0.id) }
+        selectedHistoryIDs.removeAll()
+        if history.isEmpty { isEditingHistory = false }
+    }
+}
+
+struct ConvertedValue: Identifiable {
+    var id: String { name }
+    let name: String
+    let value: String
 }
