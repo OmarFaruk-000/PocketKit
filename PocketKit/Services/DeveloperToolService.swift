@@ -28,14 +28,22 @@ final class DeveloperToolService: @unchecked Sendable {
 
     /// Returns attributes for JSON tokens in a specific range.
     nonisolated func highlightAttributes(for text: String, range: NSRange, isDark: Bool) -> [(range: NSRange, attributes: [NSAttributedString.Key: Any])] {
+        // Clamp the requested range to the actual string first. Passing an
+        // NSRange beyond (or on an empty) string to NSRegularExpression
+        // throws NSRangeException, which aborts the app under AppKit.
+        let totalLength = (text as NSString).length
+        guard totalLength > 0 else { return [] }
+        let safeRange = NSIntersectionRange(range, NSRange(location: 0, length: totalLength))
+        guard safeRange.location != NSNotFound, safeRange.length > 0 else { return [] }
+
         var results: [(range: NSRange, attributes: [NSAttributedString.Key: Any])] = []
 
         // Use dynamic colors so they adapt to Light/Dark automatically, but we also respect isDark for custom tones
-        let keyColor = isDark ? NSColor(red: 0.45, green: 0.72, blue: 1.0, alpha: 1.0) : NSColor.systemBlue
-        let stringColor = isDark ? NSColor(red: 0.35, green: 0.85, blue: 0.55, alpha: 1.0) : NSColor.systemGreen
-        let numberColor = isDark ? NSColor(red: 1.0, green: 0.68, blue: 0.35, alpha: 1.0) : NSColor.systemOrange
-        let boolNullColor = isDark ? NSColor(red: 0.85, green: 0.55, blue: 1.0, alpha: 1.0) : NSColor.systemPurple
-        let punctColor: NSColor = .secondaryLabelColor
+        let keyColor = (isDark ? NSColor(srgbRed: 0.45, green: 0.72, blue: 1.0, alpha: 1.0) : NSColor.systemBlue.usingColorSpace(.sRGB)) ?? NSColor.systemBlue
+        let stringColor = (isDark ? NSColor(srgbRed: 0.35, green: 0.85, blue: 0.55, alpha: 1.0) : NSColor.systemGreen.usingColorSpace(.sRGB)) ?? NSColor.systemGreen
+        let numberColor = (isDark ? NSColor(srgbRed: 1.0, green: 0.68, blue: 0.35, alpha: 1.0) : NSColor.systemOrange.usingColorSpace(.sRGB)) ?? NSColor.systemOrange
+        let boolNullColor = (isDark ? NSColor(srgbRed: 0.85, green: 0.55, blue: 1.0, alpha: 1.0) : NSColor.systemPurple.usingColorSpace(.sRGB)) ?? NSColor.systemPurple
+        let punctColor: NSColor = NSColor.secondaryLabelColor.usingColorSpace(.sRGB) ?? NSColor.secondaryLabelColor
 
         // Order matters: later temporary attributes win for the same key.
         // Punctuation/numbers/booleans go first so digits or braces inside a
@@ -51,8 +59,11 @@ final class DeveloperToolService: @unchecked Sendable {
 
         for (regex, color) in regexPairs {
             if let regex = regex {
-                regex.enumerateMatches(in: text, options: [], range: range) { match, _, _ in
-                    if let matchRange = match?.range {
+                regex.enumerateMatches(in: text, options: [], range: safeRange) { match, _, _ in
+                    if let matchRange = match?.range,
+                       matchRange.location != NSNotFound,
+                       matchRange.length > 0,
+                       NSMaxRange(matchRange) <= totalLength {
                         results.append((range: matchRange, attributes: [.foregroundColor: color]))
                     }
                 }

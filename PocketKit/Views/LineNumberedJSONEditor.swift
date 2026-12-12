@@ -11,23 +11,20 @@ struct LineNumberedJSONEditor: NSViewRepresentable {
     @Environment(\.colorScheme) private var colorScheme
 
     func makeNSView(context: Context) -> NSView {
-        let container = LineNumberedCodeEditorContainerView()
+        let container = EditorContainerView()
 
-        let scrollView = NSScrollView()
-        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        // Use AppKit's factory to get a fully-wired text system.
+        let scrollView = NSTextView.scrollableTextView()
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = false
         scrollView.drawsBackground = false
         scrollView.hasVerticalRuler = false
         scrollView.rulersVisible = false
+        // autoresizingMask will be handled by container.layout()
 
-        let textView = NSTextView()
-        textView.isVerticallyResizable = true
-        textView.isHorizontallyResizable = false
-        textView.autoresizingMask = [.width]
-        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        textView.textContainer?.widthTracksTextView = true
-        textView.textContainer?.containerSize = NSSize(width: scrollView.contentSize.width, height: CGFloat.greatestFiniteMagnitude)
+        guard let textView = scrollView.documentView as? NSTextView else {
+            preconditionFailure("NSTextView.scrollableTextView() must return an NSTextView")
+        }
         textView.font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
         textView.textColor = NSColor.labelColor
         textView.insertionPointColor = NSColor.labelColor
@@ -39,34 +36,26 @@ struct LineNumberedJSONEditor: NSViewRepresentable {
         textView.textContainerInset = NSSize(width: 8, height: 12)
         textView.isEditable = true
         textView.delegate = context.coordinator
-
-        scrollView.documentView = textView
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
+        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
 
         let gutter = LineNumberGutterView(textView: textView)
-        gutter.translatesAutoresizingMaskIntoConstraints = false
+        // Use autoresizing, no constraints
 
+        container.gutterView = gutter
+        container.scrollView = scrollView
         container.addSubview(gutter)
         container.addSubview(scrollView)
 
-        let gutterWidth = gutterWidthConstraint(forLineCount: max(1, lineCount(of: text)))
-        gutterWidth.priority = .defaultHigh
-
-        NSLayoutConstraint.activate([
-            gutter.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            gutter.topAnchor.constraint(equalTo: container.topAnchor),
-            gutter.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-            gutterWidth,
-
-            scrollView.leadingAnchor.constraint(equalTo: gutter.trailingAnchor),
-            scrollView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            scrollView.topAnchor.constraint(equalTo: container.topAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: container.bottomAnchor)
-        ])
+        // Initial layout
+        container.gutterWidth = gutterWidth(forLineCount: max(1, lineCount(of: text)))
+        container.needsLayout = true
 
         context.coordinator.textView = textView
         context.coordinator.scrollView = scrollView
         context.coordinator.gutterView = gutter
-        context.coordinator.gutterWidthConstraint = gutterWidth
+        context.coordinator.containerView = container
         context.coordinator.highlightEnabled = highlightJSON
         context.coordinator.updateLineStarts(for: text)
         context.coordinator.applyLongLineModeIfNeeded()
@@ -75,8 +64,8 @@ struct LineNumberedJSONEditor: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
-        guard let container = nsView as? LineNumberedCodeEditorContainerView,
-              let scrollView = container.subviews.first(where: { $0 is NSScrollView }) as? NSScrollView,
+        guard let container = nsView as? EditorContainerView,
+              let scrollView = container.scrollView,
               let textView = scrollView.documentView as? NSTextView else { return }
 
         context.coordinator.highlightEnabled = highlightJSON
@@ -87,30 +76,31 @@ struct LineNumberedJSONEditor: NSViewRepresentable {
             context.coordinator.applyLongLineModeIfNeeded()
             context.coordinator.clearViewportHighlight()
         }
-        context.coordinator.applyViewportHighlight(isDark: colorScheme == .dark)
-        container.subviews.first(where: { $0 is LineNumberGutterView })?.needsDisplay = true
+        // Update gutter width based on current line count
+        let newGutterWidth = gutterWidth(forLineCount: max(1, lineStartsCount(from: text)))
+        if abs(container.gutterWidth - newGutterWidth) > 0.5 {
+            container.gutterWidth = newGutterWidth
+            container.needsLayout = true
+        }
+        context.coordinator.scheduleViewportHighlight(isDark: colorScheme == .dark)
+        container.gutterView?.needsDisplay = true
     }
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
     }
 
-    /// `max(44, digits * 8.5 + 18)` so 5–6 digit numbers never clip.
-    private func gutterWidthConstraint(forLineCount count: Int) -> NSLayoutConstraint {
+    /// Calculate gutter width for given line count.
+    private func gutterWidth(forLineCount count: Int) -> CGFloat {
         let digits = String(max(1, count)).count
-        let width = max(44, CGFloat(digits) * 8.5 + 18)
-        return NSLayoutConstraint(
-            item: NSLayoutConstraint.self, // placeholder replaced below in makeNSView via identity
-            attribute: .width,
-            relatedBy: .equal,
-            toItem: nil,
-            attribute: .notAnAttribute,
-            multiplier: 1,
-            constant: width
-        )
+        return max(44, CGFloat(digits) * 8.5 + 18)
     }
 
     private func lineCount(of text: String) -> Int {
+        text.isEmpty ? 1 : text.utf8.count(where: { $0 == 10 }) + 1
+    }
+
+    private func lineStartsCount(from text: String) -> Int {
         text.isEmpty ? 1 : text.utf8.count(where: { $0 == 10 }) + 1
     }
 
@@ -118,11 +108,13 @@ struct LineNumberedJSONEditor: NSViewRepresentable {
         var parent: LineNumberedJSONEditor
         weak var textView: NSTextView?
         weak var scrollView: NSScrollView?
-        weak var gutterView: LineNumberGutterView? {
+        weak var gutterView: LineNumberGutterView?
+        weak var containerView: EditorContainerView? {
             didSet { gutterView?.coordinator = self }
         }
-        var gutterWidthConstraint: NSLayoutConstraint?
         var highlightEnabled: Bool = true
+        private var boundsObserver: NSObjectProtocol?
+        private var textObserver: NSObjectProtocol?
 
         /// Character (UTF-16) offsets where each logical line starts.
         /// `lineStarts[0] == 0`; every `\n` appends the following index.
@@ -130,7 +122,6 @@ struct LineNumberedJSONEditor: NSViewRepresentable {
         var maxLineLength: Int = 0
         private var isLongLineMode = false
         private var lastHighlightedRange: NSRange = NSRange(location: NSNotFound, length: 0)
-        private var highlightScheduled = false
         private let service = DeveloperToolService.shared
 
         init(parent: LineNumberedJSONEditor) {
@@ -138,28 +129,41 @@ struct LineNumberedJSONEditor: NSViewRepresentable {
         }
 
         deinit {
-            NotificationCenter.default.removeObserver(self)
+            if let boundsObserver = boundsObserver {
+                NotificationCenter.default.removeObserver(boundsObserver)
+            }
+            if let textObserver = textObserver {
+                NotificationCenter.default.removeObserver(textObserver)
+            }
         }
 
         func observeScrollAndAppearance() {
             guard let scrollView else { return }
-            NotificationCenter.default.addObserver(
-                self,
-                selector: #selector(handleBoundsChange),
-                name: NSView.boundsDidChangeNotification,
-                object: scrollView.contentView
-            )
+            boundsObserver = NotificationCenter.default.addObserver(
+                forName: NSView.boundsDidChangeNotification,
+                object: scrollView.contentView,
+                queue: .main
+            ) { [weak self] _ in
+                self?.handleBoundsChange()
+            }
         }
 
-        @objc private func handleBoundsChange() {
-            // Coalesce rapid scroll notifications to ~once per runloop turn;
-            // highlighting only ever touches the visible slice.
-            guard !highlightScheduled else { return }
-            highlightScheduled = true
+        private func handleBoundsChange() {
+            guard let textView else { return }
+            let isDark = textView.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            scheduleViewportHighlight(isDark: isDark)
+        }
+
+        /// Coalescing async scheduler — see `ReadOnlyCodeOutputView`.
+        /// The pass always runs on the next main-queue turn, outside
+        /// AppKit's layout cycle; newer requests supersede pending ones.
+        private var highlightGeneration = 0
+
+        func scheduleViewportHighlight(isDark: Bool) {
+            highlightGeneration += 1
+            let generation = highlightGeneration
             DispatchQueue.main.async { [weak self] in
-                guard let self, let textView = self.textView else { return }
-                self.highlightScheduled = false
-                let isDark = textView.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                guard let self, self.highlightGeneration == generation else { return }
                 self.applyViewportHighlight(isDark: isDark)
                 self.gutterView?.needsDisplay = true
             }
@@ -184,11 +188,12 @@ struct LineNumberedJSONEditor: NSViewRepresentable {
             lineStarts = starts
             maxLineLength = maxLen
 
-            // Keep the gutter wide enough for the largest line number.
+            // Update gutter width in container view
             let digits = String(max(1, starts.count)).count
             let width = max(44, CGFloat(digits) * 8.5 + 18)
-            if let constraint = gutterWidthConstraint, abs(constraint.constant - width) > 0.5 {
-                constraint.constant = width
+            if let container = containerView, abs(container.gutterWidth - width) > 0.5 {
+                container.gutterWidth = width
+                container.needsLayout = true
             }
             gutterView?.needsDisplay = true
         }
@@ -250,15 +255,22 @@ struct LineNumberedJSONEditor: NSViewRepresentable {
         }
 
         func clearViewportHighlight() {
-            guard let textView, let layoutManager = textView.layoutManager else { return }
-            if lastHighlightedRange.location != NSNotFound {
-                let docRange = NSRange(location: 0, length: (textView.string as NSString).length)
-                let safe = NSIntersectionRange(lastHighlightedRange, docRange)
-                if safe.length > 0 {
-                    layoutManager.removeTemporaryAttribute(.foregroundColor, forCharacterRange: safe)
-                }
-            }
+            // Called from updateNSView / textDidChange (mid-layout risk) —
+            // never touch the layout manager synchronously there. Defer
+            // the clear; applyViewportHighlight re-validates lengths.
+            let staleRange = lastHighlightedRange
             lastHighlightedRange = NSRange(location: NSNotFound, length: 0)
+            guard staleRange.location != NSNotFound else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let textView = self.textView,
+                      let layoutManager = textView.layoutManager,
+                      let textStorage = textView.textStorage else { return }
+                let totalLength = textStorage.length
+                guard totalLength > 0 else { return }
+                let safeRange = NSIntersectionRange(staleRange, NSRange(location: 0, length: totalLength))
+                guard safeRange.location != NSNotFound, safeRange.length > 0 else { return }
+                layoutManager.removeTemporaryAttribute(.foregroundColor, forCharacterRange: safeRange)
+            }
         }
 
         /// Colors only the visible slice padded by ±2,000 characters via
@@ -266,22 +278,41 @@ struct LineNumberedJSONEditor: NSViewRepresentable {
         func applyViewportHighlight(isDark: Bool) {
             guard highlightEnabled,
                   let textView,
+                  let textStorage = textView.textStorage,
                   let layoutManager = textView.layoutManager,
                   let textContainer = textView.textContainer else { return }
 
-            let nsString = textView.string as NSString
-            guard nsString.length > 0 else {
-                clearViewportHighlight()
-                return
-            }
+            let totalLength = textStorage.length
+            guard totalLength > 0 else { return }
 
-            let visibleCharRange = layoutManager.characterRange(forGlyphRange: layoutManager.glyphRange(forBoundingRect: textView.visibleRect, in: textContainer), actualGlyphRange: nil)
+            // Extra guard: window must be non-nil and bounds positive.
+            guard textView.window != nil, textView.bounds.width > 1 else { return }
+
+            let visibleGlyphRange = layoutManager.glyphRange(forBoundingRect: textView.visibleRect, in: textContainer)
+            guard visibleGlyphRange.location != NSNotFound, visibleGlyphRange.length > 0 else { return }
+
+            let rawCharRange = layoutManager.characterRange(forGlyphRange: visibleGlyphRange, actualGlyphRange: nil)
+            guard rawCharRange.location != NSNotFound, rawCharRange.length > 0 else { return }
+
+            let visibleCharRange = NSIntersectionRange(rawCharRange, NSRange(location: 0, length: totalLength))
+            guard visibleCharRange.location != NSNotFound, visibleCharRange.length > 0 else { return }
+
             let paddedLocation = max(0, visibleCharRange.location - 2_000)
-            let paddedEnd = min(nsString.length, visibleCharRange.location + visibleCharRange.length + 2_000)
-            let paddedRange = NSRange(location: paddedLocation, length: paddedEnd - paddedLocation)
+            let paddedEnd = min(totalLength, visibleCharRange.location + visibleCharRange.length + 2_000)
+            let rawPaddedRange = NSRange(location: paddedLocation, length: paddedEnd - paddedLocation)
+            let paddedRange = NSIntersectionRange(rawPaddedRange, NSRange(location: 0, length: totalLength))
+            guard paddedRange.location != NSNotFound, paddedRange.length > 0 else { return }
 
             if paddedRange == lastHighlightedRange { return }
-            clearViewportHighlight()
+
+            // Synchronous clear is safe here (async context) and clamped.
+            if lastHighlightedRange.location != NSNotFound {
+                let safe = NSIntersectionRange(lastHighlightedRange, NSRange(location: 0, length: totalLength))
+                if safe.location != NSNotFound, safe.length > 0 {
+                    layoutManager.removeTemporaryAttribute(.foregroundColor, forCharacterRange: safe)
+                }
+                lastHighlightedRange = NSRange(location: NSNotFound, length: 0)
+            }
 
             let highlights = service.highlightAttributes(
                 for: textView.string,
@@ -289,7 +320,11 @@ struct LineNumberedJSONEditor: NSViewRepresentable {
                 isDark: isDark
             )
             for highlight in highlights {
-                layoutManager.addTemporaryAttributes(highlight.attributes, forCharacterRange: highlight.range)
+                let tokenRange = highlight.range
+                guard tokenRange.location != NSNotFound,
+                      tokenRange.length > 0,
+                      NSMaxRange(tokenRange) <= totalLength else { continue }
+                layoutManager.addTemporaryAttributes(highlight.attributes, forCharacterRange: tokenRange)
             }
             lastHighlightedRange = paddedRange
         }
@@ -302,15 +337,29 @@ struct LineNumberedJSONEditor: NSViewRepresentable {
                 applyLongLineModeIfNeeded()
                 clearViewportHighlight()
                 let isDark = textView.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-                applyViewportHighlight(isDark: isDark)
+                scheduleViewportHighlight(isDark: isDark)
                 gutterView?.needsDisplay = true
             }
         }
     }
 }
 
-class LineNumberedCodeEditorContainerView: NSView {
+/// Container view that manually layouts gutter + scrollView in `layout()`,
+/// avoiding ALL NSLayoutConstraint objects and NSInvalidArgumentException risk.
+final class EditorContainerView: NSView {
+    var gutterView: LineNumberGutterView?
+    var scrollView: NSScrollView?
+    var gutterWidth: CGFloat = 44
+
     override var isFlipped: Bool { true }
+
+    override func layout() {
+        super.layout()
+        let w = max(0, gutterWidth)
+        gutterView?.frame = NSRect(x: 0, y: 0, width: w, height: bounds.height)
+        let sw = max(0, bounds.width - w)
+        scrollView?.frame = NSRect(x: w, y: 0, width: sw, height: bounds.height)
+    }
 }
 
 class LineNumberGutterView: NSView {
@@ -322,6 +371,9 @@ class LineNumberGutterView: NSView {
         super.layout()
         borderLayer?.frame = NSRect(x: bounds.width - 1, y: 0, width: 1, height: bounds.height)
     }
+
+    private var boundsObserver: NSObjectProtocol?
+    private var textObserver: NSObjectProtocol?
 
     init(textView: NSTextView) {
         self.textView = textView
@@ -335,34 +387,54 @@ class LineNumberGutterView: NSView {
         self.layer?.addSublayer(border)
         self.borderLayer = border
 
-        NotificationCenter.default.addObserver(self, selector: #selector(needsDisplayUpdate), name: NSView.boundsDidChangeNotification, object: textView.enclosingScrollView?.contentView)
-        NotificationCenter.default.addObserver(self, selector: #selector(needsDisplayUpdate), name: NSText.didChangeNotification, object: textView)
+        boundsObserver = NotificationCenter.default.addObserver(
+            forName: NSView.boundsDidChangeNotification,
+            object: textView.enclosingScrollView?.contentView,
+            queue: .main
+        ) { [weak self] _ in self?.needsDisplay = true }
+
+        textObserver = NotificationCenter.default.addObserver(
+            forName: NSText.didChangeNotification,
+            object: textView,
+            queue: .main
+        ) { [weak self] _ in self?.needsDisplay = true }
+    }
+
+    deinit {
+        if let boundsObserver = boundsObserver {
+            NotificationCenter.default.removeObserver(boundsObserver)
+        }
+        if let textObserver = textObserver {
+            NotificationCenter.default.removeObserver(textObserver)
+        }
     }
 
     required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    @objc func needsDisplayUpdate() {
-        self.needsDisplay = true
-    }
 
     override var isFlipped: Bool { true }
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
-        guard let textView = textView,
+        guard bounds.width > 1, bounds.height > 1,
+              let textView = textView, textView.bounds.width > 1,
+              let textStorage = textView.textStorage, textStorage.length > 0,
               let layoutManager = textView.layoutManager,
               let scrollView = textView.enclosingScrollView else { return }
+
+        let textLength = (textView.string as NSString).length
+        guard textLength > 0, textStorage.length == textLength else { return }
 
         NSColor.labelColor.withAlphaComponent(0.025).setFill()
         bounds.fill()
 
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .regular),
-            .foregroundColor: NSColor.secondaryLabelColor
+            .foregroundColor: NSColor.secondaryLabelColor.usingColorSpace(.sRGB) ?? NSColor.secondaryLabelColor
         ]
 
         let text = textView.string
-        if text.isEmpty {
+        if text.isEmpty || layoutManager.numberOfGlyphs == 0 {
             let label = "1" as NSString
             let size = label.size(withAttributes: attrs)
             let y = textView.textContainerInset.height
@@ -377,11 +449,14 @@ class LineNumberGutterView: NSView {
 
         guard let textContainer = textView.textContainer else { return }
         let visibleRange = layoutManager.glyphRange(forBoundingRect: visibleRect, in: textContainer)
+        guard visibleRange.location != NSNotFound, visibleRange.length > 0 else { return }
 
         var lastDrawnLogicalLine = -1
 
         layoutManager.enumerateLineFragments(forGlyphRange: visibleRange) { [self] rect, _, _, glyphRange, _ in
+            guard glyphRange.location != NSNotFound else { return }
             let charRange = layoutManager.characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil)
+            guard charRange.location != NSNotFound else { return }
             let logicalLine = self.coordinator?.logicalLine(forCharIndex: charRange.location) ?? 1
 
             // Draw once per logical line; wrapped continuations stay blank.

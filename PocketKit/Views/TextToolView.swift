@@ -51,10 +51,11 @@ struct TextToolView: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let isWide = geometry.size.width >= 560
+            let isWide = geometry.size.width >= 860
 
             VStack(spacing: 0) {
-                headerBar(isWide: isWide)
+                // Header section
+                headerBar(isWide: isWide, detailWidth: geometry.size.width)
                     .background(AdaptiveCardBackground())
                     .overlay(Divider(), alignment: .bottom)
 
@@ -104,17 +105,21 @@ struct TextToolView: View {
 
     // One balanced row at every width:
     //   [ segmented tool picker (max 430) ]  Spacer  [ URL-mode pill / utilities / actions / Copy ]
-    // ViewThatFits picks the single-line row when it fits (any width >= ~520pt,
-    // including the 380pt window minimum detail column once the CompactToolSwitcher
-    // is dismissed) and falls back to a wrapping two-row layout only on very
-    // narrow widths — never a fixed-width layout that overflows or clips.
+    // ViewThatFits picks the single-line row when it fits (width >= ~860pt)
+    // and falls back to a wrapping two-row layout on narrower widths.
     // The URL mode pill sits inline right after the picker (wide) so it is
     // never on a second line by itself before any control is disabled.
     @ViewBuilder
-    private func headerBar(isWide: Bool) -> some View {
+    private func headerBar(isWide: Bool, detailWidth: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 4) {
+            Text("Developer Tools")
+                .font(.system(size: 20, weight: .bold, design: .rounded))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 24)
+                .padding(.top, 16)
+
             ViewThatFits(in: .horizontal) {
-                // Preferred: single row.
+                // Preferred: single row (wide).
                 HStack(spacing: 10) {
                     toolPicker
                         .fixedSize(horizontal: true, vertical: true)
@@ -136,7 +141,7 @@ struct TextToolView: View {
                     copyButton
                 }
 
-                // Fallback (very narrow): picker + URL pill on row 1,
+                // Fallback (narrow): picker + URL pill on row 1,
                 // actions full-width on row 2.
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 8) {
@@ -159,7 +164,7 @@ struct TextToolView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 24)
             .padding(.vertical, 8)
             .fixedSize(horizontal: false, vertical: true)
 
@@ -175,7 +180,7 @@ struct TextToolView: View {
                         .lineLimit(1)
                     Spacer()
                 }
-                .padding(.horizontal, 12)
+                .padding(.horizontal, 24)
                 .padding(.bottom, 6)
                 .accessibilityLabel(viewModel.validationStatus.isValid ? "JSON is valid" : "JSON is invalid")
             }

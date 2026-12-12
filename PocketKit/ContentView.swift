@@ -6,102 +6,208 @@
 //
 
 import SwiftUI
+import AppKit
 
 struct ContentView: View {
     @State private var selectedTool: ToolSection? = .qrCode
     @State private var commandTarget: ToolSection?
-    @State private var columnVisibility: NavigationSplitViewVisibility = .all
-    /// Set when the user taps the sidebar button in the compact switcher, so a
-    /// width-driven sync doesn't immediately flip them back to detail-only.
-    @State private var manualSidebarOverride = false
+    @AppStorage("pocketkit.isSidebarHidden") private var isSidebarHidden: Bool = false
+    @State private var isPeekingSidebar: Bool = false
+    @State private var isFullScreen: Bool = false
+    @State private var suppressPeekUntil: Date = .distantPast
+    @State private var peekOpenTask: Task<Void, Never>?
+    @State private var peekDismissTask: Task<Void, Never>?
+    @State private var mouseMonitor: Any?
+
+    private func monitorFullScreenState() {
+        if let window = NSApplication.shared.windows.first(where: { $0.isKeyWindow }) {
+            window.styleMask.insert(.fullSizeContentView)
+            window.titlebarAppearsTransparent = true
+            isFullScreen = window.styleMask.contains(.fullScreen)
+            NotificationCenter.default.addObserver(forName: NSWindow.didEnterFullScreenNotification, object: window, queue: .main) { _ in
+                isFullScreen = true
+            }
+            NotificationCenter.default.addObserver(forName: NSWindow.didExitFullScreenNotification, object: window, queue: .main) { _ in
+                isFullScreen = false
+                peekOpenTask?.cancel()
+                peekDismissTask?.cancel()
+                isPeekingSidebar = false
+            }
+        }
+    }
 
     var body: some View {
-        GeometryReader { geometry in
-            let windowWidth = geometry.size.width
-            let isCompact = windowWidth < 680
+        ZStack(alignment: .leading) {
+            WindowConfigurator()
+            // Main Content
+            HStack(spacing: 0) {
+                if !isSidebarHidden {
+                    SidebarContent()
+                }
 
-            NavigationSplitView(columnVisibility: $columnVisibility) {
-                // Sidebar
-                VStack(alignment: .leading, spacing: 0) {
-                    AppHeaderView()
-                        .padding(.horizontal, 16)
-                        .padding(.top, 20)
-                        .padding(.bottom, 24)
+                // Detail container
+                DetailContainer(selectedTool: $selectedTool)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .onAppear {
+                mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved]) { event in
+                    let hostWindow = NSApplication.shared.windows.first
+                    let liveFullScreen = isFullScreen || (hostWindow?.styleMask.contains(.fullScreen) ?? false)
 
-                    List(selection: $selectedTool) {
-                        Section {
-                            ForEach(ToolSection.allCases) { tool in
-                                NavigationLink(value: tool) {
-                                    Label {
-                                        Text(tool.rawValue)
-                                            .fontWeight(.medium)
-                                    } icon: {
-                                        Image(systemName: tool.icon)
-                                            .symbolRenderingMode(.hierarchical)
+                    if liveFullScreen && isSidebarHidden {
+                        let mouseX = event.locationInWindow.x
+
+                        if !isPeekingSidebar {
+                            if mouseX >= 0 && mouseX <= 6 && Date() >= suppressPeekUntil {
+                                if peekOpenTask == nil {
+                                    peekOpenTask = Task {
+                                        try? await Task.sleep(for: .milliseconds(260))
+                                        guard !Task.isCancelled else { return }
+                                        await MainActor.run {
+                                            let currentX = hostWindow?.mouseLocationOutsideOfEventStream.x ?? 999
+                                            guard currentX >= 0 && currentX <= 6, Date() >= suppressPeekUntil else { peekOpenTask = nil; return }
+                                            withAnimation(.easeOut(duration: 0.20)) { isPeekingSidebar = true }
+                                            peekOpenTask = nil
+                                        }
                                     }
-                                    .help("⌘\(tool.shortcutNumber)")
+                                }
+                            } else if mouseX > 6 {
+                                peekOpenTask?.cancel()
+                                peekOpenTask = nil
+                            }
+                        } else {
+                            if mouseX >= 0 && mouseX <= 228 {
+                                peekDismissTask?.cancel()
+                                peekDismissTask = nil
+                            } else if mouseX > 228 {
+                                if peekDismissTask == nil {
+                                    peekDismissTask = Task {
+                                        try? await Task.sleep(for: .milliseconds(450))
+                                        guard !Task.isCancelled else { return }
+                                        await MainActor.run {
+                                            let currentX = hostWindow?.mouseLocationOutsideOfEventStream.x ?? 999
+                                            guard currentX > 228 else { peekDismissTask = nil; return }
+                                            withAnimation(.easeIn(duration: 0.18)) { isPeekingSidebar = false }
+                                            peekDismissTask = nil
+                                        }
+                                    }
                                 }
                             }
-                        } header: {
-                            Text("UTILITIES")
-                                .font(.system(size: 10, weight: .bold))
-                                .foregroundColor(.secondary)
+                        }
+                    } else if !liveFullScreen {
+                        peekOpenTask?.cancel()
+                        peekOpenTask = nil
+                        peekDismissTask?.cancel()
+                        peekDismissTask = nil
+                        if isPeekingSidebar { isPeekingSidebar = false }
+                    }
+                    return event
+                }
+            }
+            .onDisappear {
+                if let monitor = mouseMonitor { NSEvent.removeMonitor(monitor) }
+            }
+
+            // Floating sidebar
+            if isPeekingSidebar && isFullScreen {
+                SidebarContent(isFloating: true)
+                    .transition(.move(edge: .leading))
+                    .zIndex(10)
+                    .shadow(color: .black.opacity(0.22), radius: 14, x: 4, y: 0)
+            }
+
+        }
+        .onAppear(perform: monitorFullScreenState)
+        .toolbar {
+            ToolbarItem(placement: .navigation) {
+                Button {
+                    peekOpenTask?.cancel()
+                    peekDismissTask?.cancel()
+                    suppressPeekUntil = Date().addingTimeInterval(0.6)
+
+                    if isPeekingSidebar {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            isPeekingSidebar = false
+                        }
+                        isSidebarHidden = true
+                    } else {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            isSidebarHidden.toggle()
                         }
                     }
-                    .listStyle(.sidebar)
+                } label: {
+                    Image(systemName: "sidebar.left")
                 }
-                .frame(minWidth: 190, idealWidth: 215, maxWidth: 250)
-            } detail: {
-                VStack(spacing: 0) {
-                    // Compact tool switcher when sidebar is collapsed
-                    // Shown whenever the window is compact OR the sidebar is
-                    // collapsed at any width (e.g. restored .detailOnly at
-                    // mid-width), so the user can always switch tools / reopen it.
-                    if isCompact || columnVisibility == .detailOnly {
-                        CompactToolSwitcher(
-                            selectedTool: $selectedTool,
-                            columnVisibility: $columnVisibility,
-                            manualOverride: $manualSidebarOverride
-                        )
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(Color(nsColor: .windowBackgroundColor))
-                        .overlay(Divider(), alignment: .bottom)
-                    }
+                .keyboardShortcut("\\", modifiers: .command)
+                .help(isSidebarHidden ? "Show Sidebar (⌘\\)" : "Hide Sidebar (⌘\\)")
+            }
+        }
+        .frame(minWidth: 380, minHeight: 440)
+        .animation(.easeInOut(duration: 0.18), value: isSidebarHidden)
+        .onChange(of: commandTarget) { _, newValue in
+            if let newValue {
+                selectedTool = newValue
+                commandTarget = nil
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("NavigateToTool"))) { notification in
+            if let tool = notification.userInfo?["tool"] as? ToolSection {
+                commandTarget = tool
+            }
+        }
+    }
 
-                    if let selectedTool {
-                        selectedToolView(selectedTool)
-                            .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
-                    } else {
-                        ContentUnavailableView("Select a Tool", systemImage: "macwindow.badge.plus")
+    @ViewBuilder
+    private func SidebarContent(isFloating: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            AppHeaderView()
+                .padding(.horizontal, 16)
+                .padding(.top, 52)
+                .padding(.bottom, 24)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("UTILITIES")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundColor(.secondary)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 16)
+                    .padding(.bottom, 4)
+
+                ForEach(ToolSection.allCases) { tool in
+                    SidebarRowView(tool: tool, isSelected: selectedTool == tool) {
+                        selectedTool = tool
                     }
+                    .padding(.horizontal, 8)
                 }
             }
-            .frame(minWidth: 380, minHeight: 440)
-            .onChange(of: commandTarget) { _, newValue in
-                if let newValue {
-                    selectedTool = newValue
-                    commandTarget = nil
-                }
-            }
-            .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("NavigateToTool"))) { notification in
-                if let tool = notification.userInfo?["tool"] as? ToolSection {
-                    commandTarget = tool
-                }
-            }
-            .onChange(of: geometry.size.width) { _, newWidth in
-                let shouldBeCompact = newWidth < 680
-                // Growing back to a wide window always restores the sidebar and
-                // clears any manual override.
-                if !shouldBeCompact { manualSidebarOverride = false }
-                // While the user has manually shown the sidebar in a compact
-                // window, don't flip them back to detail-only on resize.
-                guard !(shouldBeCompact && manualSidebarOverride) else { return }
-                if shouldBeCompact != (columnVisibility == .detailOnly) {
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        columnVisibility = shouldBeCompact ? .detailOnly : .all
-                    }
-                }
+            Spacer(minLength: 0)
+        }
+        .frame(width: 220)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .ignoresSafeArea(.all, edges: .top)
+        .background(.ultraThinMaterial)
+        if !isFloating {
+            Divider()
+        }
+    }
+
+    @ViewBuilder
+    private func DetailContainer(selectedTool: Binding<ToolSection?>) -> some View {
+        VStack(spacing: 0) {
+            // Compact tool switcher
+            CompactToolSwitcher(
+                selectedTool: selectedTool
+            )
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(Color(nsColor: .windowBackgroundColor))
+            .overlay(Divider(), alignment: .bottom)
+
+            if let tool = selectedTool.wrappedValue {
+                selectedToolView(tool)
+                    .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ContentUnavailableView("Select a Tool", systemImage: "macwindow.badge.plus")
             }
         }
     }
@@ -119,52 +225,60 @@ struct ContentView: View {
     }
 }
 
+struct WindowConfigurator: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async {
+            if let window = view.window {
+                window.styleMask.insert(.fullSizeContentView)
+                window.titlebarAppearsTransparent = true
+            }
+        }
+        return view
+    }
+    func updateNSView(_ nsView: NSView, context: Context) {}
+}
+
+struct SidebarRowView: View {
+    let tool: ToolSection
+    let isSelected: Bool
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: tool.icon)
+                    .font(.system(size: 14))
+                Text(tool.rawValue)
+                    .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                Spacer()
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(isSelected ? Color.accentColor : (isHovered ? Color.primary.opacity(0.08) : Color.clear))
+            )
+        }
+        .buttonStyle(.plain)
+        .contentShape(Rectangle())
+        .foregroundColor(isSelected ? .white : .primary)
+        .onHover { hovering in
+            isHovered = hovering
+        }
+    }
+}
+
 // MARK: - Compact Tool Switcher
 struct CompactToolSwitcher: View {
     @Binding var selectedTool: ToolSection?
-    @Binding var columnVisibility: NavigationSplitViewVisibility
-    @Binding var manualOverride: Bool
 
     var body: some View {
         HStack(spacing: 8) {
-            // Show sidebar button
-            Button {
-                manualOverride = true
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    columnVisibility = .all
-                }
-            } label: {
-                Image(systemName: "sidebar.left")
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundColor(.primary)
-            }
-            .buttonStyle(.plain)
-            .frame(width: 28, height: 28)
-            .background(Color(nsColor: .controlBackgroundColor))
-            .cornerRadius(6)
-            .overlay(
-                RoundedRectangle(cornerRadius: 6)
-                    .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
-            )
-            .accessibilityLabel("Show sidebar")
-
-            // Tool picker
-            Picker("", selection: Binding(
-                get: { selectedTool ?? .qrCode },
-                set: { newTool in
-                    selectedTool = newTool
-                    // Picking a tool dismisses a manually-shown sidebar so the
-                    // compact detail fills the window again.
-                    if manualOverride {
-                        manualOverride = false
-                        withAnimation(.easeInOut(duration: 0.2)) {
-                            columnVisibility = .detailOnly
-                        }
-                    }
-                }
-            )) {
+            Picker("", selection: $selectedTool) {
                 ForEach(ToolSection.allCases) { tool in
-                    Text(tool.rawValue).tag(tool)
+                    Text(tool.rawValue).tag(tool as ToolSection?)
                 }
             }
             .pickerStyle(.menu)
@@ -173,17 +287,6 @@ struct CompactToolSwitcher: View {
             .accessibilityLabel("Select utility")
 
             Spacer()
-
-            // Keyboard shortcut hints (same shortcuts as sidebar tooltips / menu).
-            HStack(spacing: 10) {
-                ForEach(ToolSection.allCases) { tool in
-                    Text("⌘\(tool.shortcutNumber)")
-                        .font(.system(size: 10, weight: .medium, design: .monospaced))
-                        .foregroundColor(.secondary)
-                        .help(tool.rawValue)
-                }
-            }
-            .accessibilityHidden(true)
         }
     }
 }

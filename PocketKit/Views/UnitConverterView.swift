@@ -95,9 +95,18 @@ struct UnitConverterView: View {
     private func mainConverterScroll(includeHistoryBelow: Bool = false) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                Text("Unit Converter")
+                    .font(.system(size: 20, weight: .bold, design: .rounded))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.leading, 24)
+                    .padding(.top, 16)
+
                 categoryBar
+                    .padding(.horizontal, 24)
                 heroInputCard
+                    .padding(.horizontal, 24)
                 equivalentGrid
+                    .padding(.horizontal, 24)
 
                 if includeHistoryBelow && !history.isEmpty {
                     StackedHistorySection(
@@ -112,9 +121,10 @@ struct UnitConverterView: View {
                         onBulkDelete: { showBulkDeleteConfirmation = true },
                         onLoad: loadHistoryItem
                     )
+                    .padding(.horizontal, 24)
                 }
             }
-            .padding(16)
+            .padding(.vertical, 16)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(Color(nsColor: .controlBackgroundColor))

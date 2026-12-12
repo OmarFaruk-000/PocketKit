@@ -126,21 +126,21 @@ struct QRCodeStudioView: View {
                     .fixedSize(horizontal: true, vertical: false)
                     .accessibilityLabel("QR Code Type")
                 }
-                .padding(.horizontal, 18)
+                .padding(.horizontal, 24)
                 .padding(.top, 16)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
                 // Dynamic Input Card
                 DynamicInputCard(viewModel: viewModel)
-                    .padding(.horizontal, 18)
+                    .padding(.horizontal, 24)
 
                 // Appearance Card
                 AppearanceCard(viewModel: viewModel)
-                    .padding(.horizontal, 18)
+                    .padding(.horizontal, 24)
 
                 // Export Resolution Card
                 ExportResolutionCard(viewModel: viewModel, exportSize: $exportSize)
-                    .padding(.horizontal, 18)
+                    .padding(.horizontal, 24)
             }
             .padding(.vertical, 16)
             .frame(maxWidth: .infinity, alignment: .leading)
