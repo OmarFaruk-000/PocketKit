@@ -17,15 +17,18 @@ struct QRCodeStudioView: View {
                 VStack(alignment: .leading, spacing: 20) {
                     // Header & Mode Switcher
                     VStack(alignment: .leading, spacing: 12) {
+                        Text("QR Code Studio")
+                            .font(.system(size: 20, weight: .bold, design: .rounded))
+                            .padding(.horizontal, 24)
+
                         HStack {
-                            Text("QR Code Studio")
-                                .font(.system(size: 20, weight: .bold, design: .rounded))
                             Spacer()
                             Button("Sample") {
                                 viewModel.applySample()
                             }
                             .controlSize(.small)
                         }
+                        .padding(.trailing, 24)
 
                         Picker("", selection: $viewModel.selectedType) {
                             ForEach(QRType.allCases) { type in
@@ -33,8 +36,8 @@ struct QRCodeStudioView: View {
                             }
                         }
                         .pickerStyle(.segmented)
+                        .padding(.horizontal, 24)
                     }
-                    .padding(.horizontal, 18)
                     .padding(.top, 16)
                     .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -42,7 +45,7 @@ struct QRCodeStudioView: View {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("Content")
                             .font(.headline)
-                            .padding(.horizontal, 18)
+                            .padding(.horizontal, 24)
 
                         switch viewModel.selectedType {
                         case .urlText:
@@ -64,7 +67,7 @@ struct QRCodeStudioView: View {
                                     }
                                 }
                             }
-                            .padding(.horizontal, 18)
+                            .padding(.horizontal, 24)
 
                         case .wifi:
                             VStack(spacing: 8) {
@@ -76,7 +79,7 @@ struct QRCodeStudioView: View {
                                 Toggle("Hidden Network", isOn: $viewModel.wifiIsHidden)
                             }
                             .textFieldStyle(.roundedBorder)
-                            .padding(.horizontal, 18)
+                            .padding(.horizontal, 24)
 
                         case .vcard:
                             VStack(spacing: 8) {
@@ -87,7 +90,7 @@ struct QRCodeStudioView: View {
                                 TextField("Website", text: $viewModel.contactWebsite)
                             }
                             .textFieldStyle(.roundedBorder)
-                            .padding(.horizontal, 18)
+                            .padding(.horizontal, 24)
                         }
                     }
 
