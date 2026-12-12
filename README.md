@@ -1,45 +1,64 @@
 # PocketKit — Native, Zero-Dependency macOS Utility Suite
 
-PocketKit is an active native macOS project built and run from source via Xcode, targeting macOS 14.0+ using Swift and SwiftUI. It is designed to be 100% offline and relies on zero third-party dependencies.
+![macOS 14.0+](https://img.shields.io/badge/macOS-14.0%2B-blue)
+![Swift 5.0](https://img.shields.io/badge/Swift-5.0-orange)
+![SwiftUI](https://img.shields.io/badge/UI-SwiftUI-blue)
+![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero-green)
+![100% Offline](https://img.shields.io/badge/Offline-100%25-brightgreen)
+
+PocketKit is an active native macOS project built and run from source via Xcode. It is a collection of essential developer and productivity utilities built purely with native Apple frameworks (SwiftUI, AppKit, CoreImage), designed to be 100% offline with zero third-party dependencies.
 
 ## Overview & Design Philosophy
 
-PocketKit is a collection of essential developer and productivity utilities built purely with native Apple frameworks (SwiftUI, AppKit, CoreImage).
+PocketKit prioritizes native performance and privacy. By avoiding third-party packages, we ensure maximum security and longevity for our tools. The interface is adaptive, featuring a custom sidebar navigation and a system accent-color adaptive design that respects macOS appearance settings.
 
-Our design philosophy prioritizes:
-- **Native Performance:** Built using SwiftUI and AppKit to ensure a fluid, responsive experience.
-- **Zero Dependencies:** No third-party packages are used, ensuring maximum privacy, security, and project longevity.
-- **Adaptive UI:** Features a custom sidebar navigation and a system accent-color adaptive interface that respects macOS appearance settings.
+## Project Structure
 
-## Core Modules
+```text
+PocketKit/
+├── Models/                 # Data structures
+│   ├── QRCodeModel.swift
+│   ├── TextToolModel.swift
+│   ├── ToolSection.swift
+│   └── UnitConverterModel.swift
+├── Services/               # Offline processing logic
+│   ├── DeveloperToolService.swift
+│   ├── HistoryStorageService.swift
+│   ├── QRCodeService.swift
+│   └── UnitConversionService.swift
+├── ViewModels/             # Bridge between models and UI
+│   ├── QRCodeViewModel.swift
+│   ├── TextToolViewModel.swift
+│   └── UnitConverterViewModel.swift
+├── Views/                  # SwiftUI UI components
+│   ├── LineNumberedJSONEditor.swift
+│   ├── QRCodeStudioView.swift
+│   ├── ReadOnlyCodeOutputView.swift
+│   ├── TextToolView.swift
+│   └── UnitConverterView.swift
+├── Utils/                  # Reusable UI helpers
+│   ├── AdaptiveStyles.swift
+│   ├── LiquidGlassSegmentedControl.swift
+│   ├── PasteboardHelper.swift
+│   └── View+Extensions.swift
+└── PocketKitApp.swift      # Application entry point
+```
 
-PocketKit currently implements the following core utilities:
+## Core Modules & Keyboard Shortcuts
 
-- **QR Code Studio:** Generate QR codes for URLs, text, Wi-Fi networks, and contacts (vCard). Customize foreground and background colors with live WCAG contrast validation, add custom center logos, adjust quiet zones, and export in high-resolution PNG or SVG formats.
-- **Smart Unit Converter:** Fast, offline conversion across practical measurement categories with quick copy-to-clipboard functionality and a searchable conversion history.
-- **Developer Tools:** A suite of utilities including a line-numbered, syntax-highlighted JSON Formatter, Validator, and Minifier, alongside Base64 and URL encoder/decoder tools.
-
-## Keyboard Shortcuts & Navigation
-
-- **Switch Modules:** `⌘1` (QR Code), `⌘2` (Unit Converter), `⌘3` (Developer Tools)
-- **Toggle Sidebar:** `⌘\`
-
-## Project Architecture
-
-PocketKit follows a modular architecture to separate UI logic from business functionality:
-
-- `Models/`: Data structures representing tool-specific models.
-- `Services/`: Offline processing services (e.g., QR generation, unit conversion logic, developer tool processing).
-- `ViewModels/`: Bridge between the data models and the UI components.
-- `Views/`: SwiftUI views defining the user interface.
-- `Components/`: Reusable UI elements.
+| Module | Features | Shortcut |
+| :--- | :--- | :--- |
+| **QR Code Studio** | QR generation (URLs, Text, Wi-Fi, vCard), live contrast validation, center logos, export (PNG/SVG) | `⌘1` |
+| **Smart Unit Converter** | Fast, offline conversion for practical categories, clipboard support, searchable history | `⌘2` |
+| **Developer Tools** | JSON Formatter/Validator/Minifier, Base64/URL encoder/decoder | `⌘3` |
+| **General** | Toggle sidebar visibility | `⌘\` |
 
 ## Privacy & Offline Guarantee
 
 PocketKit is built with a strict 100% offline guarantee. All processing happens locally on-device. The application includes:
-- Zero network requests.
-- Zero analytics.
-- Zero telemetry.
+- **Zero** network requests.
+- **Zero** analytics.
+- **Zero** telemetry.
 
 ## Building & Running from Source
 
@@ -48,7 +67,12 @@ PocketKit is built with a strict 100% offline guarantee. All processing happens 
 - Xcode 15+
 
 ### Steps
-1. Clone this repository to your local machine.
-2. Open the `PocketKit.xcodeproj` file in Xcode.
-3. Select your build scheme.
-4. Run the application using `⌘R`.
+```bash
+# Clone the repository
+git clone https://github.com/OmarFaruk-000/PocketKit.git
+cd PocketKit
+
+# Open the project in Xcode
+open PocketKit.xcodeproj
+```
+Then, build and run the application using `⌘R`.
