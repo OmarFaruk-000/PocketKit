@@ -178,6 +178,21 @@ struct TextToolView: View {
                         .font(.caption)
                         .foregroundColor(viewModel.validationStatus.message == "Ready" ? .secondary : (viewModel.validationStatus.isValid ? .green : .red))
                         .lineLimit(1)
+                    if viewModel.isProcessing {
+                        ProgressView()
+                            .controlSize(.mini)
+                        Text(viewModel.processingLabel ?? "Processing…")
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                        Button("Cancel") { viewModel.cancelProcessing() }
+                            .buttonStyle(.borderless)
+                            .font(.caption2)
+                            .foregroundColor(.accentColor)
+                    } else if let ms = viewModel.lastElapsedMs, let outBytes = viewModel.lastOutputByteCount {
+                        Text("• \(ms) ms • \(outBytes) bytes")
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                    }
                     Spacer()
                 }
                 .padding(.horizontal, 24)
@@ -263,6 +278,7 @@ struct TextToolView: View {
             ForEach(Array(actionTitles.enumerated()), id: \.offset) { pair in
                 Button(pair.element.title, action: pair.element.action)
                     .accessibilityLabel(pair.element.title)
+                    .disabled(selectedTool == .json && viewModel.isProcessing)
             }
         }
         .buttonStyle(.bordered)
@@ -320,20 +336,43 @@ struct TextToolView: View {
     }
 
     private var inputEditor: some View {
-        LineNumberedJSONEditor(text: $viewModel.inputText)
-            .overlay(
-                RoundedRectangle(cornerRadius: 0)
-                    .strokeBorder(AdaptiveBorderColor(), lineWidth: 1)
-            )
+        VStack(spacing: 0) {
+            if viewModel.isInputPreview {
+                Text("Showing 50 KB preview of \(viewModel.inputText.utf8.count) bytes single-line minified JSON • Full input preserved")
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+                    .padding(4)
+                    .frame(maxWidth: .infinity)
+                    .background(Color.secondary.opacity(0.1))
+            }
+            LineNumberedJSONEditor(text: Binding(
+                get: { viewModel.inputPreviewText },
+                set: { viewModel.inputText = $0 }
+            ))
+        }
+        .overlay(
+            RoundedRectangle(cornerRadius: 0)
+                .strokeBorder(AdaptiveBorderColor(), lineWidth: 1)
+        )
     }
 
     private var outputView: some View {
-        ReadOnlyCodeOutputView(plainText: viewModel.outputText)
-            .overlay(
-                RoundedRectangle(cornerRadius: 0)
-                    .strokeBorder(AdaptiveBorderColor(), lineWidth: 1)
-            )
-            .accessibilityLabel("Output text")
+        VStack(spacing: 0) {
+            if let banner = viewModel.outputPreviewBanner {
+                Text(banner)
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+                    .padding(4)
+                    .frame(maxWidth: .infinity)
+                    .background(Color.secondary.opacity(0.1))
+            }
+            ReadOnlyCodeOutputView(plainText: viewModel.outputPreviewText)
+        }
+        .overlay(
+            RoundedRectangle(cornerRadius: 0)
+                .strokeBorder(AdaptiveBorderColor(), lineWidth: 1)
+        )
+        .accessibilityLabel("Output text")
     }
 
     private var feedbackOverlay: some View {

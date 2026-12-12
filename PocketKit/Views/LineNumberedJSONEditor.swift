@@ -33,8 +33,14 @@ struct LineNumberedJSONEditor: NSViewRepresentable {
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isAutomaticDashSubstitutionEnabled = false
         textView.isAutomaticTextReplacementEnabled = false
+        textView.isAutomaticSpellingCorrectionEnabled = false
+        textView.isContinuousSpellCheckingEnabled = false
+        textView.isGrammarCheckingEnabled = false
+        textView.isAutomaticDataDetectionEnabled = false
+        textView.isAutomaticLinkDetectionEnabled = false
         textView.textContainerInset = NSSize(width: 8, height: 12)
         textView.isEditable = true
+        textView.layoutManager?.allowsNonContiguousLayout = true
         textView.delegate = context.coordinator
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
@@ -58,6 +64,8 @@ struct LineNumberedJSONEditor: NSViewRepresentable {
         context.coordinator.containerView = container
         context.coordinator.highlightEnabled = highlightJSON
         context.coordinator.updateLineStarts(for: text)
+        context.coordinator.lastAppliedText = text
+        context.coordinator.currentByteCount = text.utf8.count
         context.coordinator.applyLongLineModeIfNeeded()
         context.coordinator.observeScrollAndAppearance()
         return container
@@ -69,15 +77,34 @@ struct LineNumberedJSONEditor: NSViewRepresentable {
               let textView = scrollView.documentView as? NSTextView else { return }
 
         context.coordinator.highlightEnabled = highlightJSON
+        context.coordinator.parent = self
 
-        if textView.string != text {
-            textView.string = text
+        let needsUpdate: Bool
+        if context.coordinator.lastAppliedText == text {
+            needsUpdate = false
+        } else if textView.string.utf8.count != text.utf8.count {
+            needsUpdate = true
+        } else {
+            needsUpdate = textView.string != text
+        }
+        if needsUpdate {
+            // Fix: Clear string first before geometry changes for huge payloads
+            let isVeryLarge = text.utf8.count >= 500_000
+            if isVeryLarge {
+                textView.string = ""
+            }
+
             context.coordinator.updateLineStarts(for: text)
+            context.coordinator.lastAppliedText = text
+            context.coordinator.currentByteCount = text.utf8.count
             context.coordinator.applyLongLineModeIfNeeded()
+            context.coordinator.isProgrammaticUpdate = true
+            textView.string = text
+            context.coordinator.isProgrammaticUpdate = false
             context.coordinator.clearViewportHighlight()
         }
-        // Update gutter width based on current line count
-        let newGutterWidth = gutterWidth(forLineCount: max(1, lineStartsCount(from: text)))
+        // Update gutter width based on coordinator's precomputed line count (no rescan)
+        let newGutterWidth = gutterWidth(forLineCount: max(1, context.coordinator.lineStarts.count))
         if abs(container.gutterWidth - newGutterWidth) > 0.5 {
             container.gutterWidth = newGutterWidth
             container.needsLayout = true
@@ -120,6 +147,8 @@ struct LineNumberedJSONEditor: NSViewRepresentable {
         /// `lineStarts[0] == 0`; every `\n` appends the following index.
         var lineStarts: [Int] = [0]
         var maxLineLength: Int = 0
+        var lastAppliedText: String = ""
+        var currentByteCount: Int = 0
         private var isLongLineMode = false
         private var lastHighlightedRange: NSRange = NSRange(location: NSNotFound, length: 0)
         private let service = DeveloperToolService.shared
@@ -213,13 +242,34 @@ struct LineNumberedJSONEditor: NSViewRepresentable {
             return max(1, low)
         }
 
-        /// `hasLongUnbrokenLine` per spec: any single line > 8,000 chars,
-        /// or >40,000 chars with no newline in the first 8,000.
+        /// Horizontal-scroll mode when doc >= 1 MB OR any line > 10,000 chars.
         var hasLongUnbrokenLine: Bool {
-            guard let textView else { return false }
-            if maxLineLength > 8_000 { return true }
-            let text = textView.string
-            return text.count > 40_000 && !text.prefix(8_000).contains("\n")
+            if currentByteCount >= 1_000_000 { return true }
+            if maxLineLength > 10_000 { return true }
+            return false
+        }
+        /// Highlighting is viewport-only for ALL sizes; disabled only when
+        /// a line intersecting the padded visible range exceeds 10,000 chars
+        /// (checked per-pass in applyViewportHighlight, not via size cutoff).
+        var shouldDisableHighlighting: Bool { false }
+        var documentRevision: Int = 0
+        var isProgrammaticUpdate: Bool = false
+        /// True if any line intersecting `range` exceeds 10,000 UTF-16 chars.
+        func rangeHasOverlongLine(_ range: NSRange) -> Bool {
+            let ns = (lastAppliedText as NSString)
+            let safe = NSIntersectionRange(range, NSRange(location: 0, length: ns.length))
+            guard safe.location != NSNotFound, safe.length > 0 else { return maxLineLength > 10_000 }
+            let lineRange = ns.lineRange(for: safe)
+            var loc = lineRange.location
+            let end = NSMaxRange(lineRange)
+            while loc < end {
+                let lr = ns.lineRange(for: NSRange(location: loc, length: 0))
+                if lr.length > 10_000 { return true }
+                loc = NSMaxRange(lr)
+                // lineRange includes trailing newline; avoid infinite loop
+                if lr.length == 0 { break }
+            }
+            return false
         }
 
         /// Switches between wrapped and horizontal-scroll container modes.
@@ -276,6 +326,7 @@ struct LineNumberedJSONEditor: NSViewRepresentable {
         /// Colors only the visible slice padded by ±2,000 characters via
         /// temporary attributes — constant cost regardless of document size.
         func applyViewportHighlight(isDark: Bool) {
+            if shouldDisableHighlighting { return }
             guard highlightEnabled,
                   let textView,
                   let textStorage = textView.textStorage,
@@ -297,11 +348,24 @@ struct LineNumberedJSONEditor: NSViewRepresentable {
             let visibleCharRange = NSIntersectionRange(rawCharRange, NSRange(location: 0, length: totalLength))
             guard visibleCharRange.location != NSNotFound, visibleCharRange.length > 0 else { return }
 
-            let paddedLocation = max(0, visibleCharRange.location - 2_000)
-            let paddedEnd = min(totalLength, visibleCharRange.location + visibleCharRange.length + 2_000)
+            let paddedLocation = max(0, visibleCharRange.location - 4_000)
+            let paddedEnd = min(totalLength, visibleCharRange.location + visibleCharRange.length + 4_000)
             let rawPaddedRange = NSRange(location: paddedLocation, length: paddedEnd - paddedLocation)
-            let paddedRange = NSIntersectionRange(rawPaddedRange, NSRange(location: 0, length: totalLength))
+            let snapped = (textView.string as NSString).lineRange(for: rawPaddedRange)
+            let paddedRange = NSIntersectionRange(snapped, NSRange(location: 0, length: totalLength))
             guard paddedRange.location != NSNotFound, paddedRange.length > 0 else { return }
+
+            // Disable highlighting only when a visible (padded) line exceeds 10k chars
+            if rangeHasOverlongLine(paddedRange) {
+                if lastHighlightedRange.location != NSNotFound {
+                    let safe = NSIntersectionRange(lastHighlightedRange, NSRange(location: 0, length: totalLength))
+                    if safe.location != NSNotFound, safe.length > 0 {
+                        layoutManager.removeTemporaryAttribute(.foregroundColor, forCharacterRange: safe)
+                    }
+                    lastHighlightedRange = NSRange(location: NSNotFound, length: 0)
+                }
+                return
+            }
 
             if paddedRange == lastHighlightedRange { return }
 
@@ -314,25 +378,39 @@ struct LineNumberedJSONEditor: NSViewRepresentable {
                 lastHighlightedRange = NSRange(location: NSNotFound, length: 0)
             }
 
+            layoutManager.removeTemporaryAttribute(.foregroundColor, forCharacterRange: paddedRange)
+            textView.textColor = NSColor.labelColor
+
+            let nsString = textView.string as NSString
+            let slice = nsString.substring(with: paddedRange)
+            let localRange = NSRange(location: 0, length: (slice as NSString).length)
             let highlights = service.highlightAttributes(
-                for: textView.string,
-                range: paddedRange,
+                for: slice,
+                range: localRange,
                 isDark: isDark
             )
+
             for highlight in highlights {
-                let tokenRange = highlight.range
-                guard tokenRange.location != NSNotFound,
-                      tokenRange.length > 0,
-                      NSMaxRange(tokenRange) <= totalLength else { continue }
-                layoutManager.addTemporaryAttributes(highlight.attributes, forCharacterRange: tokenRange)
+                let shiftedRange = NSRange(
+                    location: highlight.range.location + paddedRange.location,
+                    length: highlight.range.length
+                )
+                guard shiftedRange.location != NSNotFound,
+                      shiftedRange.length > 0,
+                      NSMaxRange(shiftedRange) <= totalLength else { continue }
+                layoutManager.addTemporaryAttributes(highlight.attributes, forCharacterRange: shiftedRange)
             }
             lastHighlightedRange = paddedRange
         }
 
         func textDidChange(_ notification: Notification) {
+            guard !isProgrammaticUpdate else { return }
             if let textView = notification.object as? NSTextView {
+                documentRevision += 1
                 let text = textView.string
                 parent.text = text
+                lastAppliedText = text
+                currentByteCount = text.utf8.count
                 updateLineStarts(for: text)
                 applyLongLineModeIfNeeded()
                 clearViewportHighlight()

@@ -25,6 +25,15 @@ struct ReadOnlyCodeOutputView: NSViewRepresentable {
         textView.font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
         textView.isRichText = false
         textView.isEditable = false
+        textView.isAutomaticSpellingCorrectionEnabled = false
+        textView.isContinuousSpellCheckingEnabled = false
+        textView.isGrammarCheckingEnabled = false
+        textView.isAutomaticQuoteSubstitutionEnabled = false
+        textView.isAutomaticDashSubstitutionEnabled = false
+        textView.isAutomaticTextReplacementEnabled = false
+        textView.isAutomaticDataDetectionEnabled = false
+        textView.isAutomaticLinkDetectionEnabled = false
+        textView.layoutManager?.allowsNonContiguousLayout = true
         textView.isSelectable = true
         textView.drawsBackground = false
         textView.textContainerInset = NSSize(width: 8, height: 12)
@@ -43,13 +52,43 @@ struct ReadOnlyCodeOutputView: NSViewRepresentable {
 
     func updateNSView(_ nsView: NSScrollView, context: Context) {
         guard let textView = nsView.documentView as? NSTextView else { return }
+
+        // 1. Enable Non-Contiguous Layout
+        textView.layoutManager?.allowsNonContiguousLayout = true
+
         context.coordinator.highlightEnabled = isHighlightEnabled
 
-        if textView.string != plainText {
+        let needsUpdate: Bool
+        if context.coordinator.lastAppliedText == plainText {
+            needsUpdate = false
+        } else {
+            // Quick length check before full compare
+            if textView.string.utf8.count != plainText.utf8.count {
+                needsUpdate = true
+            } else {
+                needsUpdate = textView.string != plainText
+            }
+        }
+
+        if needsUpdate {
+            // 2. Fix: Clear string first before geometry changes for huge payloads
+            let isVeryLarge = plainText.utf8.count >= 500_000
+            if isVeryLarge {
+                textView.string = ""
+            }
+
             let savedOrigin = nsView.contentView.bounds.origin
+            // Set long-line mode BEFORE assigning huge string to avoid wrap layout of 5-10MB single line
+            context.coordinator.computeStats(for: plainText)
+            context.coordinator.lastAppliedText = plainText
+
+            // Force horizontal-scroll container first if needed
+            context.coordinator.applyLongLineModeIfNeeded(forText: plainText)
+
             textView.string = plainText
             context.coordinator.clearViewportHighlight()
-            context.coordinator.applyLongLineModeIfNeeded()
+            context.coordinator.applyLongLineModeIfNeeded(forText: plainText)
+
             if plainText.isEmpty {
                 nsView.contentView.scroll(to: .zero)
             } else {
@@ -57,7 +96,7 @@ struct ReadOnlyCodeOutputView: NSViewRepresentable {
             }
         }
 
-        if isHighlightEnabled {
+        if isHighlightEnabled && !context.coordinator.shouldDisableHighlighting {
             // Never mutate layout-manager state synchronously inside
             // updateNSView: AppKit may be mid-layout, and touching
             // temporary attributes then can abort (EXC_BREAKPOINT).
@@ -78,6 +117,10 @@ struct ReadOnlyCodeOutputView: NSViewRepresentable {
         private var lastHighlightedRange: NSRange = NSRange(location: NSNotFound, length: 0)
         private var isLongLineMode = false
         private let service = DeveloperToolService.shared
+        var lastAppliedText: String = ""
+        var lastAppliedHash: Int = 0
+        var currentByteCount: Int = 0
+        var currentMaxLineLength: Int = 0
 
         deinit {
             if let scrollObserver = scrollObserver {
@@ -122,26 +165,44 @@ struct ReadOnlyCodeOutputView: NSViewRepresentable {
         /// with no newline in the first 8,000 (e.g. 1 MB+ minified JSON).
         /// Single forward scan with an early exit — cheap even at 10 MB.
         var hasLongUnbrokenLine: Bool {
-            guard let text = textView?.string, text.count > 40_000 || text.count > 8_000 else { return false }
-            if text.count > 40_000 && !text.prefix(8_000).contains("\n") {
-                return true
-            }
-            var currentLineLength = 0
-            for character in text {
-                if character == "\n" {
-                    currentLineLength = 0
-                } else {
-                    currentLineLength += 1
-                    if currentLineLength > 8_000 { return true }
-                }
+            if currentByteCount >= 1_000_000 { return true }
+            if currentMaxLineLength > 10_000 { return true }
+            return false
+        }
+        var shouldDisableHighlighting: Bool { false }
+        func rangeHasOverlongLine(_ range: NSRange, in text: String) -> Bool {
+            let ns = text as NSString
+            let safe = NSIntersectionRange(range, NSRange(location: 0, length: ns.length))
+            guard safe.location != NSNotFound, safe.length > 0 else { return currentMaxLineLength > 10_000 }
+            let lineRange = ns.lineRange(for: safe)
+            var loc = lineRange.location
+            let end = NSMaxRange(lineRange)
+            while loc < end {
+                let lr = ns.lineRange(for: NSRange(location: loc, length: 0))
+                if lr.length > 10_000 { return true }
+                if lr.length == 0 { break }
+                loc = NSMaxRange(lr)
             }
             return false
+        }
+        func computeStats(for text: String) {
+            var maxLen = 0
+            var cur = 0
+            var bytes = 0
+            for b in text.utf8 {
+                bytes += 1
+                if b == 10 { maxLen = max(maxLen, cur); cur = 0 } else { cur += 1 }
+            }
+            maxLen = max(maxLen, cur)
+            currentMaxLineLength = maxLen
+            currentByteCount = bytes
         }
 
         /// Only reconfigures when the mode flips, avoiding repeated
         /// layout invalidation while scrolling/typing.
-        func applyLongLineModeIfNeeded() {
+        func applyLongLineModeIfNeeded(forText text: String? = nil) {
             guard let scrollView, let textView, let container = textView.textContainer else { return }
+            if let text { computeStats(for: text) }
             let wantsLongLine = hasLongUnbrokenLine
             guard wantsLongLine != isLongLineMode else { return }
             isLongLineMode = wantsLongLine
@@ -190,6 +251,7 @@ struct ReadOnlyCodeOutputView: NSViewRepresentable {
         }
 
         func applyViewportHighlight(isDark: Bool) {
+            if shouldDisableHighlighting { return }
             guard highlightEnabled,
                   let textView,
                   let textStorage = textView.textStorage,
@@ -214,8 +276,8 @@ struct ReadOnlyCodeOutputView: NSViewRepresentable {
             let visibleCharRange = NSIntersectionRange(rawCharRange, NSRange(location: 0, length: totalLength))
             guard visibleCharRange.location != NSNotFound, visibleCharRange.length > 0 else { return }
 
-            let paddedLocation = max(0, visibleCharRange.location - 2_000)
-            let paddedEnd = min(totalLength, visibleCharRange.location + visibleCharRange.length + 2_000)
+            let paddedLocation = max(0, visibleCharRange.location - 4_000)
+            let paddedEnd = min(totalLength, visibleCharRange.location + visibleCharRange.length + 4_000)
             let rawPaddedRange = NSRange(location: paddedLocation, length: paddedEnd - paddedLocation)
             let paddedRange = NSIntersectionRange(rawPaddedRange, NSRange(location: 0, length: totalLength))
             guard paddedRange.location != NSNotFound, paddedRange.length > 0 else { return }
@@ -233,17 +295,26 @@ struct ReadOnlyCodeOutputView: NSViewRepresentable {
                 lastHighlightedRange = NSRange(location: NSNotFound, length: 0)
             }
 
+            layoutManager.removeTemporaryAttribute(.foregroundColor, forCharacterRange: paddedRange)
+            textView.textColor = NSColor.labelColor
+
+            let nsString = textView.string as NSString
+            let slice = nsString.substring(with: paddedRange)
+            let localRange = NSRange(location: 0, length: (slice as NSString).length)
             let highlights = service.highlightAttributes(
-                for: textView.string,
-                range: paddedRange,
+                for: slice,
+                range: localRange,
                 isDark: isDark
             )
             for highlight in highlights {
-                let tokenRange = highlight.range
-                guard tokenRange.location != NSNotFound,
-                      tokenRange.length > 0,
-                      NSMaxRange(tokenRange) <= totalLength else { continue }
-                layoutManager.addTemporaryAttributes(highlight.attributes, forCharacterRange: tokenRange)
+                let shiftedRange = NSRange(
+                    location: highlight.range.location + paddedRange.location,
+                    length: highlight.range.length
+                )
+                guard shiftedRange.location != NSNotFound,
+                      shiftedRange.length > 0,
+                      NSMaxRange(shiftedRange) <= totalLength else { continue }
+                layoutManager.addTemporaryAttributes(highlight.attributes, forCharacterRange: shiftedRange)
             }
             lastHighlightedRange = paddedRange
         }
