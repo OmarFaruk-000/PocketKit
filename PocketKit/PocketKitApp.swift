@@ -14,6 +14,9 @@ struct PocketKitApp: App {
             ContentView()
                 .frame(minWidth: 740, minHeight: 540)
         }
+        .commands {
+            SidebarCommands()
+        }
         .windowStyle(.titleBar)
         .windowToolbarStyle(.unified(showsTitle: false))
         .windowResizability(.contentMinSize)

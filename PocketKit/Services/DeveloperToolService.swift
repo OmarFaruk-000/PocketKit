@@ -154,18 +154,23 @@ final class DeveloperToolService: @unchecked Sendable {
             out.append(0x2E); c.advance()
             guard let fc = c.peek(), fc >= 0x30, fc <= 0x39 else { throw Self.err(c, "Invalid number: expected digit after '.'") }
             while let b = c.peek(), b >= 0x30, b <= 0x39 { out.append(b); c.advance() }
+        } else if let peek = c.peek(), peek >= 0x30, peek <= 0x39 {
+            throw Self.err(c, "Invalid number: unexpected digit")
         }
         if let b = c.peek(), b == 0x65 || b == 0x45 {
             out.append(b); c.advance()
             if let sg = c.peek(), sg == 0x2B || sg == 0x2D { out.append(sg); c.advance() }
             guard let d = c.peek(), d >= 0x30, d <= 0x39 else { throw Self.err(c, "Invalid number: expected exponent digits") }
             while let d = c.peek(), d >= 0x30, d <= 0x39 { out.append(d); c.advance() }
+        } else if let b = c.peek(), (b >= 0x41 && b <= 0x5A) || (b >= 0x61 && b <= 0x7A) {
+            throw Self.err(c, "Invalid number: unexpected character in exponent or suffix")
         }
     }
 
     nonisolated private func scanLiteral(_ c: inout Cursor, word: [UInt8], into out: inout ContiguousArray<UInt8>) throws {
         for expected in word {
-            guard let b = c.peek(), b == expected else { throw Self.err(c, "Invalid literal") }
+            guard let b = c.peek() else { throw Self.err(c, "Incomplete literal") }
+            guard b == expected else { throw Self.err(c, "Invalid literal") }
             out.append(b); c.advance()
         }
     }
@@ -227,20 +232,20 @@ final class DeveloperToolService: @unchecked Sendable {
                 case 0x22:
                     if collecting { try scanString(&c, into: &out) } else { try scanStringValidateOnly(&c) }
                     let ns = Self.nextState(stack: stack); state = (ns == 0 ? 7 : (ns == 1 ? 4 : 6))
-                case 0x74:
+                case 0x74: // 't'
                     if collecting { try scanLiteral(&c, word: [0x74,0x72,0x75,0x65], into: &out) } else { var s = ContiguousArray<UInt8>(); try scanLiteral(&c, word: [0x74,0x72,0x75,0x65], into: &s) }
                     let ns = Self.nextState(stack: stack); state = (ns == 0 ? 7 : (ns == 1 ? 4 : 6))
-                case 0x66:
+                case 0x66: // 'f'
                     if collecting { try scanLiteral(&c, word: [0x66,0x61,0x6C,0x73,0x65], into: &out) } else { var s = ContiguousArray<UInt8>(); try scanLiteral(&c, word: [0x66,0x61,0x6C,0x73,0x65], into: &s) }
                     let ns = Self.nextState(stack: stack); state = (ns == 0 ? 7 : (ns == 1 ? 4 : 6))
-                case 0x6E:
+                case 0x6E: // 'n'
                     if collecting { try scanLiteral(&c, word: [0x6E,0x75,0x6C,0x6C], into: &out) } else { var s = ContiguousArray<UInt8>(); try scanLiteral(&c, word: [0x6E,0x75,0x6C,0x6C], into: &s) }
                     let ns = Self.nextState(stack: stack); state = (ns == 0 ? 7 : (ns == 1 ? 4 : 6))
-                case 0x2D, 0x30...0x39:
+                case 0x2D, 0x30...0x39: // '-', '0'-'9'
                     if collecting { try scanNumber(&c, into: &out) } else { var s = ContiguousArray<UInt8>(); try scanNumber(&c, into: &s) }
                     let ns = Self.nextState(stack: stack); state = (ns == 0 ? 7 : (ns == 1 ? 4 : 6))
                 default:
-                    throw Self.err(c, "Unexpected character")
+                    throw Self.err(c, "Invalid start of JSON value: unexpected byte 0x\(String(format: "%02X", b))")
                 }
             case 1: // objectKeyOrEnd
                 c.skipWS()
@@ -256,11 +261,12 @@ final class DeveloperToolService: @unchecked Sendable {
                 if mode == .format { out.append(0x20) }
                 state = 3
             case 3: // objectValue
+                c.skipWS()
+                if let b = c.peek(), b == 0x7D { throw Self.err(c, "Unexpected '}' in object") }
                 state = 0
             case 5: // arrayValueOrEnd
                 c.skipWS()
-                guard let b = c.peek() else { throw Self.err(c, "Unexpected end of input in array") }
-                if b == 0x5D { throw Self.err(c, "Unexpected ']' in array") }
+                if let b = c.peek(), b == 0x5D { throw Self.err(c, "Unexpected ']' in array") }
                 state = 0
             case 4: // objectNext
                 c.skipWS()
@@ -345,6 +351,49 @@ final class DeveloperToolService: @unchecked Sendable {
         return (line, column)
     }
 
+
+    // MARK: - Byte-buffer entry points (Large-File Mode, >=25 MB)
+    // These feed the exact same `process` state machine; the <25 MB
+    // String entry points above are unchanged.
+
+    nonisolated func formatJSON(bytes: Data) throws -> String {
+        let out = try process(Array(bytes), mode: .format)
+        return String(decoding: out, as: UTF8.self)
+    }
+
+    nonisolated func minifyJSON(bytes: Data) throws -> String {
+        let out = try process(Array(bytes), mode: .minify)
+        return String(decoding: out, as: UTF8.self)
+    }
+
+    nonisolated func validateJSONDetailed(bytes: Data) -> (isValid: Bool, message: String, line: Int?, column: Int?) {
+        var hasNonWS = false
+        for b in bytes { if !Self.isWS(b) { hasNonWS = true; break } }
+        if !hasNonWS { return (true, "Ready", nil, nil) }
+        do {
+            _ = try process(Array(bytes), mode: .validate)
+            return (true, "Valid JSON", nil, nil)
+        } catch let e as JSONSyntaxError {
+            return (false, e.description, e.line, e.column)
+        } catch is CancellationError {
+            return (false, "Cancelled", nil, nil)
+        } catch {
+            return (false, "Invalid JSON: \(error.localizedDescription)", nil, nil)
+        }
+    }
+
+    /// Line-offset index over a raw byte buffer (Step 4): `[UInt32]`
+    /// newline byte offsets, built by `LargeFileManager` off-main-thread
+    /// in the view-model path; this synchronous variant serves callers
+    /// that already hold `Data`.
+    nonisolated func getNewlineOffsets(bytes: Data) -> [UInt32] {
+        var offsets: [UInt32] = [0]
+        for (index, byte) in bytes.enumerated() where byte == 0x0A {
+            offsets.append(UInt32(index + 1))
+        }
+        return offsets
+    }
+
     // MARK: - Non-JSON tools
 
     nonisolated func encodeBase64(_ input: String) -> String? {
@@ -373,3 +422,4 @@ final class DeveloperToolService: @unchecked Sendable {
         return input.removingPercentEncoding
     }
 }
+

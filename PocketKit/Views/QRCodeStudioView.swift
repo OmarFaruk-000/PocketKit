@@ -105,19 +105,8 @@ struct QRCodeStudioView: View {
     private var configurationColumn: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                // Header & Mode Switcher
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        Text("QR Code Studio")
-                            .font(.system(size: 20, weight: .bold, design: .rounded))
-                        Spacer()
-                        Button("Sample") {
-                            viewModel.applySample()
-                        }
-                        .controlSize(.small)
-                        .accessibilityLabel("Load sample data")
-                    }
-
+                // Mode Switcher + Sample (single row, top-aligned)
+                HStack(spacing: 8) {
                     LiquidGlassSegmentedControl(
                         selection: $viewModel.selectedType,
                         items: QRType.allCases,
@@ -125,6 +114,16 @@ struct QRCodeStudioView: View {
                     )
                     .fixedSize(horizontal: true, vertical: false)
                     .accessibilityLabel("QR Code Type")
+
+                    Spacer(minLength: 8)
+
+                    Button("Sample") {
+                        viewModel.applySample()
+                    }
+                    .controlSize(.small)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .layoutPriority(1)
+                    .accessibilityLabel("Load sample data")
                 }
                 .padding(.horizontal, 24)
                 .padding(.top, 16)

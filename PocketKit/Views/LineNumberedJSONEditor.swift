@@ -8,6 +8,9 @@ struct LineNumberedJSONEditor: NSViewRepresentable {
     @Binding var text: String
     /// When true, only the visible viewport slice is tokenized/colored.
     var highlightJSON: Bool = true
+    /// Step 4 jump/selection: applied only when the token changes.
+    var pendingSelectionToken: Int = 0
+    var pendingSelectionRange: NSRange? = nil
     @Environment(\.colorScheme) private var colorScheme
 
     func makeNSView(context: Context) -> NSView {
@@ -111,6 +114,21 @@ struct LineNumberedJSONEditor: NSViewRepresentable {
         }
         context.coordinator.scheduleViewportHighlight(isDark: colorScheme == .dark)
         container.gutterView?.needsDisplay = true
+
+        // Step 4: explicit jump/selection (match / line / error). Applied
+        // only when the token changes so ordinary updates never steal focus.
+        if pendingSelectionToken != context.coordinator.lastAppliedSelectionToken {
+            context.coordinator.lastAppliedSelectionToken = pendingSelectionToken
+            if let range = pendingSelectionRange, range.location != NSNotFound {
+                let total = (textView.string as NSString).length
+                let safeLoc = min(max(0, range.location), max(0, total))
+                let safeLen = min(max(0, range.length), max(0, total - safeLoc))
+                guard total > 0 else { return }
+                let safe = NSRange(location: safeLoc, length: safeLen)
+                textView.setSelectedRange(safe)
+                textView.scrollRangeToVisible(safe)
+            }
+        }
     }
 
     func makeCoordinator() -> Coordinator {
@@ -254,6 +272,7 @@ struct LineNumberedJSONEditor: NSViewRepresentable {
         var shouldDisableHighlighting: Bool { false }
         var documentRevision: Int = 0
         var isProgrammaticUpdate: Bool = false
+        var lastAppliedSelectionToken: Int = 0
         /// True if any line intersecting `range` exceeds 10,000 UTF-16 chars.
         func rangeHasOverlongLine(_ range: NSRange) -> Bool {
             let ns = (lastAppliedText as NSString)

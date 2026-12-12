@@ -8,146 +8,58 @@
 import SwiftUI
 import AppKit
 
+// Developer tool action signals: sidebar rows (ContentView) post these;
+// TextToolView acts on them once it mounts (see its onReceive handlers).
+extension Notification.Name {
+    static let devToolSelectJson = Notification.Name("devToolSelectJson")
+    static let devToolSelectBase64 = Notification.Name("devToolSelectBase64")
+    static let devToolSelectUrl = Notification.Name("devToolSelectUrl")
+    static let devToolActionSample = Notification.Name("devToolActionSample")
+    static let devToolActionClear = Notification.Name("devToolActionClear")
+    static let devToolActionOpen = Notification.Name("devToolActionOpen")
+    static let devToolActionFind = Notification.Name("devToolActionFind")
+    static let devToolActionExport = Notification.Name("devToolActionExport")
+    static let devToolActionFormat = Notification.Name("devToolActionFormat")
+    static let devToolActionMinify = Notification.Name("devToolActionMinify")
+    static let devToolActionValidate = Notification.Name("devToolActionValidate")
+    static let devToolActionCopy = Notification.Name("devToolActionCopy")
+    static let devToolActionEncode = Notification.Name("devToolActionEncode")
+    static let devToolActionDecode = Notification.Name("devToolActionDecode")
+    static let devToolSetUrlModeFull = Notification.Name("devToolSetUrlModeFull")
+    static let devToolSetUrlModeComponent = Notification.Name("devToolSetUrlModeComponent")
+}
+
 struct ContentView: View {
     @State private var selectedTool: ToolSection? = .qrCode
     @State private var commandTarget: ToolSection?
-    @AppStorage("pocketkit.isSidebarHidden") private var isSidebarHidden: Bool = false
-    @State private var isPeekingSidebar: Bool = false
-    @State private var isFullScreen: Bool = false
-    @State private var suppressPeekUntil: Date = .distantPast
-    @State private var peekOpenTask: Task<Void, Never>?
-    @State private var peekDismissTask: Task<Void, Never>?
-    @State private var mouseMonitor: Any?
 
-    private func monitorFullScreenState() {
-        if let window = NSApplication.shared.windows.first(where: { $0.isKeyWindow }) {
-            window.styleMask.insert(.fullSizeContentView)
-            window.titlebarAppearsTransparent = true
-            isFullScreen = window.styleMask.contains(.fullScreen)
-            NotificationCenter.default.addObserver(forName: NSWindow.didEnterFullScreenNotification, object: window, queue: .main) { _ in
-                isFullScreen = true
-            }
-            NotificationCenter.default.addObserver(forName: NSWindow.didExitFullScreenNotification, object: window, queue: .main) { _ in
-                isFullScreen = false
-                peekOpenTask?.cancel()
-                peekDismissTask?.cancel()
-                isPeekingSidebar = false
-            }
-        }
-    }
+    // Always start with sidebar collapsed (.detailOnly)
+    @State private var columnVisibility: NavigationSplitViewVisibility = .detailOnly
+    @State private var activeDevTool: DeveloperTool = .json
+
+    // Disclosure state is session-only (@State, default collapsed): every
+    // fresh launch shows only the 3 top-level rows. Manual toggles during
+    // the session are preserved; ⌘Q + reopen starts clean.
+    @State private var isDevToolsExpanded: Bool = false
+    @State private var isJSONExpanded: Bool = false
+    @State private var isBase64Expanded: Bool = false
+    @State private var isURLExpanded: Bool = false
 
     var body: some View {
-        ZStack(alignment: .leading) {
-            WindowConfigurator()
-            // Main Content
-            HStack(spacing: 0) {
-                if !isSidebarHidden {
-                    SidebarContent()
-                }
-
-                // Detail container
-                DetailContainer(selectedTool: $selectedTool)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            .onAppear {
-                mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved]) { event in
-                    let hostWindow = NSApplication.shared.windows.first
-                    let liveFullScreen = isFullScreen || (hostWindow?.styleMask.contains(.fullScreen) ?? false)
-
-                    if liveFullScreen && isSidebarHidden {
-                        let mouseX = event.locationInWindow.x
-
-                        if !isPeekingSidebar {
-                            if mouseX >= 0 && mouseX <= 6 && Date() >= suppressPeekUntil {
-                                if peekOpenTask == nil {
-                                    peekOpenTask = Task {
-                                        try? await Task.sleep(for: .milliseconds(260))
-                                        guard !Task.isCancelled else { return }
-                                        await MainActor.run {
-                                            let currentX = hostWindow?.mouseLocationOutsideOfEventStream.x ?? 999
-                                            guard currentX >= 0 && currentX <= 6, Date() >= suppressPeekUntil else { peekOpenTask = nil; return }
-                                            withAnimation(.easeOut(duration: 0.20)) { isPeekingSidebar = true }
-                                            peekOpenTask = nil
-                                        }
-                                    }
-                                }
-                            } else if mouseX > 6 {
-                                peekOpenTask?.cancel()
-                                peekOpenTask = nil
-                            }
-                        } else {
-                            if mouseX >= 0 && mouseX <= 228 {
-                                peekDismissTask?.cancel()
-                                peekDismissTask = nil
-                            } else if mouseX > 228 {
-                                if peekDismissTask == nil {
-                                    peekDismissTask = Task {
-                                        try? await Task.sleep(for: .milliseconds(450))
-                                        guard !Task.isCancelled else { return }
-                                        await MainActor.run {
-                                            let currentX = hostWindow?.mouseLocationOutsideOfEventStream.x ?? 999
-                                            guard currentX > 228 else { peekDismissTask = nil; return }
-                                            withAnimation(.easeIn(duration: 0.18)) { isPeekingSidebar = false }
-                                            peekDismissTask = nil
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    } else if !liveFullScreen {
-                        peekOpenTask?.cancel()
-                        peekOpenTask = nil
-                        peekDismissTask?.cancel()
-                        peekDismissTask = nil
-                        if isPeekingSidebar { isPeekingSidebar = false }
-                    }
-                    return event
-                }
-            }
-            .onDisappear {
-                if let monitor = mouseMonitor { NSEvent.removeMonitor(monitor) }
-            }
-
-            // Floating sidebar
-            if isPeekingSidebar && isFullScreen {
-                SidebarContent(isFloating: true)
-                    .transition(.move(edge: .leading))
-                    .zIndex(10)
-                    .shadow(color: .black.opacity(0.22), radius: 14, x: 4, y: 0)
-            }
-
+        NavigationSplitView(columnVisibility: $columnVisibility) {
+            SidebarContent()
+                .navigationSplitViewColumnWidth(min: 230, ideal: 255, max: 290)
+                .background(.ultraThinMaterial)
+        } detail: {
+            DetailContainer(selectedTool: $selectedTool)
         }
-        .onAppear(perform: monitorFullScreenState)
-        .toolbar {
-            ToolbarItem(placement: .navigation) {
-                Button {
-                    peekOpenTask?.cancel()
-                    peekDismissTask?.cancel()
-                    suppressPeekUntil = Date().addingTimeInterval(0.6)
-
-                    if isPeekingSidebar {
-                        withAnimation(.easeInOut(duration: 0.18)) {
-                            isPeekingSidebar = false
-                        }
-                        isSidebarHidden = true
-                    } else {
-                        withAnimation(.easeInOut(duration: 0.18)) {
-                            isSidebarHidden.toggle()
-                        }
-                    }
-                } label: {
-                    Image(systemName: "sidebar.left")
-                }
-                .keyboardShortcut("\\", modifiers: .command)
-                .help(isSidebarHidden ? "Show Sidebar (⌘\\)" : "Hide Sidebar (⌘\\)")
-            }
-        }
+        .navigationSplitViewStyle(.balanced)
         .frame(minWidth: 380, minHeight: 440)
-        .animation(.easeInOut(duration: 0.18), value: isSidebarHidden)
-        .onChange(of: commandTarget) { _, newValue in
-            if let newValue {
-                selectedTool = newValue
-                commandTarget = nil
+        .onAppear {
+            // One-time cleanup of legacy persisted disclosure defaults from
+            // earlier @AppStorage versions (no-op if keys are absent).
+            for key in ["sidebar.devToolsExpanded", "sidebar.jsonExpanded", "sidebar.base64Expanded", "sidebar.urlExpanded"] {
+                UserDefaults.standard.removeObject(forKey: key)
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("NavigateToTool"))) { notification in
@@ -155,72 +67,407 @@ struct ContentView: View {
                 commandTarget = tool
             }
         }
+        .onChange(of: commandTarget) { _, newValue in
+            if let newValue {
+                selectedTool = newValue
+                commandTarget = nil
+            }
+        }
     }
 
     @ViewBuilder
-    private func SidebarContent(isFloating: Bool = false) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            AppHeaderView()
-                .padding(.horizontal, 16)
-                .padding(.top, 52)
-                .padding(.bottom, 24)
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text("UTILITIES")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundColor(.secondary)
+    private func SidebarContent() -> some View {
+        ScrollView(.vertical, showsIndicators: true) {
+            VStack(alignment: .leading, spacing: 0) {
+                AppHeaderView()
                     .padding(.horizontal, 16)
-                    .padding(.top, 16)
-                    .padding(.bottom, 4)
+                    .padding(.top, 52)
+                    .padding(.bottom, 24)
 
-                ForEach(ToolSection.allCases) { tool in
-                    SidebarRowView(tool: tool, isSelected: selectedTool == tool) {
-                        selectedTool = tool
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("UTILITIES")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundColor(.secondary)
+                        .padding(.horizontal, 12)
+                        .padding(.top, 16)
+                        .padding(.bottom, 4)
+
+                    SidebarRowView(tool: .qrCode, isSelected: selectedTool == .qrCode) {
+                        selectedTool = .qrCode
                     }
-                    .padding(.horizontal, 8)
+                    .padding(.horizontal, 6)
+
+                    SidebarRowView(tool: .unitConverter, isSelected: selectedTool == .unitConverter) {
+                        selectedTool = .unitConverter
+                    }
+                    .padding(.horizontal, 6)
+
+                    developerToolsSection
                 }
             }
-            Spacer(minLength: 0)
         }
-        .frame(width: 220)
         .frame(maxHeight: .infinity, alignment: .top)
         .ignoresSafeArea(.all, edges: .top)
-        .background(.ultraThinMaterial)
-        if !isFloating {
-            Divider()
+    }
+
+    @ViewBuilder
+    private var developerToolsSection: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            DevToolsTopLevelRow(
+                isExpanded: isDevToolsExpanded,
+                isSelected: selectedTool == .textTools && !isDevToolsExpanded,
+                onChevron: { withAnimation(.easeInOut(duration: 0.2)) { isDevToolsExpanded.toggle() } },
+                onActivate: {
+                    // Preserve manual expand/collapse: label activates
+                    // Developer Tools without touching its expanded state.
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        selectedTool = .textTools
+                    }
+                }
+            )
+
+            if isDevToolsExpanded {
+                subToolRow(.json,
+                           isExpanded: isJSONExpanded,
+                           isActive: selectedTool == .textTools && activeDevTool == .json,
+                           onChevron: { withAnimation(.easeInOut(duration: 0.2)) { isJSONExpanded.toggle() } },
+                           onSelect: {
+                               // Preserve manual state: select only, no auto-expand.
+                               activeDevTool = .json
+                               withAnimation(.easeInOut(duration: 0.2)) {
+                                   selectedTool = .textTools
+                               }
+                               NotificationCenter.default.post(name: .devToolSelectJson, object: nil)
+                           }) {
+                    if isJSONExpanded { jsonActionRows }
+                }
+
+                subToolRow(.base64,
+                           isExpanded: isBase64Expanded,
+                           isActive: selectedTool == .textTools && activeDevTool == .base64,
+                           onChevron: { withAnimation(.easeInOut(duration: 0.2)) { isBase64Expanded.toggle() } },
+                           onSelect: {
+                               // Preserve manual state: select only, no auto-expand.
+                               activeDevTool = .base64
+                               withAnimation(.easeInOut(duration: 0.2)) {
+                                   selectedTool = .textTools
+                               }
+                               NotificationCenter.default.post(name: .devToolSelectBase64, object: nil)
+                           }) {
+                    if isBase64Expanded { base64ActionRows }
+                }
+
+                subToolRow(.url,
+                           isExpanded: isURLExpanded,
+                           isActive: selectedTool == .textTools && activeDevTool == .url,
+                           onChevron: { withAnimation(.easeInOut(duration: 0.2)) { isURLExpanded.toggle() } },
+                           onSelect: {
+                               // Preserve manual state: select only, no auto-expand.
+                               activeDevTool = .url
+                               withAnimation(.easeInOut(duration: 0.2)) {
+                                   selectedTool = .textTools
+                               }
+                               NotificationCenter.default.post(name: .devToolSelectUrl, object: nil)
+                           }) {
+                    if isURLExpanded { urlModeAndActionRows }
+                }
+            }
+        }
+        .padding(.horizontal, 6)
+    }
+
+    @ViewBuilder
+    private func subToolRow<Children: View>(
+        _ tool: DeveloperTool,
+        isExpanded: Bool,
+        isActive: Bool,
+        onChevron: @escaping () -> Void,
+        onSelect: @escaping () -> Void,
+        @ViewBuilder children: () -> Children
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            SubToolRowView(
+                tool: tool,
+                isExpanded: isExpanded,
+                isSelected: isActive,
+                onChevron: onChevron,
+                onSelect: onSelect
+            )
+            if isExpanded { children().padding(.leading, 22) }
+        }
+    }
+
+    @ViewBuilder
+    private var jsonActionRows: some View {
+        actionRow(symbol: "doc.text", label: "Sample") { activateTool(.json, post: .devToolActionSample) }
+        actionRow(symbol: "trash", label: "Clear") { activateTool(.json, post: .devToolActionClear) }
+        actionRow(symbol: "folder", label: "Open") { activateTool(.json, post: .devToolActionOpen) }
+        actionRow(symbol: "magnifyingglass", label: "Find") { activateTool(.json, post: .devToolActionFind) }
+        actionRow(symbol: "square.and.arrow.up", label: "Export") { activateTool(.json, post: .devToolActionExport) }
+        actionRow(symbol: "wand.and.rays", label: "Format") { activateTool(.json, post: .devToolActionFormat) }
+        actionRow(symbol: "scissors", label: "Minify") { activateTool(.json, post: .devToolActionMinify) }
+        actionRow(symbol: "checkmark.seal", label: "Validate") { activateTool(.json, post: .devToolActionValidate) }
+        actionRow(symbol: "doc.on.doc", label: "Copy") { activateTool(.json, post: .devToolActionCopy) }
+    }
+
+    @ViewBuilder
+    private var base64ActionRows: some View {
+        actionRow(symbol: "doc.text", label: "Sample") { activateTool(.base64, post: .devToolActionSample) }
+        actionRow(symbol: "trash", label: "Clear") { activateTool(.base64, post: .devToolActionClear) }
+        actionRow(symbol: "lock.doc", label: "Encode") { activateTool(.base64, post: .devToolActionEncode) }
+        actionRow(symbol: "lock.open.doc", label: "Decode") { activateTool(.base64, post: .devToolActionDecode) }
+        actionRow(symbol: "doc.on.doc", label: "Copy") { activateTool(.base64, post: .devToolActionCopy) }
+    }
+
+    @ViewBuilder
+    private var urlModeAndActionRows: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            urlModeRow(symbol: "link", label: "Full URL", mode: .full)
+            urlModeRow(symbol: "link.badge.plus", label: "Component", mode: .component)
+        }
+        Divider().padding(.vertical, 3)
+        actionRow(symbol: "doc.text", label: "Sample") { activateTool(.url, post: .devToolActionSample) }
+        actionRow(symbol: "trash", label: "Clear") { activateTool(.url, post: .devToolActionClear) }
+        actionRow(symbol: "link", label: "Encode") { activateTool(.url, post: .devToolActionEncode) }
+        actionRow(symbol: "link.badge.plus", label: "Decode") { activateTool(.url, post: .devToolActionDecode) }
+        actionRow(symbol: "doc.on.doc", label: "Copy") { activateTool(.url, post: .devToolActionCopy) }
+    }
+
+    private func activateTool(_ sub: DeveloperTool, post name: Notification.Name) {
+        // Level-3 action rows: activate + run the action, but strictly
+        // preserve the user's manual expand/collapse state (never auto-expand).
+        activeDevTool = sub
+
+        withAnimation(.easeInOut(duration: 0.2)) {
+            selectedTool = .textTools
+        }
+        switch sub {
+        case .json: NotificationCenter.default.post(name: .devToolSelectJson, object: nil)
+        case .base64: NotificationCenter.default.post(name: .devToolSelectBase64, object: nil)
+        case .url: NotificationCenter.default.post(name: .devToolSelectUrl, object: nil)
+        }
+        DispatchQueue.main.async { NotificationCenter.default.post(name: name, object: nil) }
+    }
+
+    @ViewBuilder
+    private func actionRow(symbol: String, label: String, action: @escaping () -> Void) -> some View {
+        ActionRowView(symbol: symbol, label: label, action: action)
+    }
+
+    @ViewBuilder
+    private func urlModeRow(symbol: String, label: String, mode: URLCodingMode) -> some View {
+        UrlModeRowView(symbol: symbol, label: label, mode: mode) {
+            // Preserve manual expand/collapse: select + set mode only.
+            activeDevTool = .url
+            withAnimation(.easeInOut(duration: 0.2)) {
+                selectedTool = .textTools
+            }
+            NotificationCenter.default.post(name: .devToolSelectUrl, object: nil)
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: mode == .full ? .devToolSetUrlModeFull : .devToolSetUrlModeComponent, object: nil)
+            }
         }
     }
 
     @ViewBuilder
     private func DetailContainer(selectedTool: Binding<ToolSection?>) -> some View {
-        VStack(spacing: 0) {
-            // Compact tool switcher
-            CompactToolSwitcher(
-                selectedTool: selectedTool
-            )
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(Color(nsColor: .windowBackgroundColor))
-            .overlay(Divider(), alignment: .bottom)
-
-            if let tool = selectedTool.wrappedValue {
-                selectedToolView(tool)
-                    .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                ContentUnavailableView("Select a Tool", systemImage: "macwindow.badge.plus")
-            }
+        if let tool = selectedTool.wrappedValue {
+            selectedToolView(tool)
+        } else {
+            ContentUnavailableView("Select a Tool", systemImage: "macwindow.badge.plus")
         }
     }
 
     @ViewBuilder
     private func selectedToolView(_ tool: ToolSection) -> some View {
         switch tool {
-        case .qrCode:
-            QRCodeStudioView()
-        case .unitConverter:
-            UnitConverterView()
-        case .textTools:
-            TextToolView()
+        case .qrCode: QRCodeStudioView()
+        case .unitConverter: UnitConverterView()
+        case .textTools: TextToolView()
+        }
+    }
+}
+
+// Sidebar Row Views (unchanged from previous working state, just adding activeDevTool state management for highlighting)
+
+struct DevToolsTopLevelRow: View {
+    let isExpanded: Bool
+    let isSelected: Bool
+    let onChevron: () -> Void
+    let onActivate: () -> Void
+    @State private var isHovered = false
+    @State private var isChevronHovered = false
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Button(action: onChevron) {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundColor(.secondary)
+                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(isChevronHovered ? Color.primary.opacity(0.08) : Color.clear)
+                    )
+            }
+            .buttonStyle(.plain)
+            .onHover { isChevronHovered = $0 }
+            .accessibilityLabel(isExpanded ? "Collapse Developer Tools" : "Expand Developer Tools")
+
+            Button(action: onActivate) {
+                HStack(spacing: 10) {
+                    Image(systemName: ToolSection.textTools.icon)
+                        .font(.system(size: 14))
+                    Text(ToolSection.textTools.rawValue)
+                        .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                    Spacer()
+                }
+                .contentShape(Rectangle())
+            }.buttonStyle(.plain)
+        }
+        .padding(.horizontal, 2)
+        .padding(.vertical, 4)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(isSelected ? Color.accentColor : (isHovered ? Color.primary.opacity(0.08) : Color.clear)))
+        .foregroundColor(isSelected ? .white : .primary)
+        .onHover { isHovered = $0 }
+    }
+}
+
+struct SubToolRowView: View {
+    let tool: DeveloperTool
+    let isExpanded: Bool
+    let isSelected: Bool
+    let onChevron: () -> Void
+    let onSelect: () -> Void
+    @State private var isHovered = false
+    @State private var isChevronHovered = false
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Button(action: onChevron) {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundColor(isSelected ? .white.opacity(0.85) : .secondary)
+                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(isChevronHovered ? Color.primary.opacity(0.08) : Color.clear)
+                    )
+            }
+            .buttonStyle(.plain)
+            .onHover { isChevronHovered = $0 }
+            .accessibilityLabel(isExpanded ? "Collapse \(tool.rawValue)" : "Expand \(tool.rawValue)")
+
+            Button(action: onSelect) {
+                HStack(spacing: 8) {
+                    Image(systemName: tool.icon)
+                        .font(.system(size: 13))
+                    Text(tool.rawValue)
+                        .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                    Spacer()
+                }
+                .contentShape(Rectangle())
+            }.buttonStyle(.plain)
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 6)
+        .padding(.vertical, 4)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(isSelected ? Color.accentColor : (isHovered ? Color.primary.opacity(0.08) : Color.clear)))
+        .foregroundColor(isSelected ? .white : .primary)
+        .onHover { isHovered = $0 }
+    }
+}
+
+struct ActionRowView: View {
+    let symbol: String
+    let label: String
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: symbol)
+                    .font(.system(size: 11)).foregroundColor(.secondary).frame(width: 18)
+                Text(label).font(.system(size: 12, weight: .regular))
+                Spacer()
+            }
+            .padding(.horizontal, 10).padding(.vertical, 4)
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(isHovered ? Color.primary.opacity(0.06) : Color.clear))
+        }
+        .buttonStyle(.plain)
+        .foregroundColor(.primary)
+        .onHover { isHovered = $0 }
+    }
+}
+
+struct UrlModeRowView: View {
+    let symbol: String
+    let label: String
+    let mode: URLCodingMode
+    let action: () -> Void
+    @AppStorage("pocketkit.urlCodingModeRaw") private var storedModeRaw: String = "full"
+    @State private var isHovered = false
+    private var isActive: Bool { storedModeRaw == (mode == .full ? "full" : "component") }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                ZStack { if isActive { Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)).foregroundColor(.accentColor) } }.frame(width: 14)
+                Image(systemName: symbol).font(.system(size: 11)).foregroundColor(.secondary).frame(width: 18)
+                Text(label).font(.system(size: 12, weight: isActive ? .semibold : .regular)).foregroundColor(isActive ? .primary : .primary.opacity(0.85))
+                Spacer()
+                if isActive { Circle().fill(Color.accentColor).frame(width: 6, height: 6) }
+            }
+            .padding(.horizontal, 10).padding(.vertical, 4)
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(isHovered ? Color.primary.opacity(0.06) : Color.clear))
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+    }
+}
+
+struct SidebarRowView: View {
+    let tool: ToolSection
+    let isSelected: Bool
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: tool.icon).font(.system(size: 14))
+                Text(tool.rawValue).font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                Spacer()
+            }
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(isSelected ? Color.accentColor : (isHovered ? Color.primary.opacity(0.08) : Color.clear)))
+        }
+        .buttonStyle(.plain)
+        .foregroundColor(isSelected ? .white : .primary)
+        .onHover { isHovered = $0 }
+    }
+}
+
+struct AppHeaderView: View {
+    var body: some View {
+        HStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(LinearGradient(colors: [.accentColor, .accentColor.opacity(0.8)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .frame(width: 36, height: 36)
+                Image(systemName: "square.grid.2x2.fill").font(.system(size: 18, weight: .semibold)).foregroundColor(.white)
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                Text("PocketKit").font(.system(size: 16, weight: .bold))
+                Text("Zero Dependencies • Offline").font(.system(size: 10, weight: .medium)).foregroundColor(.secondary)
+            }
         }
     }
 }
@@ -237,90 +484,6 @@ struct WindowConfigurator: NSViewRepresentable {
         return view
     }
     func updateNSView(_ nsView: NSView, context: Context) {}
-}
-
-struct SidebarRowView: View {
-    let tool: ToolSection
-    let isSelected: Bool
-    let action: () -> Void
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                Image(systemName: tool.icon)
-                    .font(.system(size: 14))
-                Text(tool.rawValue)
-                    .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
-                Spacer()
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(isSelected ? Color.accentColor : (isHovered ? Color.primary.opacity(0.08) : Color.clear))
-            )
-        }
-        .buttonStyle(.plain)
-        .contentShape(Rectangle())
-        .foregroundColor(isSelected ? .white : .primary)
-        .onHover { hovering in
-            isHovered = hovering
-        }
-    }
-}
-
-// MARK: - Compact Tool Switcher
-struct CompactToolSwitcher: View {
-    @Binding var selectedTool: ToolSection?
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Picker("", selection: $selectedTool) {
-                ForEach(ToolSection.allCases) { tool in
-                    Text(tool.rawValue).tag(tool as ToolSection?)
-                }
-            }
-            .pickerStyle(.menu)
-            .frame(maxWidth: 180)
-            .labelsHidden()
-            .accessibilityLabel("Select utility")
-
-            Spacer()
-        }
-    }
-}
-
-struct AppHeaderView: View {
-    var body: some View {
-        HStack(spacing: 12) {
-            // Gradient Squircle Badge
-            ZStack {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [.accentColor, .accentColor.opacity(0.8)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                    .frame(width: 36, height: 36)
-                    .shadow(color: .accentColor.opacity(0.3), radius: 4, x: 0, y: 2)
-
-                Image(systemName: "square.grid.2x2.fill")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundColor(.white)
-            }
-
-            VStack(alignment: .leading, spacing: 0) {
-                Text("PocketKit")
-                    .font(.system(size: 16, weight: .bold))
-                Text("Zero Dependencies • Offline")
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundColor(.secondary)
-            }
-        }
-    }
 }
 
 #Preview {
