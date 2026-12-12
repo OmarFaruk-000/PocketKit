@@ -1,6 +1,6 @@
 # PocketKit — Native, Zero-Dependency macOS Utility Suite
 
-![macOS 14.0+](https://img.shields.io/badge/macOS-14.0%2B-blue)
+![macOS 15.0+](https://img.shields.io/badge/macOS-14.0%2B-blue)
 ![Swift 5.0](https://img.shields.io/badge/Swift-5.0-orange)
 ![SwiftUI](https://img.shields.io/badge/UI-SwiftUI-blue)
 ![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero-green)
@@ -63,7 +63,7 @@ PocketKit is built with a strict 100% offline guarantee. All processing happens 
 ## Building & Running from Source
 
 ### Prerequisites
-- macOS 14.0+
+- macOS 15.0+
 - Xcode 15+
 
 ### Steps
