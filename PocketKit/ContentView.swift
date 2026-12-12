@@ -25,9 +25,11 @@ enum ToolSection: String, CaseIterable, Identifiable {
 
 struct ContentView: View {
     @State private var selectedTool: ToolSection? = .qrCode
+    @State private var isSidebarHidden: Bool = false
+    @State private var columnVisibility: NavigationSplitViewVisibility = .all
 
     var body: some View {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $columnVisibility) {
             VStack(alignment: .leading, spacing: 0) {
                 // Refined App Header
                 AppHeaderView()
@@ -63,12 +65,23 @@ struct ContentView: View {
                 selectedToolView(selectedTool)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .toolbar {
-                        // Global Toolbar placeholder - will be populated by child views
+                        ToolbarItem(placement: .automatic) {
+                            Button(action: {
+                                withAnimation {
+                                    isSidebarHidden.toggle()
+                                    columnVisibility = isSidebarHidden ? .detailOnly : .all
+                                }
+                            }) {
+                                Image(systemName: "sidebar.left")
+                            }
+                            .disabled(false)
+                        }
                     }
             } else {
                 ContentUnavailableView("Select a Tool", systemImage: "macwindow.badge.plus")
             }
         }
+        .toolbar(removing: .sidebarToggle)
         .frame(minWidth: 850, minHeight: 600)
         .background {
             // Invisible buttons for keyboard shortcuts
@@ -78,6 +91,11 @@ struct ContentView: View {
                 Button("") { selectedTool = .textTools }.keyboardShortcut("3", modifiers: .command)
             }
             .opacity(0)
+        }
+        .onChange(of: isSidebarHidden) { _, newValue in
+            withAnimation {
+                columnVisibility = newValue ? .detailOnly : .all
+            }
         }
     }
 

@@ -15,6 +15,13 @@ struct UnitConverterView: View {
         HStack(spacing: 0) {
             // Main Converter Section
             VStack(spacing: 0) {
+                Text("Unit Converter")
+                    .font(.system(size: 20, weight: .bold, design: .rounded))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 24)
+                    .padding(.top, 16)
+                    .padding(.bottom, 8)
+
                 // Top Control Bar
                 HStack {
                     Picker("", selection: $viewModel.selectedCategory) {
@@ -28,7 +35,8 @@ struct UnitConverterView: View {
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 150)
                 }
-                .padding()
+                .padding(.horizontal, 24)
+                .padding(.bottom, 16)
                 .background(Color(nsColor: .windowBackgroundColor))
 
                 ScrollView {

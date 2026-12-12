@@ -20,111 +20,123 @@ struct TextToolView: View {
     @State private var showCopied = false
 
     var body: some View {
-        HSplitView {
-            // Input Section
-            VStack(alignment: .leading, spacing: 0) {
-                HStack {
-                    Text("INPUT")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundColor(.secondary)
-                    Spacer()
-                    Text("\(viewModel.stats.characterCount) chars")
-                        .font(.system(size: 10))
-                        .foregroundColor(.secondary)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 4)
-                .background(Color.primary.opacity(0.03))
-                .frame(maxWidth: .infinity, alignment: .leading)
+        VStack(alignment: .leading, spacing: 0) {
+            // Header title matching other views
+            Text("Developer Tools")
+                .font(.system(size: 20, weight: .bold, design: .rounded))
+                .padding(.horizontal, 24)
+                .padding(.top, 16)
+                .padding(.bottom, 8)
 
-                HStack(spacing: 0) {
-                    // Line number gutter
-                    ScrollView(.vertical, showsIndicators: false) {
-                        VStack(alignment: .trailing, spacing: 0) {
-                            ForEach(1...max(1, lineCount), id: \.self) { i in
-                                Text("\(i)")
-                                    .font(.system(.body, design: .monospaced))
-                                    .foregroundColor(.secondary.opacity(0.5))
-                                    .frame(width: 30, height: 20)
-                            }
-                        }
-                    }
-                    .padding(.vertical, 8)
-                    .background(Color.primary.opacity(0.05))
-
-                    TextEditor(text: $viewModel.inputText)
-                        .font(.system(.body, design: .monospaced))
-                        .scrollContentBackground(.hidden)
-                        .padding(8)
-                        .background(Color(nsColor: .textBackgroundColor))
+            // Segmented control for tool selection
+            Picker("Tool", selection: $selectedTool) {
+                ForEach(DeveloperTool.allCases) { tool in
+                    Text(tool.rawValue).tag(tool)
                 }
             }
-            .frame(minWidth: 200)
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 24)
+            .padding(.bottom, 16)
 
-            // Output Section
-            VStack(alignment: .leading, spacing: 0) {
-                HStack {
-                    Text("OUTPUT")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundColor(.secondary)
-                    Spacer()
-
-                    // Contextual Buttons
-                    HStack(spacing: 8) {
-                        switch selectedTool {
-                        case .json:
-                            Button("Format") { viewModel.formatJSON() }
-                            Button("Minify") { viewModel.minifyJSON() }
-                            Button("Validate") { viewModel.validateJSON() }
-                        case .base64:
-                            Button("Encode") { viewModel.encodeBase64() }
-                            Button("Decode") { viewModel.decodeBase64() }
-                        case .url:
-                            Button("Encode") { viewModel.urlEncode() }
-                            Button("Decode") { viewModel.urlDecode() }
-                        }
+            HSplitView {
+                // Input Section
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack {
+                        Text("INPUT")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundColor(.secondary)
+                        Spacer()
+                        Text("\(viewModel.stats.characterCount) chars")
+                            .font(.system(size: 10))
+                            .foregroundColor(.secondary)
                     }
-                    .controlSize(.small)
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 4)
+                    .background(Color.primary.opacity(0.03))
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
-                    if !viewModel.outputText.isEmpty {
-                        Button(action: {
-                            viewModel.copyOutputToClipboard()
-                            withAnimation { showCopied = true }
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-                                withAnimation { showCopied = false }
+                    HStack(spacing: 0) {
+                        // Line number gutter
+                        ScrollView(.vertical, showsIndicators: false) {
+                            VStack(alignment: .trailing, spacing: 0) {
+                                ForEach(1...max(1, lineCount), id: \.self) { i in
+                                    Text("\(i)")
+                                        .font(.system(.body, design: .monospaced))
+                                        .foregroundColor(.secondary.opacity(0.5))
+                                        .frame(width: 30, height: 20)
+                                }
                             }
-                        }) {
-                            Label(showCopied ? "Copied" : "Copy", systemImage: showCopied ? "checkmark" : "doc.on.doc")
+                        }
+                        .padding(.vertical, 8)
+                        .background(Color.primary.opacity(0.05))
+                        .padding(.leading, 24)
+
+                        TextEditor(text: $viewModel.inputText)
+                            .font(.system(.body, design: .monospaced))
+                            .scrollContentBackground(.hidden)
+                            .padding(8)
+                            .background(Color(nsColor: .textBackgroundColor))
+                    }
+                }
+                .frame(minWidth: 200)
+
+                // Output Section
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack {
+                        Text("OUTPUT")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundColor(.secondary)
+                        Spacer()
+
+                        // Contextual Buttons
+                        HStack(spacing: 8) {
+                            switch selectedTool {
+                            case .json:
+                                Button("Format") { viewModel.formatJSON() }
+                                Button("Minify") { viewModel.minifyJSON() }
+                                Button("Validate") { viewModel.validateJSON() }
+                            case .base64:
+                                Button("Encode") { viewModel.encodeBase64() }
+                                Button("Decode") { viewModel.decodeBase64() }
+                            case .url:
+                                Button("Encode") { viewModel.urlEncode() }
+                                Button("Decode") { viewModel.urlDecode() }
+                            }
                         }
                         .controlSize(.small)
-                        .foregroundColor(showCopied ? .green : .accentColor)
-                    }
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 4)
-                .background(Color.primary.opacity(0.03))
 
-                // Syntax highlighted output
-                ScrollView {
-                    Text(highlightJSON(viewModel.outputText))
-                        .font(.system(.body, design: .monospaced))
-                        .padding(8)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        if !viewModel.outputText.isEmpty {
+                            Button(action: {
+                                viewModel.copyOutputToClipboard()
+                                withAnimation { showCopied = true }
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                                    withAnimation { showCopied = false }
+                                }
+                            }) {
+                                Label(showCopied ? "Copied" : "Copy", systemImage: showCopied ? "checkmark" : "doc.on.doc")
+                            }
+                            .controlSize(.small)
+                            .foregroundColor(showCopied ? .green : .accentColor)
+                        }
+                    }
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 4)
+                    .background(Color.primary.opacity(0.03))
+
+                    // Syntax highlighted output
+                    ScrollView {
+                        Text(highlightJSON(viewModel.outputText))
+                            .font(.system(.body, design: .monospaced))
+                            .padding(8)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .background(Color(nsColor: .controlBackgroundColor))
+                    .padding(.horizontal, 24)
                 }
-                .background(Color(nsColor: .controlBackgroundColor))
+                .frame(minWidth: 200)
             }
-            .frame(minWidth: 200)
         }
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Picker("Tool", selection: $selectedTool) {
-                    ForEach(DeveloperTool.allCases) { tool in
-                        Text(tool.rawValue).tag(tool)
-                    }
-                }
-                .pickerStyle(.segmented)
-            }
-
             ToolbarItemGroup(placement: .secondaryAction) {
                 Button("Load Sample") {
                     viewModel.loadSample(for: selectedTool)
