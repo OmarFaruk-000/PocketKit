@@ -76,8 +76,9 @@ final class UnitConverterViewModel {
 
     var isBelowAbsoluteZero: Bool {
         guard selectedCategory == .temperature,
-              let value = sanitizeValue(fromValueString) else { return false }
-        let kelvin = UnitConversionService.shared.convert(value: value, from: fromUnit, to: currentUnits.first(where: { $0.name.contains("Kelvin") })!)
+              let value = sanitizeValue(fromValueString),
+              let kelvinUnit = currentUnits.first(where: { $0.name.contains("Kelvin") }) else { return false }
+        let kelvin = UnitConversionService.shared.convert(value: value, from: fromUnit, to: kelvinUnit)
         return kelvin < -1e-9
     }
 

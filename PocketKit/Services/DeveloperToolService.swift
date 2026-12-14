@@ -17,11 +17,12 @@ enum URLCodingMode: Sendable {
 }
 
 /// Structured JSON syntax error from the byte-stream engine.
-struct JSONSyntaxError: Error, CustomStringConvertible, Sendable {
+struct JSONSyntaxError: Error, LocalizedError, CustomStringConvertible, Sendable {
     let line: Int
     let column: Int
     let reason: String
     var description: String { "Invalid JSON at Line \(line), Column \(column): \(reason)" }
+    var errorDescription: String? { description }
 }
 
 final class DeveloperToolService: @unchecked Sendable {
@@ -176,7 +177,7 @@ final class DeveloperToolService: @unchecked Sendable {
         }
     }
 
-    private enum Mode { case validate, format, minify }
+    nonisolated private enum Mode: Sendable { case validate, format, minify }
 
     nonisolated private static func nextState(stack: [Bool]) -> Int {
         // 0=end, 1=objectNext, 2=arrayNext  (avoid nested enum-in-func isolation issues)
