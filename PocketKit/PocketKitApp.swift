@@ -10,7 +10,7 @@ import SwiftUI
 @main
 struct PocketKitApp: App {
     var body: some Scene {
-        WindowGroup {
+        WindowGroup(id: "main") {
             ContentView()
                 .frame(minWidth: 740, minHeight: 540)
         }
@@ -32,5 +32,10 @@ struct PocketKitApp: App {
         .windowToolbarStyle(.unified(showsTitle: false))
         .windowResizability(.contentMinSize)
         .defaultSize(width: 1120, height: 740)
+
+        MenuBarExtra("PocketKit", systemImage: "wrench.and.screwdriver") {
+            MenuBarQuickAccessView()
+        }
+        .menuBarExtraStyle(.window)
     }
 }
