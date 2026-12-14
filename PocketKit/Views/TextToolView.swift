@@ -47,7 +47,7 @@ struct TextToolView: View {
                         }
                         .frame(minWidth: 240, idealWidth: 350)
 
-                        pane(title: "OUTPUT", trailing: "") {
+                        pane(title: "OUTPUT", trailing: viewModel.isOutputStale ? "⚠️ STALE" : "") {
                             outputView
                         }
                         .frame(minWidth: 240)
@@ -416,6 +416,14 @@ struct TextToolView: View {
 
     private var outputView: some View {
         VStack(spacing: 0) {
+            if viewModel.isOutputStale {
+                Text("Output is stale. Format or Minify to update.")
+                    .font(.caption2)
+                    .foregroundColor(.white)
+                    .padding(4)
+                    .frame(maxWidth: .infinity)
+                    .background(Color.orange.opacity(0.8))
+            }
             if let banner = viewModel.outputPreviewBanner {
                 Text(banner)
                     .font(.caption2)

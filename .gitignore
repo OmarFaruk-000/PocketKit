@@ -1,8 +1,10 @@
 .DS_Store
 *.log
+build_log.txt
 build_test/
 .build/
 DerivedData/
 *.xcuserstate
 xcuserdata/
 .swiftpm/
+.claude/

@@ -91,7 +91,8 @@ final class DeveloperToolService: @unchecked Sendable {
             guard pos < bytes.count else { return }
             let b = bytes[pos]
             pos += 1
-            if b == 0x0A { line += 1; col = 1 } else { col += 1 }
+            if b == 0x0A { line += 1; col = 1 }
+            else if (b & 0xC0) != 0x80 { col += 1 } // Only increment on UTF-8 lead byte (not continuation bytes 10xxxxxx)
         }
         @inline(__always) func peek() -> UInt8? { pos < bytes.count ? bytes[pos] : nil }
         mutating func skipWS() {
@@ -402,15 +403,35 @@ final class DeveloperToolService: @unchecked Sendable {
     }
 
     nonisolated func decodeBase64(_ input: String) -> String? {
-        let cleaned = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let data = Data(base64Encoded: cleaned, options: .ignoreUnknownCharacters) else { return nil }
+        var cleaned = input.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // Handle URL-safe modifications
+        cleaned = cleaned.replacingOccurrences(of: "-", with: "+")
+        cleaned = cleaned.replacingOccurrences(of: "_", with: "/")
+
+        // Add padding if missing
+        let remainder = cleaned.count % 4
+        if remainder > 0 {
+            cleaned.append(String(repeating: "=", count: 4 - remainder))
+        }
+
+        // Strictly check for invalid characters: [A-Za-z0-9+/=]
+        let base64Charset = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=")
+        if !CharacterSet(charactersIn: cleaned).isSubset(of: base64Charset) {
+            return nil
+        }
+
+        guard let data = Data(base64Encoded: cleaned) else { return nil }
         return String(data: data, encoding: .utf8)
     }
 
     nonisolated func urlEncode(_ input: String, mode: URLCodingMode = .full) -> String? {
         switch mode {
         case .full:
-            return input.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed)
+            // For full URL mode, preserve # (fragment), ?, &, = as delimiters
+            var allowed = CharacterSet.urlQueryAllowed
+            allowed.insert("#") // Preserve fragment delimiter
+            return input.addingPercentEncoding(withAllowedCharacters: allowed)
         case .component:
             var allowed = CharacterSet.urlQueryAllowed
             allowed.remove(charactersIn: "&=+")

@@ -31,14 +31,14 @@ final class UnitConverterViewModel {
 
     var fromValueString: String = "1" {
         didSet {
-            if isUpdatingTarget { return }
+            if isUpdatingSource || isUpdatingTarget { return }
             convertFromSource()
         }
     }
 
     var toValueString: String = "" {
         didSet {
-            if isUpdatingSource { return }
+            if isUpdatingSource || isUpdatingTarget { return }
             convertFromTarget()
         }
     }
@@ -76,7 +76,7 @@ final class UnitConverterViewModel {
 
     var isBelowAbsoluteZero: Bool {
         guard selectedCategory == .temperature,
-              let value = Double(fromValueString.replacingOccurrences(of: ",", with: ".")) else { return false }
+              let value = sanitizeValue(fromValueString) else { return false }
         let kelvin = UnitConversionService.shared.convert(value: value, from: fromUnit, to: currentUnits.first(where: { $0.name.contains("Kelvin") })!)
         return kelvin < -1e-9
     }
@@ -90,9 +90,13 @@ final class UnitConverterViewModel {
         convertFromSource()
     }
 
+    private func sanitizeValue(_ string: String) -> Double? {
+        Double(string.replacingOccurrences(of: ",", with: ""))
+    }
+
     func convertFromSource() {
         updateAllConversions()
-        guard let value = Double(fromValueString.replacingOccurrences(of: ",", with: ".")) else {
+        guard let value = sanitizeValue(fromValueString) else {
             isUpdatingTarget = true; toValueString = ""; isUpdatingTarget = false
             return
         }
@@ -101,7 +105,7 @@ final class UnitConverterViewModel {
     }
 
     func convertFromTarget() {
-        guard let value = Double(toValueString.replacingOccurrences(of: ",", with: ".")) else {
+        guard let value = sanitizeValue(toValueString) else {
             isUpdatingSource = true; fromValueString = ""; isUpdatingSource = false
             return
         }
@@ -111,7 +115,7 @@ final class UnitConverterViewModel {
     }
 
     func updateAllConversions() {
-        guard let value = Double(fromValueString.replacingOccurrences(of: ",", with: ".")) else {
+        guard let value = sanitizeValue(fromValueString) else {
             allConversions = []
             return
         }
@@ -142,15 +146,17 @@ final class UnitConverterViewModel {
 
     func makeRecord() -> ConversionRecord? {
         guard !fromValueString.isEmpty, !toValueString.isEmpty else { return nil }
-        guard let value = Double(fromValueString.replacingOccurrences(of: ",", with: ".")),
+        guard let value = sanitizeValue(fromValueString),
               value.isFinite else { return nil }
         return ConversionRecord(category: selectedCategory.rawValue, fromValue: fromValueString, fromUnit: fromUnit.name, toValue: toValueString, toUnit: toUnit.name, timestamp: Date())
     }
 
     func loadFromHistory(_ record: ConversionRecord) {
         if let category = ConversionCategory(rawValue: record.category) { selectedCategory = category }
-        if let index = currentUnits.firstIndex(where: { $0.name == record.fromUnit }) { fromUnitIndex = index }
+        if let fromIndex = currentUnits.firstIndex(where: { $0.name == record.fromUnit }) { fromUnitIndex = fromIndex }
+        if let toIndex = currentUnits.firstIndex(where: { $0.name == record.toUnit }) { toUnitIndex = toIndex }
         fromValueString = record.fromValue
+        convertFromSource()
     }
 
     func toggleHistorySelection(_ id: UUID) {

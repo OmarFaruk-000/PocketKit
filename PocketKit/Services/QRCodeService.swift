@@ -170,8 +170,11 @@ final class QRCodeService {
         for y in 0..<height {
             for x in 0..<width {
                 let byteIndex = y * bytesPerRow + x * 4
-                let alpha = pixels?[byteIndex + 3] ?? 0
-                matrix[y][x] = alpha > 128
+                let r = pixels?[byteIndex] ?? 255
+                let g = pixels?[byteIndex + 1] ?? 255
+                let b = pixels?[byteIndex + 2] ?? 255
+                let luminance = 0.2126 * Double(r) + 0.7152 * Double(g) + 0.0722 * Double(b)
+                matrix[y][x] = luminance < 128
             }
         }
 

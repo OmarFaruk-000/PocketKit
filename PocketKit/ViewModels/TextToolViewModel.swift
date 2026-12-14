@@ -26,6 +26,10 @@ final class TextToolViewModel {
             } else {
                 isInputPreview = false
             }
+            // Stale Output Guard: mark output as stale when input changes after a prior transform
+            if !outputText.isEmpty && hasPerformedTransform {
+                isOutputStale = true
+            }
         }
     }
 
@@ -36,6 +40,10 @@ final class TextToolViewModel {
                 isLongLinePreview = true
             } else {
                 isLongLinePreview = false
+            }
+            // Clear stale flag when new output is generated
+            if !outputText.isEmpty {
+                isOutputStale = false
             }
         }
     }
@@ -138,6 +146,10 @@ final class TextToolViewModel {
     var alertMessage: String?
     var showAlert: Bool = false
     var showClearConfirmation: Bool = false
+
+    // Stale Output Guard
+    var isOutputStale: Bool = false
+    var hasPerformedTransform: Bool = false
 
     var validationStatus: (isValid: Bool, message: String, line: Int?, column: Int?) = (true, "", nil, nil)
     var isProcessing: Bool = false
@@ -386,6 +398,7 @@ final class TextToolViewModel {
             let service = self.service
             runDetached(label: "Formatted") { try service.formatJSON(input) }
         }
+        hasPerformedTransform = true
     }
 
     func minifyJSON() {
@@ -397,6 +410,7 @@ final class TextToolViewModel {
             let service = self.service
             runDetached(label: "Minified") { try service.minifyJSON(input) }
         }
+        hasPerformedTransform = true
     }
 
     private func applyValidation(input: String, isValid: Bool, message: String, line: Int?, column: Int?) {
@@ -496,6 +510,10 @@ final class TextToolViewModel {
     // MARK: - Base64 / URL (synchronous & cheap; Standard Mode inputs)
 
     func encodeBase64() {
+        if isLargeFileMode {
+            showError("Base64 Encode is not available in Large File Mode. Exit Large File Mode first.")
+            return
+        }
         if let result = service.encodeBase64(inputText) {
             outputText = result
         } else {
@@ -505,6 +523,10 @@ final class TextToolViewModel {
     }
 
     func decodeBase64() {
+        if isLargeFileMode {
+            showError("Base64 Decode is not available in Large File Mode. Exit Large File Mode first.")
+            return
+        }
         if let result = service.decodeBase64(inputText) {
             outputText = result
         } else {
@@ -535,6 +557,10 @@ final class TextToolViewModel {
     private var lastURLActionWasDecode = false
 
     func urlEncode() {
+        if isLargeFileMode {
+            showError("URL Encode is not available in Large File Mode. Exit Large File Mode first.")
+            return
+        }
         hasPerformedURLAction = true
         lastURLActionWasDecode = false
         if let result = service.urlEncode(inputText, mode: urlMode) {
@@ -546,6 +572,10 @@ final class TextToolViewModel {
     }
 
     func urlDecode() {
+        if isLargeFileMode {
+            showError("URL Decode is not available in Large File Mode. Exit Large File Mode first.")
+            return
+        }
         hasPerformedURLAction = true
         lastURLActionWasDecode = true
         if let result = service.urlDecode(inputText) {
@@ -1052,6 +1082,16 @@ final class TextToolViewModel {
     }
 
     func exportPanel() {
+        if isOutputStale {
+            let alert = NSAlert()
+            alert.messageText = "Stale Output"
+            alert.informativeText = "The input has been modified since the last transformation. Exporting will save the current output, which may not match the input. Continue?"
+            alert.alertStyle = .warning
+            alert.addButton(withTitle: "Export")
+            alert.addButton(withTitle: "Cancel")
+            if alert.runModal() == .alertSecondButtonReturn { return }
+        }
+
         let panel = NSSavePanel()
         panel.title = "Save JSON"
         panel.prompt = "Save"
