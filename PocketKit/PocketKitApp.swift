@@ -16,6 +16,17 @@ struct PocketKitApp: App {
         }
         .commands {
             SidebarCommands()
+            CommandMenu("Tools") {
+                Button("QR Code Studio") {
+                    NotificationCenter.default.post(name: Notification.Name("NavigateToTool"), object: nil, userInfo: ["tool": ToolSection.qrCode])
+                }.keyboardShortcut("1", modifiers: .command)
+                Button("Smart Unit Converter") {
+                    NotificationCenter.default.post(name: Notification.Name("NavigateToTool"), object: nil, userInfo: ["tool": ToolSection.unitConverter])
+                }.keyboardShortcut("2", modifiers: .command)
+                Button("Developer Tools") {
+                    NotificationCenter.default.post(name: Notification.Name("NavigateToTool"), object: nil, userInfo: ["tool": ToolSection.textTools])
+                }.keyboardShortcut("3", modifiers: .command)
+            }
         }
         .windowStyle(.titleBar)
         .windowToolbarStyle(.unified(showsTitle: false))
