@@ -390,19 +390,28 @@ struct TextToolView: View {
                     pendingSelectionRange: viewModel.pendingSelectionUTF16
                 )
             } else {
-                if viewModel.isInputPreview {
-                    Text("Showing 50 KB preview of \(viewModel.inputText.utf8.count) bytes single-line minified JSON • Full input preserved")
+                if viewModel.isInputPreview && !viewModel.isEditingFullInput {
+                    HStack(alignment: .center) {
+                        Text("Showing 50 KB read-only preview of \(viewModel.inputText.utf8.count) bytes • Full input preserved for Format/Minify")
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+                        Spacer(minLength: 8)
+                        Button("Edit Full Text") {
+                            viewModel.isEditingFullInput = true
+                        }
+                        .buttonStyle(.link)
                         .font(.caption2)
-                        .foregroundColor(.secondary)
-                        .padding(4)
-                        .frame(maxWidth: .infinity)
-                        .background(Color.secondary.opacity(0.1))
+                    }
+                    .padding(4)
+                    .background(Color.secondary.opacity(0.1))
                 }
                 LineNumberedJSONEditor(
                     text: Binding(
                         get: { viewModel.inputPreviewText },
                         set: { viewModel.inputText = $0 }
                     ),
+                    isEditable: !viewModel.isInputPreview || viewModel.isEditingFullInput,
                     pendingSelectionToken: viewModel.pendingSelectionToken,
                     pendingSelectionRange: viewModel.pendingSelectionUTF16
                 )

@@ -373,23 +373,23 @@ private struct DynamicInputCard: View {
                 .padding(.horizontal, 18)
 
             case .wifi:
-                VStack(spacing: 8) {
+                VStack(spacing: 10) {
                     TextField("Network Name (SSID)", text: $viewModel.wifiSSID)
                         .accessibilityLabel("WiFi network name")
                     SecureField("Password", text: $viewModel.wifiPassword)
                         .accessibilityLabel("WiFi password")
                     Picker("Security", selection: $viewModel.wifiEncryption) {
-                        ForEach(QRType.wifi.encryptionOptions, id: \.self) { Text($0).tag($0) }
+                        ForEach(QRType.wifi.encryptionOptions, id: \.self) { option in
+                            Text(option).tag(option)
+                        }
                     }
+                    .pickerStyle(.menu)
                     .accessibilityLabel("WiFi encryption type")
                     Toggle("Hidden Network", isOn: $viewModel.wifiIsHidden)
                         .accessibilityLabel("Hidden network")
+                        .padding(.bottom, 12)
                 }
                 .textFieldStyle(.roundedBorder)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6)
-                        .strokeBorder(adaptiveBorderColor, lineWidth: 1)
-                )
                 .padding(.horizontal, 18)
 
             case .vcard:

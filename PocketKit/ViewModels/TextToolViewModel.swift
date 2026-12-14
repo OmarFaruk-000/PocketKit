@@ -45,6 +45,9 @@ final class TextToolViewModel {
             if !outputText.isEmpty {
                 isOutputStale = false
             }
+            if outputText.isEmpty {
+                isOutputStale = false
+            }
         }
     }
 
@@ -62,14 +65,24 @@ final class TextToolViewModel {
     ///   bounded preview (see `inputPreviewText` / `isInputPreview`).
     var isInputPreview: Bool = false
 
+    /// Explicit user override: load the full single-line payload into the
+    /// editor for direct editing. Preview-only mode clears this.
+    var isEditingFullInput: Bool = false
+
     /// Preview text for OUTPUT: full text when not previewing, else
     /// bounded 50,000-char prefix. Copy/Export must always use the
     /// complete `outputText`, never this preview.
     var inputPreviewText: String {
-        if isInputPreview {
+        if isInputPreview && !isEditingFullInput {
             return String(inputText.prefix(50_000))
         }
         return inputText
+    }
+
+    var inputPreviewBanner: String? {
+        guard isInputPreview && !isEditingFullInput else { return nil }
+        let totalBytes = inputText.utf8.count
+        return "Showing 50 KB read-only preview of \(totalBytes) bytes • Full input preserved for Format/Minify"
     }
 
     var outputPreviewText: String {
@@ -148,8 +161,16 @@ final class TextToolViewModel {
     var showClearConfirmation: Bool = false
 
     // Stale Output Guard
-    var isOutputStale: Bool = false
+    private var _isOutputStale: Bool = false
+    var isOutputStale: Bool {
+        get { _isOutputStale && !outputText.isEmpty && !inputText.isEmpty }
+        set { _isOutputStale = newValue }
+    }
     var hasPerformedTransform: Bool = false
+    /// Snapshot of the input that produced the current output — cleared
+    /// together with the stale flag so a cleared state can never read
+    /// as stale on a later edit.
+    var lastProcessedInput: String? = nil
 
     var validationStatus: (isValid: Bool, message: String, line: Int?, column: Int?) = (true, "", nil, nil)
     var isProcessing: Bool = false
@@ -323,6 +344,11 @@ final class TextToolViewModel {
         processingLabel = nil
         lastElapsedMs = nil
         lastOutputByteCount = nil
+        isOutputStale = false
+        hasPerformedTransform = false
+        lastProcessedInput = nil
+        isInputPreview = false
+        isEditingFullInput = false
     }
 
     func showError(_ message: String) {

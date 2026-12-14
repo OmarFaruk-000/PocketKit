@@ -110,10 +110,29 @@ final class QRCodeStudioTests: XCTestCase {
         XCTAssertEqual(lines.first, "BEGIN:VCARD")
         XCTAssertEqual(lines.last, "END:VCARD")
         XCTAssertTrue(lines.contains("VERSION:3.0"))
+        XCTAssertTrue(lines.contains("N:Doe;John;;;"))
         XCTAssertTrue(lines.contains("FN:John Doe"))
         XCTAssertTrue(lines.contains("TEL:+1-555-0100"))
         XCTAssertTrue(lines.contains("EMAIL:john@example.com"))
         XCTAssertTrue(lines.contains("URL:https://example.com"))
+    }
+
+    func testVCardStructuredNameSingleAndMultiWord() {
+        XCTAssertEqual(QRCodeService.structuredNameLine(forFullName: "Doe"), "N:;Doe;;;")
+        XCTAssertEqual(QRCodeService.structuredNameLine(forFullName: "John Doe"), "N:Doe;John;;;")
+        XCTAssertEqual(QRCodeService.structuredNameLine(forFullName: "Mary Jane Watson"), "N:Watson;Mary Jane;;;")
+
+        let vm = QRCodeViewModel()
+        vm.selectedType = .vcard
+        vm.contactName = "Mary Jane Watson"
+        XCTAssertTrue(vm.payload.contains("N:Watson;Mary Jane;;;"))
+        XCTAssertTrue(vm.payload.contains("FN:Mary Jane Watson"))
+    }
+
+    func testWiFiEncryptionDefaultIsMenuVisibleOption() {
+        let vm = QRCodeViewModel()
+        XCTAssertEqual(vm.wifiEncryption, "WPA/WPA2")
+        XCTAssertTrue(QRType.wifi.encryptionOptions.contains(vm.wifiEncryption))
     }
 
     func testVCardEscaping() {

@@ -27,7 +27,7 @@ final class QRCodeViewModel {
     var wifiPassword: String = "" {
         didSet { generateQRCode() }
     }
-    var wifiEncryption: String = "WPA" {
+    var wifiEncryption: String = "WPA/WPA2" {
         didSet { generateQRCode() }
     }
     var wifiIsHidden: Bool = false {
@@ -171,7 +171,10 @@ final class QRCodeViewModel {
             let website = contactWebsite.trimmingCharacters(in: .whitespacesAndNewlines)
             let address = contactAddress.trimmingCharacters(in: .whitespacesAndNewlines)
 
-            if !name.isEmpty { lines.append("FN:\(QRCodeService.escapeVCardString(name))") }
+            if !name.isEmpty {
+                lines.append("\(QRCodeService.structuredNameLine(forFullName: name))")
+                lines.append("FN:\(QRCodeService.escapeVCardString(name))")
+            }
             if !org.isEmpty { lines.append("ORG:\(QRCodeService.escapeVCardString(org))") }
             if !title.isEmpty { lines.append("TITLE:\(QRCodeService.escapeVCardString(title))") }
             if !phone.isEmpty { lines.append("TEL:\(QRCodeService.escapeVCardString(phone))") }
@@ -328,7 +331,7 @@ final class QRCodeViewModel {
         case .wifi:
             wifiSSID = "MyWiFi"
             wifiPassword = "password123"
-            wifiEncryption = "WPA"
+            wifiEncryption = "WPA/WPA2"
             wifiIsHidden = false
         case .vcard:
             contactName = "John Doe"

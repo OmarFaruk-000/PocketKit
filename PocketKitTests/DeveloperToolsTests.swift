@@ -266,4 +266,58 @@ final class DeveloperToolsTests: XCTestCase {
         let encoded = service.urlEncode(input, mode: .full)!
         XCTAssertEqual(service.urlDecode(encoded), input)
     }
+
+    // MARK: - Regression: single-line preview & clear()/stale state
+
+    @MainActor
+    func testLargeSingleLineInputPreservesFullByteCount() {
+        let viewModel = TextToolViewModel()
+        let largeInput = "{" + String(repeating: "\"a\":1,", count: 20_000) + "\"z\":0}"
+        XCTAssertGreaterThan(largeInput.utf8.count, 50_000)
+        viewModel.inputText = largeInput
+
+        XCTAssertTrue(viewModel.isInputPreview)
+        XCTAssertEqual(viewModel.inputText.utf8.count, largeInput.utf8.count)
+        XCTAssertEqual(viewModel.inputPreviewText.utf8.count, 50_000)
+        XCTAssertEqual(viewModel.effectiveInputByteCount, largeInput.utf8.count)
+        XCTAssertEqual(viewModel.inputPreviewBanner,
+                       "Showing 50 KB read-only preview of \(largeInput.utf8.count) bytes • Full input preserved for Format/Minify")
+    }
+
+    @MainActor
+    func testClearResetsStaleOutputCompletely() {
+        let viewModel = TextToolViewModel()
+        viewModel.inputText = #"{"a":1}"#
+        viewModel.outputText = #"{"a": 1}"#
+        viewModel.hasPerformedTransform = true
+        // Simulate stale state
+        viewModel.lastProcessedInput = viewModel.inputText
+        viewModel.inputText = #"{"a":2}"#
+        viewModel.isOutputStale = true
+
+        XCTAssertTrue(viewModel.isOutputStale)
+
+        viewModel.clear()
+
+        XCTAssertFalse(viewModel.isOutputStale)
+        XCTAssertTrue(viewModel.inputText.isEmpty)
+        XCTAssertTrue(viewModel.outputText.isEmpty)
+        XCTAssertFalse(viewModel.hasPerformedTransform)
+        XCTAssertNil(viewModel.lastElapsedMs)
+        XCTAssertNil(viewModel.lastOutputByteCount)
+        XCTAssertTrue(viewModel.validationStatus.isValid)
+        XCTAssertEqual(viewModel.validationStatus.message, "Ready")
+    }
+
+    @MainActor
+    func testOutputStaleIsFalseWhenOutputOrInputIsEmpty() {
+        let viewModel = TextToolViewModel()
+        viewModel.isOutputStale = true
+        XCTAssertFalse(viewModel.isOutputStale, "stale requires both input and output to be non-empty")
+
+        viewModel.inputText = #"{"a":1}"#
+        viewModel.outputText = ""
+        viewModel.isOutputStale = true
+        XCTAssertFalse(viewModel.isOutputStale)
+    }
 }

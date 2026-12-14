@@ -18,6 +18,7 @@ extension TextToolViewModel {
         validationTask?.cancel()
 
         let inputSnapshot = inputText
+        lastProcessedInput = inputSnapshot
 
         let service = self.service
         let labelCopy = label
@@ -37,6 +38,7 @@ extension TextToolViewModel {
                     self.outputText = result
                     self.lastElapsedMs = Int(elapsed * 1000)
                     self.lastOutputByteCount = result.utf8.count
+                    self.lastProcessedInput = inputSnapshot
                     self.validationStatus = (true, "\(labelCopy) in \(Int(elapsed * 1000)) ms", nil, nil)
                     self.isProcessing = false
                     self.processingLabel = nil

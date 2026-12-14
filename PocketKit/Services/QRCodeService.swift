@@ -315,4 +315,23 @@ extension QRCodeService {
         if hasLogo || level == .high { return 1250 }
         return 2200
     }
+
+    /// RFC 2426 §3.1.1 `N` structured name: `N:Family;Given;Additional;Prefix;Suffix`.
+    /// A single word is treated as given name (`N:;Word;;;`); two or more words
+    /// split first name(s) as given and last word as family.
+    static func structuredNameLine(forFullName fullName: String) -> String {
+        let words = fullName.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        let family: String
+        let given: String
+        if words.count <= 1 {
+            family = ""
+            given = words.first ?? ""
+        } else {
+            family = words.last ?? ""
+            given = words.dropLast().joined(separator: " ")
+        }
+        let familyEscaped = escapeVCardString(family)
+        let givenEscaped = escapeVCardString(given)
+        return "N:\(familyEscaped);\(givenEscaped);;;"
+    }
 }

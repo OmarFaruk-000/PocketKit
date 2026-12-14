@@ -6,6 +6,7 @@ import AppKit
 /// horizontal-scrolling mode for ultra-long unbroken lines.
 struct LineNumberedJSONEditor: NSViewRepresentable {
     @Binding var text: String
+    var isEditable: Bool = true
     /// When true, only the visible viewport slice is tokenized/colored.
     var highlightJSON: Bool = true
     /// Step 4 jump/selection: applied only when the token changes.
@@ -42,7 +43,7 @@ struct LineNumberedJSONEditor: NSViewRepresentable {
         textView.isAutomaticDataDetectionEnabled = false
         textView.isAutomaticLinkDetectionEnabled = false
         textView.textContainerInset = NSSize(width: 8, height: 12)
-        textView.isEditable = true
+        textView.isEditable = isEditable
         textView.layoutManager?.allowsNonContiguousLayout = true
         textView.delegate = context.coordinator
         textView.isVerticallyResizable = true
@@ -90,6 +91,11 @@ struct LineNumberedJSONEditor: NSViewRepresentable {
         } else {
             needsUpdate = textView.string != text
         }
+        // Read-only when parent says so. Callers pass isEditable=false
+        // for the truncated single-line preview; the editor also never
+        // propagates an edit back to the binding while read-only.
+        textView.isEditable = isEditable
+
         if needsUpdate {
             // Fix: Clear string first before geometry changes for huge payloads
             let isVeryLarge = text.utf8.count >= 500_000
@@ -425,6 +431,7 @@ struct LineNumberedJSONEditor: NSViewRepresentable {
         func textDidChange(_ notification: Notification) {
             guard !isProgrammaticUpdate else { return }
             if let textView = notification.object as? NSTextView {
+                guard textView.isEditable else { return }
                 documentRevision += 1
                 let text = textView.string
                 parent.text = text
