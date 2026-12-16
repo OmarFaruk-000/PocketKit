@@ -112,7 +112,7 @@ struct ReadOnlyCodeOutputView: NSViewRepresentable {
         weak var scrollView: NSScrollView?
         weak var textView: NSTextView?
         var highlightEnabled: Bool = true
-        private var scrollObserver: NSObjectProtocol?
+        nonisolated(unsafe) private var scrollObserver: NSObjectProtocol?
 
         private var lastHighlightedRange: NSRange = NSRange(location: NSNotFound, length: 0)
         private var isLongLineMode = false
@@ -135,7 +135,9 @@ struct ReadOnlyCodeOutputView: NSViewRepresentable {
                 object: scrollView.contentView,
                 queue: .main
             ) { [weak self] _ in
-                self?.handleBoundsChange()
+                MainActor.assumeIsolated {
+                    self?.handleBoundsChange()
+                }
             }
         }
 

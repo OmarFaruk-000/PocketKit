@@ -12,7 +12,7 @@ import AppKit
 extension TextToolViewModel {
     // MARK: - Output pipeline (off-main-thread, <25 MB unchanged)
 
-    func runDetached(label: String, _ produce: @escaping () throws -> String) {
+    func runDetached(label: String, _ produce: @escaping @Sendable () throws -> String) {
         jsonGeneration += 1
         let generation = jsonGeneration
         validationTask?.cancel()
@@ -77,7 +77,7 @@ extension TextToolViewModel {
     /// buffer via the byte entry points — no duplicate `String` of the
     /// full input is materialized. Result lands in `outputText` (full,
     /// untruncated; the 50 KB preview guard still applies to display).
-    func runDetachedLarge(label: String, produce: @escaping (Data) throws -> String) {
+    func runDetachedLarge(label: String, produce: @escaping @Sendable (Data) throws -> String) {
         guard let buffer = largeFileBuffer else { return }
         jsonGeneration += 1
         let generation = jsonGeneration

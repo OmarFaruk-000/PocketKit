@@ -15,6 +15,9 @@ struct PocketKitApp: App {
                 .frame(minWidth: 740, minHeight: 540)
         }
         .commands {
+            CommandGroup(replacing: .appInfo) {
+                AboutPocketKitCommandButton()
+            }
             SidebarCommands()
             CommandMenu("Tools") {
                 Button("QR Code Studio") {
@@ -32,6 +35,17 @@ struct PocketKitApp: App {
         .windowToolbarStyle(.unified(showsTitle: false))
         .windowResizability(.contentMinSize)
         .defaultSize(width: 1120, height: 740)
+
+        // Single-instance About window (a `Window` scene never duplicates).
+        Window("About PocketKit", id: AboutPocketKitView.windowID) {
+            AboutPocketKitView()
+        }
+        .windowStyle(.hiddenTitleBar)
+        .windowResizability(.contentSize)
+        .defaultPosition(UnitPoint(x: 0.5, y: 0.30))
+        .windowBackgroundDragBehavior(.enabled)
+        .restorationBehavior(.disabled)
+        .commandsRemoved()
 
         MenuBarExtra("PocketKit", systemImage: "wrench.and.screwdriver") {
             MenuBarQuickAccessView()

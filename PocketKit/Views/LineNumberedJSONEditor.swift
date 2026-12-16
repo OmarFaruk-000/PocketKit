@@ -164,8 +164,8 @@ struct LineNumberedJSONEditor: NSViewRepresentable {
             didSet { gutterView?.coordinator = self }
         }
         var highlightEnabled: Bool = true
-        private var boundsObserver: NSObjectProtocol?
-        private var textObserver: NSObjectProtocol?
+        nonisolated(unsafe) private var boundsObserver: NSObjectProtocol?
+        nonisolated(unsafe) private var textObserver: NSObjectProtocol?
 
         /// Character (UTF-16) offsets where each logical line starts.
         /// `lineStarts[0] == 0`; every `\n` appends the following index.
@@ -197,7 +197,9 @@ struct LineNumberedJSONEditor: NSViewRepresentable {
                 object: scrollView.contentView,
                 queue: .main
             ) { [weak self] _ in
-                self?.handleBoundsChange()
+                MainActor.assumeIsolated {
+                    self?.handleBoundsChange()
+                }
             }
         }
 
@@ -476,8 +478,8 @@ class LineNumberGutterView: NSView {
         borderLayer?.frame = NSRect(x: bounds.width - 1, y: 0, width: 1, height: bounds.height)
     }
 
-    private var boundsObserver: NSObjectProtocol?
-    private var textObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var boundsObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var textObserver: NSObjectProtocol?
 
     init(textView: NSTextView) {
         self.textView = textView
@@ -495,13 +497,21 @@ class LineNumberGutterView: NSView {
             forName: NSView.boundsDidChangeNotification,
             object: textView.enclosingScrollView?.contentView,
             queue: .main
-        ) { [weak self] _ in self?.needsDisplay = true }
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.needsDisplay = true
+            }
+        }
 
         textObserver = NotificationCenter.default.addObserver(
             forName: NSText.didChangeNotification,
             object: textView,
             queue: .main
-        ) { [weak self] _ in self?.needsDisplay = true }
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.needsDisplay = true
+            }
+        }
     }
 
     deinit {
