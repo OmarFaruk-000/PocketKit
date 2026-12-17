@@ -1,0 +1,535 @@
+//
+//  QRCodeService+SVG.swift
+//  PocketKit
+//
+//  Vector SVG generation (shapes, gradients, center marks, XML escaping,
+//  caption <text>) and Apple Vision QR scan verification, moved verbatim
+//  from QRCodeService.swift (behavior unchanged).
+//
+
+import SwiftUI
+import AppKit
+import Vision
+
+extension QRCodeService {
+    // MARK: - Unified SVG Renderer
+
+    func generateSVG(
+        matrix: [[Bool]],
+        foregroundColor: Color,
+        backgroundColor: Color,
+        dimension: CGFloat,
+        margin: CGFloat,
+        centerMark: ResolvedCenterMark?,
+        captionLayout: CaptionLayout?,
+        style: QRStyleOptions
+    ) -> String {
+        let moduleCount = matrix.count
+        let totalModules = CGFloat(moduleCount) + margin * 2
+        guard totalModules > 0 else { return "" }
+
+        let moduleSize = dimension / totalModules
+        let totalHeight = dimension + (captionLayout?.bandHeight ?? 0)
+
+        let fgColor = NSColor(foregroundColor).usingColorSpace(.sRGB) ?? .black
+        let bgColor = NSColor(backgroundColor).usingColorSpace(.sRGB) ?? .white
+        let gradientEndColor = NSColor(style.gradientEndColor).usingColorSpace(.sRGB) ?? fgColor
+
+        let fgHex = hexString(for: fgColor)
+        let bgHex = hexString(for: bgColor)
+        let gradientEndHex = hexString(for: gradientEndColor)
+        let bgOpacityAttr = bgColor.alphaComponent < 0.999 ? " fill-opacity=\"\(svgNum(bgColor.alphaComponent))\"" : ""
+
+        let bounds = qrBounds(in: matrix)
+        let qrRect = qrSymbolRect(
+            moduleCount: moduleCount,
+            bounds: bounds,
+            margin: margin,
+            moduleSize: moduleSize
+        )
+
+        let centerLayout: CenterMarkLayout? = centerMark.map {
+            centerMarkLayout(
+                in: qrRect,
+                moduleSize: moduleSize,
+                backingShape: style.centerBackingShape,
+                scale: style.centerScale,
+                isSymbol: $0.isSymbol
+            )
+        }
+        let centerMarkBase64: String? = centerMark.flatMap {
+            let encoded = cgImageToBase64($0.cgImage)
+            return encoded.isEmpty ? nil : encoded
+        }
+        let hasValidCenterMark = centerMarkBase64 != nil && centerLayout != nil
+        let moduleClearanceRect: CGRect? = if hasValidCenterMark, let centerLayout, centerLayout.backingShape == .none {
+            centerLayout.clearanceRect
+        } else {
+            nil
+        }
+        let needsCutoutMask: Bool = if hasValidCenterMark, let centerLayout, style.isTransparentBackground {
+            centerLayout.backingShape != .none
+        } else {
+            false
+        }
+        let clipCornerRadius: CGFloat? = (hasValidCenterMark ? centerLayout.flatMap(centerContentClipCornerRadius(for:)) : nil)
+
+        var svg = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <svg width="\(dimension)" height="\(totalHeight)" viewBox="0 0 \(dimension) \(totalHeight)" xmlns="http://www.w3.org/2000/svg">
+
+        """
+
+        // Emit <defs> for gradient, transparent-BG badge cutout mask, and custom-image clip path
+        let needsDefs = style.useGradient || needsCutoutMask || clipCornerRadius != nil
+        if needsDefs {
+            svg += "  <defs>\n"
+
+            if style.useGradient {
+                let (startPoint, endPoint) = gradientEndpoints(for: style.gradientDirection, in: qrRect)
+                let startOpacityAttr = fgColor.alphaComponent < 0.999 ? " stop-opacity=\"\(svgNum(fgColor.alphaComponent))\"" : ""
+                let endOpacityAttr = gradientEndColor.alphaComponent < 0.999 ? " stop-opacity=\"\(svgNum(gradientEndColor.alphaComponent))\"" : ""
+                svg += """
+                    <linearGradient id="qr-fg-gradient" gradientUnits="userSpaceOnUse" x1="\(svgNum(startPoint.x))" y1="\(svgNum(startPoint.y))" x2="\(svgNum(endPoint.x))" y2="\(svgNum(endPoint.y))">
+                      <stop offset="0%" stop-color="\(fgHex)"\(startOpacityAttr)/>
+                      <stop offset="100%" stop-color="\(gradientEndHex)"\(endOpacityAttr)/>
+                    </linearGradient>
+
+                """
+            }
+
+            if needsCutoutMask, let layout = centerLayout {
+                svg += "    <mask id=\"qr-logo-cutout\">\n"
+                svg += "      <rect width=\"\(dimension)\" height=\"\(dimension)\" fill=\"#FFFFFF\"/>\n"
+                switch layout.backingShape {
+                case .circle:
+                    svg += "      <circle cx=\"\(svgNum(layout.badgeRect.midX))\" cy=\"\(svgNum(layout.badgeRect.midY))\" r=\"\(svgNum(layout.badgeRect.width / 2))\" fill=\"#000000\"/>\n"
+                case .roundedSquare:
+                    svg += "      <rect x=\"\(svgNum(layout.badgeRect.origin.x))\" y=\"\(svgNum(layout.badgeRect.origin.y))\" width=\"\(svgNum(layout.badgeRect.width))\" height=\"\(svgNum(layout.badgeRect.height))\" rx=\"\(svgNum(layout.cornerRadius))\" fill=\"#000000\"/>\n"
+                case .none:
+                    break
+                }
+                svg += "    </mask>\n"
+            }
+
+            if let clipCornerRadius, let layout = centerLayout {
+                svg += """
+                    <clipPath id="qr-logo-clip">
+                      <rect x="\(svgNum(layout.contentRect.origin.x))" y="\(svgNum(layout.contentRect.origin.y))" width="\(svgNum(layout.contentRect.width))" height="\(svgNum(layout.contentRect.height))" rx="\(svgNum(clipCornerRadius))"/>
+                    </clipPath>
+
+                """
+            }
+
+            svg += "  </defs>\n"
+        }
+
+        // Background rect omitted when transparent background is enabled
+        if !style.isTransparentBackground {
+            svg += "  <rect width=\"\(dimension)\" height=\"\(totalHeight)\" fill=\"\(bgHex)\"\(bgOpacityAttr)/>\n"
+        }
+
+        // Build unified SVG path matching CoreGraphics geometry 1:1
+        var pathData = ""
+
+        // 1. Finder Patterns (3 standard 7x7 corners)
+        for origin in finderOrigins(in: bounds) {
+            appendSVGFinderPattern(
+                to: &pathData,
+                originCol: origin.col,
+                originRow: origin.row,
+                margin: margin,
+                moduleSize: moduleSize,
+                eyeStyle: style.finderEyeStyle
+            )
+        }
+
+        // 2. Data Modules (excluding finder pattern regions and `.none` center clearance)
+        let sharpSeamBleed = moduleSize * 0.02
+        for row in 0..<moduleCount {
+            for col in 0..<moduleCount {
+                guard shouldDrawDataModule(
+                    col: col,
+                    row: row,
+                    matrix: matrix,
+                    bounds: bounds,
+                    margin: margin,
+                    moduleSize: moduleSize,
+                    clearanceRect: moduleClearanceRect
+                ) else {
+                    continue
+                }
+
+                let px = (margin + CGFloat(col)) * moduleSize
+                let py = (margin + CGFloat(row)) * moduleSize
+
+                switch style.moduleStyle {
+                case .sharp:
+                    let hasRightNeighbor = (col + 1 < moduleCount)
+                        && shouldDrawDataModule(
+                            col: col + 1,
+                            row: row,
+                            matrix: matrix,
+                            bounds: bounds,
+                            margin: margin,
+                            moduleSize: moduleSize,
+                            clearanceRect: moduleClearanceRect
+                        )
+                    let hasBottomNeighbor = (row + 1 < moduleCount)
+                        && shouldDrawDataModule(
+                            col: col,
+                            row: row + 1,
+                            matrix: matrix,
+                            bounds: bounds,
+                            margin: margin,
+                            moduleSize: moduleSize,
+                            clearanceRect: moduleClearanceRect
+                        )
+                    let w = moduleSize + (hasRightNeighbor ? sharpSeamBleed : 0)
+                    let h = moduleSize + (hasBottomNeighbor ? sharpSeamBleed : 0)
+                    appendSVGRect(to: &pathData, x: px, y: py, width: w, height: h, clockwise: true)
+
+                case .rounded:
+                    appendSVGRoundedRect(
+                        to: &pathData,
+                        x: px,
+                        y: py,
+                        width: moduleSize,
+                        height: moduleSize,
+                        radius: moduleSize * 0.34,
+                        clockwise: true
+                    )
+
+                case .dots:
+                    appendSVGCircle(
+                        to: &pathData,
+                        cx: px + 0.5 * moduleSize,
+                        cy: py + 0.5 * moduleSize,
+                        radius: moduleSize * (Self.dotModuleDiameterFraction / 2),
+                        clockwise: true
+                    )
+                }
+            }
+        }
+
+        let fillValue = style.useGradient ? "url(#qr-fg-gradient)" : fgHex
+        let fillOpacityAttr = (!style.useGradient && fgColor.alphaComponent < 0.999)
+            ? " fill-opacity=\"\(svgNum(fgColor.alphaComponent))\""
+            : ""
+        let maskAttr = needsCutoutMask
+            ? " mask=\"url(#qr-logo-cutout)\""
+            : ""
+
+        if let qrOffsetY = captionLayout?.qrOffsetY, qrOffsetY > 0 {
+            svg += "  <g transform=\"translate(0, \(svgNum(qrOffsetY)))\">\n"
+        } else {
+            svg += "  <g>\n"
+        }
+        svg += "    <path d=\"\(pathData)\" fill=\"\(fillValue)\"\(fillOpacityAttr)\(maskAttr)/>\n"
+
+        // Center mark (SF Symbol or custom image) — same geometry & backing as PNG
+        if let base64 = centerMarkBase64, let layout = centerLayout {
+            if !style.isTransparentBackground {
+                switch layout.backingShape {
+                case .circle:
+                    svg += "    <circle cx=\"\(svgNum(layout.badgeRect.midX))\" cy=\"\(svgNum(layout.badgeRect.midY))\" r=\"\(svgNum(layout.badgeRect.width / 2))\" fill=\"\(bgHex)\"\(bgOpacityAttr)/>\n"
+                case .roundedSquare:
+                    svg += "    <rect x=\"\(svgNum(layout.badgeRect.origin.x))\" y=\"\(svgNum(layout.badgeRect.origin.y))\" width=\"\(svgNum(layout.badgeRect.width))\" height=\"\(svgNum(layout.badgeRect.height))\" rx=\"\(svgNum(layout.cornerRadius))\" fill=\"\(bgHex)\"\(bgOpacityAttr)/>\n"
+                case .none:
+                    break
+                }
+            }
+
+            let clipAttr = clipCornerRadius != nil ? " clip-path=\"url(#qr-logo-clip)\"" : ""
+            svg += "    <image href=\"data:image/png;base64,\(base64)\" x=\"\(svgNum(layout.contentRect.origin.x))\" y=\"\(svgNum(layout.contentRect.origin.y))\" width=\"\(svgNum(layout.contentRect.width))\" height=\"\(svgNum(layout.contentRect.height))\" preserveAspectRatio=\"xMidYMid meet\"\(clipAttr)/>\n"
+        }
+
+        svg += "  </g>\n"
+
+        if let captionLayout {
+            let escapedText = Self.escapeXMLString(captionLayout.text)
+            let captionOpacityAttr = fgColor.alphaComponent < 0.999
+                ? " fill-opacity=\"\(svgNum(fgColor.alphaComponent))\""
+                : ""
+            svg += "  <text x=\"\(svgNum(dimension / 2))\" y=\"\(svgNum(captionLayout.textCenterY))\" text-anchor=\"middle\" dominant-baseline=\"central\" fill=\"\(fgHex)\"\(captionOpacityAttr) font-family='\(captionLayout.fontStyle.svgFontFamily)' font-size=\"\(svgNum(captionLayout.fittedFontSize))\" font-weight=\"\(captionLayout.weight.svgFontWeight)\">\(escapedText)</text>\n"
+        }
+
+        svg += "</svg>"
+
+        return svg
+    }
+
+    private func appendSVGFinderPattern(
+        to pathData: inout String,
+        originCol: Int,
+        originRow: Int,
+        margin: CGFloat,
+        moduleSize: CGFloat,
+        eyeStyle: QRFinderEyeStyle
+    ) {
+        let baseX = (margin + CGFloat(originCol)) * moduleSize
+        let baseY = (margin + CGFloat(originRow)) * moduleSize
+
+        switch eyeStyle {
+        case .square:
+            appendSVGRect(to: &pathData, x: baseX, y: baseY, width: 7 * moduleSize, height: 7 * moduleSize, clockwise: true)
+            appendSVGRect(to: &pathData, x: baseX + moduleSize, y: baseY + moduleSize, width: 5 * moduleSize, height: 5 * moduleSize, clockwise: false)
+            appendSVGRect(to: &pathData, x: baseX + 2 * moduleSize, y: baseY + 2 * moduleSize, width: 3 * moduleSize, height: 3 * moduleSize, clockwise: true)
+
+        case .soft:
+            appendSVGRoundedRect(to: &pathData, x: baseX, y: baseY, width: 7 * moduleSize, height: 7 * moduleSize, radius: 1.8 * moduleSize, clockwise: true)
+            appendSVGRoundedRect(to: &pathData, x: baseX + moduleSize, y: baseY + moduleSize, width: 5 * moduleSize, height: 5 * moduleSize, radius: 0.8 * moduleSize, clockwise: false)
+            appendSVGRoundedRect(to: &pathData, x: baseX + 2 * moduleSize, y: baseY + 2 * moduleSize, width: 3 * moduleSize, height: 3 * moduleSize, radius: 0.85 * moduleSize, clockwise: true)
+
+        case .circle:
+            let cx = baseX + 3.5 * moduleSize
+            let cy = baseY + 3.5 * moduleSize
+            let outerRadius = Self.circleFinderOuterRadiusModules * moduleSize
+            let innerRadius = (Self.circleFinderOuterRadiusModules - Self.circleFinderRingWidthModules) * moduleSize
+            let pupilRadius = (Self.circleFinderPupilDiameterModules / 2) * moduleSize
+            appendSVGCircle(to: &pathData, cx: cx, cy: cy, radius: outerRadius, clockwise: true)
+            appendSVGCircle(to: &pathData, cx: cx, cy: cy, radius: innerRadius, clockwise: false)
+            appendSVGCircle(to: &pathData, cx: cx, cy: cy, radius: pupilRadius, clockwise: true)
+        }
+    }
+
+    private func appendSVGRect(
+        to pathData: inout String,
+        x: CGFloat,
+        y: CGFloat,
+        width: CGFloat,
+        height: CGFloat,
+        clockwise: Bool
+    ) {
+        let xs = svgNum(x)
+        let ys = svgNum(y)
+        let ws = svgNum(width)
+        let hs = svgNum(height)
+        if clockwise {
+            pathData += "M\(xs),\(ys)h\(ws)v\(hs)h-\(ws)z "
+        } else {
+            pathData += "M\(xs),\(ys)v\(hs)h\(ws)v-\(hs)z "
+        }
+    }
+
+    private func appendSVGRoundedRect(
+        to pathData: inout String,
+        x: CGFloat,
+        y: CGFloat,
+        width: CGFloat,
+        height: CGFloat,
+        radius: CGFloat,
+        clockwise: Bool
+    ) {
+        let r = min(radius, min(width, height) / 2)
+        guard r > 0.001 else {
+            appendSVGRect(to: &pathData, x: x, y: y, width: width, height: height, clockwise: clockwise)
+            return
+        }
+
+        let rs = svgNum(r)
+        let x0 = svgNum(x)
+        let x1 = svgNum(x + r)
+        let x2 = svgNum(x + width - r)
+        let x3 = svgNum(x + width)
+        let y0 = svgNum(y)
+        let y1 = svgNum(y + r)
+        let y2 = svgNum(y + height - r)
+        let y3 = svgNum(y + height)
+
+        if clockwise {
+            pathData += "M\(x1),\(y0)H\(x2)A\(rs),\(rs) 0 0 1 \(x3),\(y1)V\(y2)A\(rs),\(rs) 0 0 1 \(x2),\(y3)H\(x1)A\(rs),\(rs) 0 0 1 \(x0),\(y2)V\(y1)A\(rs),\(rs) 0 0 1 \(x1),\(y0)z "
+        } else {
+            pathData += "M\(x0),\(y1)V\(y2)A\(rs),\(rs) 0 0 0 \(x1),\(y3)H\(x2)A\(rs),\(rs) 0 0 0 \(x3),\(y2)V\(y1)A\(rs),\(rs) 0 0 0 \(x2),\(y0)H\(x1)A\(rs),\(rs) 0 0 0 \(x0),\(y1)z "
+        }
+    }
+
+    private func appendSVGCircle(
+        to pathData: inout String,
+        cx: CGFloat,
+        cy: CGFloat,
+        radius: CGFloat,
+        clockwise: Bool
+    ) {
+        let sweep = clockwise ? 1 : 0
+        let rs = svgNum(radius)
+        let ds = svgNum(radius * 2)
+        let startX = svgNum(cx - radius)
+        let cyStr = svgNum(cy)
+        pathData += "M\(startX),\(cyStr)a\(rs),\(rs) 0 1 \(sweep) \(ds),0a\(rs),\(rs) 0 1 \(sweep) -\(ds),0z "
+    }
+
+    private func svgNum(_ value: CGFloat) -> String {
+        let rounded = (value * 100).rounded() / 100
+        if rounded == 0 {
+            return "0"
+        }
+        if rounded.truncatingRemainder(dividingBy: 1) == 0 {
+            return String(Int(rounded))
+        }
+        var str = String(format: "%.2f", rounded)
+        while str.last == "0" {
+            str.removeLast()
+        }
+        if str.last == "." {
+            str.removeLast()
+        }
+        return str
+    }
+
+    private func hexString(for color: NSColor) -> String {
+        let r = min(255, max(0, Int((color.redComponent * 255).rounded())))
+        let g = min(255, max(0, Int((color.greenComponent * 255).rounded())))
+        let b = min(255, max(0, Int((color.blueComponent * 255).rounded())))
+        return String(format: "#%02X%02X%02X", r, g, b)
+    }
+
+    private func cgImageToBase64(_ cgImage: CGImage) -> String {
+        let bitmap = NSBitmapImageRep(cgImage: cgImage)
+        guard let pngData = bitmap.representation(using: .png, properties: [:]) else {
+            return ""
+        }
+        return pngData.base64EncodedString()
+    }
+
+    /// XML 1.0 character entity escaping for SVG `<text>` content.
+    /// Order matters — ampersand first.
+    static func escapeXMLString(_ string: String) -> String {
+        string
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
+            .replacingOccurrences(of: "'", with: "&apos;")
+    }
+
+    // MARK: - Apple Vision QR Scan Verification
+
+    /// Thread-safe, `Sendable`-compliant barcode verification using Apple Vision.
+    /// Decodes the rendered `CGImage` with `.qr` symbology and checks that the decoded
+    /// string matches `expectedPayload`.
+    ///
+    /// When `isTransparentBackground` is `true`, composites the image onto a temporary
+    /// high-contrast test backdrop (white for dark foreground, black for light foreground)
+    /// strictly inside verification so geometry and center mark integrity are still validated.
+    nonisolated static func verifyQRCode(
+        cgImage: CGImage,
+        expectedPayload: String,
+        isTransparentBackground: Bool = false,
+        isDarkForeground: Bool = true
+    ) -> QRScanVerificationResult {
+        guard !expectedPayload.isEmpty else {
+            return QRScanVerificationResult(
+                isDecodable: false,
+                decodedPayload: nil,
+                matchesExpectedPayload: false
+            )
+        }
+
+        let imageToScan: CGImage
+        if isTransparentBackground {
+            guard let composited = compositedImage(cgImage, onWhiteBackdrop: isDarkForeground) else {
+                return QRScanVerificationResult(
+                    isDecodable: false,
+                    decodedPayload: nil,
+                    matchesExpectedPayload: false
+                )
+            }
+            imageToScan = composited
+        } else {
+            imageToScan = cgImage
+        }
+
+        let request = VNDetectBarcodesRequest()
+        request.symbologies = [.qr]
+
+        let handler = VNImageRequestHandler(cgImage: imageToScan, options: [:])
+        do {
+            try handler.perform([request])
+        } catch {
+            return QRScanVerificationResult(
+                isDecodable: false,
+                decodedPayload: nil,
+                matchesExpectedPayload: false
+            )
+        }
+
+        guard let observations = request.results, !observations.isEmpty else {
+            return QRScanVerificationResult(
+                isDecodable: false,
+                decodedPayload: nil,
+                matchesExpectedPayload: false
+            )
+        }
+
+        var firstDecodedPayload: String?
+        for observation in observations {
+            guard observation.symbology == .qr,
+                  let decoded = observation.payloadStringValue else {
+                continue
+            }
+            if decoded == expectedPayload {
+                return QRScanVerificationResult(
+                    isDecodable: true,
+                    decodedPayload: decoded,
+                    matchesExpectedPayload: true
+                )
+            }
+            if firstDecodedPayload == nil {
+                firstDecodedPayload = decoded
+            }
+        }
+
+        return QRScanVerificationResult(
+            isDecodable: firstDecodedPayload != nil,
+            decodedPayload: firstDecodedPayload,
+            matchesExpectedPayload: false
+        )
+    }
+
+    nonisolated func verifyQRCode(
+        cgImage: CGImage,
+        expectedPayload: String,
+        isTransparentBackground: Bool = false,
+        isDarkForeground: Bool = true
+    ) -> QRScanVerificationResult {
+        Self.verifyQRCode(
+            cgImage: cgImage,
+            expectedPayload: expectedPayload,
+            isTransparentBackground: isTransparentBackground,
+            isDarkForeground: isDarkForeground
+        )
+    }
+
+    private nonisolated static func compositedImage(
+        _ cgImage: CGImage,
+        onWhiteBackdrop: Bool
+    ) -> CGImage? {
+        let width = cgImage.width
+        let height = cgImage.height
+        guard width > 0, height > 0 else { return nil }
+
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return nil
+        }
+
+        let rect = CGRect(x: 0, y: 0, width: width, height: height)
+        if onWhiteBackdrop {
+            ctx.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+        } else {
+            ctx.setFillColor(red: 0, green: 0, blue: 0, alpha: 1)
+        }
+        ctx.fill(rect)
+        ctx.draw(cgImage, in: rect)
+        return ctx.makeImage()
+    }
+}

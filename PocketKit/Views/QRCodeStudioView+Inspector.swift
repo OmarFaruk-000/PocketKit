@@ -1,0 +1,720 @@
+//
+//  QRCodeStudioView+Inspector.swift
+//  PocketKit
+//
+//  Right Column Tabbed Studio Inspector (Style, Center, Caption tabs and
+//  their helper subviews/controls), moved verbatim from QRCodeStudioView.swift
+//  (behavior unchanged).
+//
+
+import SwiftUI
+
+extension QRCodeStudioView {
+    // MARK: - Studio Inspector Card (Compact Tabbed Panel)
+
+    struct StudioInspectorCard: View {
+        @Bindable var viewModel: QRCodeViewModel
+        @Binding var selectedTab: InspectorTab
+        let isCompactHeight: Bool
+
+        @Environment(\.colorScheme) var colorScheme
+
+        private var adaptiveBorderColor: Color {
+            colorScheme == .light ? Color.black.opacity(0.24) : Color.white.opacity(0.20)
+        }
+
+        private var adaptiveCardBackground: Color {
+            colorScheme == .light ? Color(nsColor: .controlBackgroundColor) : Color.white.opacity(0.05)
+        }
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: isCompactHeight ? 10 : 12) {
+                // Inspector Header + Native Liquid Glass Tab Switcher
+                HStack(alignment: .center, spacing: 8) {
+                    Text("Studio Inspector")
+                        .font(.headline)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+
+                    Spacer(minLength: 4)
+
+                    LiquidGlassSegmentedControl(
+                        selection: $selectedTab,
+                        items: InspectorTab.allCases,
+                        controlSize: .regular,
+                        label: { $0.rawValue }
+                    )
+                    .fixedSize(horizontal: true, vertical: false)
+                    .accessibilityLabel("Studio Inspector Tab")
+                }
+
+                Divider()
+
+                // Tab Body
+                switch selectedTab {
+                case .style:
+                    styleTabContent
+                case .center:
+                    centerTabContent
+                case .caption:
+                    captionTabContent
+                }
+            }
+            .padding(isCompactHeight ? 12 : 14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(adaptiveCardBackground)
+            .cornerRadius(12)
+            .overlay(
+                RoundedRectangle(cornerRadius: 12)
+                    .strokeBorder(adaptiveBorderColor, lineWidth: 1)
+            )
+        }
+
+        private var styleTabContent: some View {
+            VStack(alignment: .leading, spacing: isCompactHeight ? 10 : 12) {
+                // Foreground / Swap / Background Controls
+                HStack(spacing: 6) {
+                    ColorPicker("Foreground", selection: $viewModel.foregroundColor)
+                        .lineLimit(1)
+                        .accessibilityLabel("QR code foreground color")
+
+                    Spacer(minLength: 4)
+
+                    Button("Swap") {
+                        viewModel.swapColors()
+                    }
+                    .controlSize(.small)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(viewModel.isTransparentBackground)
+                    .accessibilityLabel("Swap foreground and background colors")
+
+                    Spacer(minLength: 4)
+
+                    ColorPicker("Background", selection: $viewModel.backgroundColor)
+                        .lineLimit(1)
+                        .disabled(viewModel.isTransparentBackground)
+                        .opacity(viewModel.isTransparentBackground ? 0.45 : 1.0)
+                        .help(viewModel.isTransparentBackground ? "Disabled while Transparent Background is enabled" : "")
+                        .accessibilityLabel("QR code background color")
+                }
+
+                // 4 Color Presets (Compact 2x2 Grid)
+                LazyVGrid(
+                    columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)],
+                    spacing: 6
+                ) {
+                    ForEach(QRPreset.presets) { preset in
+                        Button {
+                            viewModel.foregroundColor = preset.foreground
+                            viewModel.backgroundColor = preset.background
+                        } label: {
+                            HStack(spacing: 8) {
+                                RoundedRectangle(cornerRadius: 4)
+                                    .fill(preset.foreground)
+                                    .frame(width: 14, height: 14)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 4)
+                                            .strokeBorder(adaptiveBorderColor, lineWidth: 0.75)
+                                    )
+
+                                Text(preset.name)
+                                    .font(.caption)
+                                    .lineLimit(1)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 6)
+                            .background(adaptiveCardBackground)
+                            .cornerRadius(6)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6)
+                                    .strokeBorder(adaptiveBorderColor, lineWidth: 1)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Apply \(preset.name) color preset")
+                    }
+                }
+
+                // Compact Surface & Gradient Toggles
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 14) {
+                        transparentBackgroundToggle
+                        Spacer(minLength: 4)
+                        foregroundGradientToggle
+                    }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        transparentBackgroundToggle
+                        foregroundGradientToggle
+                    }
+                }
+
+                // Conditional Gradient Controls (only shown when Foreground Gradient is ON)
+                if viewModel.useGradient {
+                    HStack(spacing: 10) {
+                        ColorPicker("End Color", selection: $viewModel.gradientEndColor)
+                            .lineLimit(1)
+                            .accessibilityLabel("Gradient end color")
+
+                        Spacer(minLength: 6)
+
+                        HStack(spacing: 6) {
+                            Text("Direction")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                                .lineLimit(1)
+
+                            Picker("Direction", selection: $viewModel.gradientDirection) {
+                                ForEach(QRGradientDirection.allCases) { direction in
+                                    Text(direction.label).tag(direction)
+                                }
+                            }
+                            .pickerStyle(.menu)
+                            .labelsHidden()
+                            .controlSize(.small)
+                            .frame(width: 98)
+                            .accessibilityLabel("Gradient direction")
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .background(Color(nsColor: .controlBackgroundColor))
+                    .cornerRadius(6)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6)
+                            .strokeBorder(adaptiveBorderColor.opacity(0.65), lineWidth: 1)
+                    )
+                }
+
+                // Compact 2-Column Shape Selectors (Modules & Eyes)
+                ViewThatFits(in: .horizontal) {
+                    shapeSelectorsRow(layout: .tabsRegular)
+                    shapeSelectorsRow(layout: .tabsSmall)
+                    shapeSelectorsRow(layout: .menu)
+                }
+
+                // Quiet Zone (Margin) & Error Correction (Compact 2-Column Row)
+                HStack(alignment: .top, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Quiet Zone (Margin): \(viewModel.margin, specifier: "%.0f")")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+
+                        Slider(value: $viewModel.margin, in: 0...8, step: 1)
+                            .controlSize(.small)
+                            .accessibilityLabel("Quiet zone margin")
+                            .accessibilityValue("\(viewModel.margin, specifier: "%.0f") modules")
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Error Correction")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+
+                        Picker("", selection: $viewModel.correctionLevel) {
+                            ForEach(QRCorrectionLevel.allCases) { Text($0.label).tag($0) }
+                        }
+                        .labelsHidden()
+                        .controlSize(.small)
+                        .disabled(viewModel.isErrorCorrectionLocked)
+                        .help(viewModel.isErrorCorrectionLocked ? "Auto-boosted to High (30%) while center mark is active" : "")
+                        .accessibilityLabel("Error correction level")
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }
+
+        private var transparentBackgroundToggle: some View {
+            Toggle("Transparent Background", isOn: $viewModel.isTransparentBackground)
+                .toggleStyle(.checkbox)
+                .controlSize(.small)
+                .font(.caption)
+                .fixedSize(horizontal: true, vertical: false)
+                .accessibilityLabel("Transparent background")
+        }
+
+        private var foregroundGradientToggle: some View {
+            Toggle("Foreground Gradient", isOn: $viewModel.useGradient)
+                .toggleStyle(.checkbox)
+                .controlSize(.small)
+                .font(.caption)
+                .fixedSize(horizontal: true, vertical: false)
+                .accessibilityLabel("Foreground gradient")
+        }
+
+        private enum ShapeSelectorLayout {
+            case tabsRegular
+            case tabsSmall
+            case menu
+        }
+
+        @ViewBuilder
+        private func shapeSelectorsRow(layout: ShapeSelectorLayout) -> some View {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Modules")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+
+                    switch layout {
+                    case .tabsRegular:
+                        LiquidGlassSegmentedControl(
+                            selection: $viewModel.moduleStyle,
+                            items: QRModuleStyle.allCases,
+                            controlSize: .regular,
+                            label: { $0.label }
+                        )
+                        .fixedSize(horizontal: true, vertical: false)
+                        .accessibilityLabel("Module style")
+
+                    case .tabsSmall:
+                        LiquidGlassSegmentedControl(
+                            selection: $viewModel.moduleStyle,
+                            items: QRModuleStyle.allCases,
+                            controlSize: .small,
+                            label: { $0.label }
+                        )
+                        .fixedSize(horizontal: true, vertical: false)
+                        .accessibilityLabel("Module style")
+
+                    case .menu:
+                        Picker("Modules", selection: $viewModel.moduleStyle) {
+                            ForEach(QRModuleStyle.allCases) { style in
+                                Text(style.label).tag(style)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .labelsHidden()
+                        .controlSize(.small)
+                        .accessibilityLabel("Module style")
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Eyes")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+
+                    switch layout {
+                    case .tabsRegular:
+                        LiquidGlassSegmentedControl(
+                            selection: $viewModel.finderEyeStyle,
+                            items: QRFinderEyeStyle.allCases,
+                            controlSize: .regular,
+                            label: { $0.label }
+                        )
+                        .fixedSize(horizontal: true, vertical: false)
+                        .accessibilityLabel("Finder eye style")
+
+                    case .tabsSmall:
+                        LiquidGlassSegmentedControl(
+                            selection: $viewModel.finderEyeStyle,
+                            items: QRFinderEyeStyle.allCases,
+                            controlSize: .small,
+                            label: { $0.label }
+                        )
+                        .fixedSize(horizontal: true, vertical: false)
+                        .accessibilityLabel("Finder eye style")
+
+                    case .menu:
+                        Picker("Eyes", selection: $viewModel.finderEyeStyle) {
+                            ForEach(QRFinderEyeStyle.allCases) { style in
+                                Text(style.label).tag(style)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .labelsHidden()
+                        .controlSize(.small)
+                        .accessibilityLabel("Finder eye style")
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+
+        // MARK: - Center Tab Content (SF Symbols, Custom Image, Backing, Scale, Auto-Boost)
+
+        private var centerTabContent: some View {
+            VStack(alignment: .leading, spacing: isCompactHeight ? 9 : 11) {
+                // Top Center Mark Type Selector: None | Symbol | Image
+                LiquidGlassSegmentedControl(
+                    selection: $viewModel.centerMarkType,
+                    items: QRCenterMarkType.allCases,
+                    controlSize: .regular,
+                    label: { $0.label }
+                )
+                .accessibilityLabel("Center mark type")
+
+                switch viewModel.centerMarkType {
+                case .none:
+                    Text("Add a native SF Symbol or custom image emblem to the center of this QR code.")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                case .symbol:
+                    centerSymbolGrid
+                    Divider()
+                    centerMarkOptionsSection
+
+                case .image:
+                    centerImagePickerSection
+                    Divider()
+                    centerMarkOptionsSection
+                }
+            }
+        }
+
+        private var centerSymbolGrid: some View {
+            let columns = Array(repeating: GridItem(.flexible(), spacing: 6), count: 6)
+
+            return LazyVGrid(columns: columns, spacing: 6) {
+                ForEach(QRCenterSymbolPreset.allCases) { preset in
+                    let isSelected = viewModel.centerSymbolPreset == preset
+                    Button {
+                        viewModel.centerSymbolPreset = preset
+                    } label: {
+                        VStack(spacing: 3) {
+                            Image(systemName: preset.symbolName)
+                                .font(.system(size: 14, weight: .semibold))
+                                .frame(height: 16)
+
+                            Text(preset.label)
+                                .font(.system(size: 9.5, weight: isSelected ? .semibold : .regular))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 5)
+                        .padding(.horizontal, 2)
+                        .background(isSelected ? Color.accentColor.opacity(0.16) : adaptiveCardBackground)
+                        .foregroundColor(isSelected ? .accentColor : .primary)
+                        .cornerRadius(7)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 7)
+                                .strokeBorder(
+                                    isSelected ? Color.accentColor : adaptiveBorderColor,
+                                    lineWidth: isSelected ? 1.25 : 1
+                                )
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .help(preset.label)
+                    .accessibilityLabel("\(preset.label) symbol")
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                }
+            }
+        }
+
+        @ViewBuilder
+        private var centerImagePickerSection: some View {
+            if let logoImage = viewModel.logoImage {
+                HStack(alignment: .center, spacing: 12) {
+                    Image(nsImage: logoImage)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 44, height: 44)
+                        .padding(4)
+                        .background(Color(nsColor: .textBackgroundColor))
+                        .cornerRadius(8)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8)
+                                .strokeBorder(adaptiveBorderColor, lineWidth: 1)
+                        )
+                        .accessibilityLabel("Selected logo preview")
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 6) {
+                            Text("Logo")
+                                .font(.subheadline.weight(.medium))
+                            Text("Selected")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+
+                        HStack(spacing: 8) {
+                            Button("Choose Logo...") { viewModel.selectLogo() }
+                                .controlSize(.small)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .accessibilityLabel("Change logo image")
+
+                            Button("Remove") { viewModel.removeLogo() }
+                                .controlSize(.small)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .accessibilityLabel("Remove logo")
+                        }
+                    }
+
+                    Spacer(minLength: 0)
+                }
+            } else {
+                HStack(alignment: .center, spacing: 12) {
+                    Image(systemName: "photo.badge.plus")
+                        .font(.system(size: 18))
+                        .foregroundColor(.secondary)
+                        .frame(width: 44, height: 44)
+                        .background(Color(nsColor: .textBackgroundColor))
+                        .cornerRadius(8)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8)
+                                .strokeBorder(adaptiveBorderColor, lineWidth: 1)
+                        )
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Logo")
+                            .font(.subheadline.weight(.medium))
+                        Text("Add a PNG or JPEG center emblem")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                    }
+
+                    Spacer(minLength: 8)
+
+                    Button("Choose Logo...") { viewModel.selectLogo() }
+                        .controlSize(.small)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .accessibilityLabel("Choose logo image")
+                }
+            }
+        }
+
+        private var centerMarkOptionsSection: some View {
+            let scalePercentage = Int((viewModel.centerScale * 100).rounded())
+
+            return VStack(alignment: .leading, spacing: isCompactHeight ? 8 : 10) {
+                // Backing Shape Selector: None | Circle | Rounded
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .center, spacing: 10) {
+                        Text("Backing")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+
+                        Spacer(minLength: 4)
+
+                        backingShapeControl
+                    }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Backing")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+
+                        backingShapeControl
+                    }
+                }
+
+                // Safe Size Slider (12% to 26%)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("Size")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+
+                        Spacer()
+
+                        Text("\(scalePercentage)%")
+                            .font(.system(size: 11, weight: .medium, design: .monospaced))
+                            .foregroundColor(.secondary)
+                    }
+
+                    Slider(
+                        value: $viewModel.centerScale,
+                        in: QRStyleOptions.centerScaleRange,
+                        step: 0.01
+                    )
+                    .controlSize(.small)
+                    .accessibilityLabel("Center mark size")
+                    .accessibilityValue("\(scalePercentage) percent")
+                }
+
+                // Auto-Boost Error Correction Toggle + Status Caption
+                VStack(alignment: .leading, spacing: 3) {
+                    Toggle("Auto-Boost EC (High 30%)", isOn: $viewModel.autoBoostErrorCorrectionForCenterMark)
+                        .toggleStyle(.checkbox)
+                        .controlSize(.small)
+                        .font(.caption)
+                        .accessibilityLabel("Auto-boost error correction to high")
+
+                    Text(autoBoostStatusCaption)
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+
+        private var backingShapeControl: some View {
+            LiquidGlassSegmentedControl(
+                selection: $viewModel.centerBackingShape,
+                items: QRCenterBackingShape.allCases,
+                controlSize: .regular,
+                label: { $0.label }
+            )
+            .fixedSize(horizontal: true, vertical: false)
+            .accessibilityLabel("Center mark backing shape")
+        }
+
+        private var autoBoostStatusCaption: String {
+            if viewModel.autoBoostErrorCorrectionForCenterMark {
+                if viewModel.isErrorCorrectionLocked {
+                    return "Error Correction locked to High (30%) for reliable scanning."
+                } else {
+                    return "Automatically boosts Error Correction to High (30%) once an image is selected."
+                }
+            } else {
+                return "Manual Error Correction active (\(viewModel.correctionLevel.label))."
+            }
+        }
+
+        // MARK: - Caption Tab Content (Label Text, Position, Typeface, Weight, Size)
+
+        private var captionTabContent: some View {
+            let isCaptionActive = viewModel.hasActiveCaption
+            let captionPointSize = Int((viewModel.outputDimension * viewModel.captionSize).rounded())
+            let isAtCharacterLimit = viewModel.captionText.count >= QRCodeViewModel.maxCaptionLength
+
+            return VStack(alignment: .leading, spacing: isCompactHeight ? 9 : 11) {
+                // Label Text Input + Character Counter + Inline Clear Button
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("Label Text")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+
+                        Spacer()
+
+                        Text("\(viewModel.captionText.count)/\(QRCodeViewModel.maxCaptionLength)")
+                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                            .foregroundColor(isAtCharacterLimit ? .orange : .secondary)
+                    }
+
+                    HStack(spacing: 6) {
+                        TextField("Optional label (e.g., Scan to Connect)", text: $viewModel.captionText)
+                            .textFieldStyle(.roundedBorder)
+                            .controlSize(.regular)
+                            .accessibilityLabel("QR code caption text")
+
+                        if !viewModel.captionText.isEmpty {
+                            Button("Clear") {
+                                viewModel.clearCaption()
+                            }
+                            .controlSize(.small)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .accessibilityLabel("Clear caption text")
+                        }
+                    }
+                }
+
+                Divider()
+
+                // Caption Formatting Controls (softly dimmed when caption text is empty)
+                VStack(alignment: .leading, spacing: isCompactHeight ? 9 : 11) {
+                    // Position: Bottom | Top
+                    HStack(alignment: .center, spacing: 10) {
+                        Text("Position")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+
+                        Spacer(minLength: 4)
+
+                        LiquidGlassSegmentedControl(
+                            selection: $viewModel.captionPosition,
+                            items: QRCaptionPosition.allCases,
+                            controlSize: .regular,
+                            label: { $0.label }
+                        )
+                        .fixedSize(horizontal: true, vertical: false)
+                        .accessibilityLabel("Caption position")
+                    }
+
+                    // Typeface & Weight (Clean 2-Column Picker Row)
+                    HStack(alignment: .top, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Font")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                                .lineLimit(1)
+
+                            Picker("Font", selection: $viewModel.captionFontStyle) {
+                                ForEach(QRCaptionFontStyle.allCases) { style in
+                                    Text(style.label).tag(style)
+                                }
+                            }
+                            .pickerStyle(.menu)
+                            .labelsHidden()
+                            .controlSize(.small)
+                            .accessibilityLabel("Caption font style")
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Weight")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                                .lineLimit(1)
+
+                            Picker("Weight", selection: $viewModel.captionWeight) {
+                                ForEach(QRCaptionWeight.allCases) { weight in
+                                    Text(weight.label).tag(weight)
+                                }
+                            }
+                            .pickerStyle(.menu)
+                            .labelsHidden()
+                            .controlSize(.small)
+                            .accessibilityLabel("Caption font weight")
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+
+                    // Proportional Size Slider (Small to Large)
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text("Size")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+
+                            Spacer()
+
+                            Text("\(captionPointSize) pt")
+                                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                                .foregroundColor(.secondary)
+                        }
+
+                        HStack(spacing: 8) {
+                            Text("Small")
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
+
+                            Slider(
+                                value: $viewModel.captionSize,
+                                in: QRStyleOptions.captionSizeRange
+                            )
+                            .controlSize(.small)
+                            .accessibilityLabel("Caption size")
+                            .accessibilityValue("\(captionPointSize) points")
+
+                            Text("Large")
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                }
+                .disabled(!isCaptionActive)
+                .opacity(isCaptionActive ? 1.0 : 0.45)
+            }
+        }
+    }
+}
