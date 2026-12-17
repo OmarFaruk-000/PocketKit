@@ -18,12 +18,22 @@ enum QRScanVerificationState: Equatable, Sendable {
 
 @Observable
 final class QRCodeViewModel {
+    static let maxCaptionLength: Int = QRStyleOptions.maxCaptionLength
+
     private struct CenterMarkConfiguration {
         var type: QRCenterMarkType = .none
         var symbolPreset: QRCenterSymbolPreset
         var customImage: NSImage? = nil
         var backingShape: QRCenterBackingShape = .roundedSquare
         var scale: Double = QRStyleOptions.defaultCenterScale
+    }
+
+    private struct CaptionConfiguration {
+        var text: String = ""
+        var position: QRCaptionPosition = .bottom
+        var fontStyle: QRCaptionFontStyle = .sfPro
+        var weight: QRCaptionWeight = .semibold
+        var size: Double = QRStyleOptions.defaultCaptionSize
     }
 
     var selectedType: QRType = .urlText {
@@ -192,6 +202,90 @@ final class QRCodeViewModel {
         didSet { generateQRCode() }
     }
 
+    // MARK: - Step 4 Per-Mode Caption State
+
+    /// Per-mode isolated caption configuration so each QR mode (`URL / Text`,
+    /// `Wi-Fi`, `Contact`) independently remembers its own label text, position,
+    /// typeface, weight, and proportional size.
+    private var captionByMode: [QRType: CaptionConfiguration] = [:]
+
+    private func captionConfig(for mode: QRType) -> CaptionConfiguration {
+        captionByMode[mode] ?? CaptionConfiguration()
+    }
+
+    var captionText: String {
+        get { captionConfig(for: selectedType).text }
+        set {
+            let singleLine = newValue
+                .replacingOccurrences(of: "\r\n", with: " ")
+                .replacingOccurrences(of: "\n", with: " ")
+                .replacingOccurrences(of: "\r", with: " ")
+            let limited = String(singleLine.prefix(Self.maxCaptionLength))
+            var config = captionConfig(for: selectedType)
+            let changed = config.text != limited
+            guard changed || newValue != limited else { return }
+            config.text = limited
+            captionByMode[selectedType] = config
+            if changed {
+                generateQRCode()
+            }
+        }
+    }
+
+    var captionPosition: QRCaptionPosition {
+        get { captionConfig(for: selectedType).position }
+        set {
+            var config = captionConfig(for: selectedType)
+            guard config.position != newValue else { return }
+            config.position = newValue
+            captionByMode[selectedType] = config
+            generateQRCode()
+        }
+    }
+
+    var captionFontStyle: QRCaptionFontStyle {
+        get { captionConfig(for: selectedType).fontStyle }
+        set {
+            var config = captionConfig(for: selectedType)
+            guard config.fontStyle != newValue else { return }
+            config.fontStyle = newValue
+            captionByMode[selectedType] = config
+            generateQRCode()
+        }
+    }
+
+    var captionWeight: QRCaptionWeight {
+        get { captionConfig(for: selectedType).weight }
+        set {
+            var config = captionConfig(for: selectedType)
+            guard config.weight != newValue else { return }
+            config.weight = newValue
+            captionByMode[selectedType] = config
+            generateQRCode()
+        }
+    }
+
+    var captionSize: Double {
+        get { captionConfig(for: selectedType).size }
+        set {
+            let clamped = QRStyleOptions.clampedCaptionSize(newValue)
+            var config = captionConfig(for: selectedType)
+            guard config.size != clamped else { return }
+            config.size = clamped
+            captionByMode[selectedType] = config
+            generateQRCode()
+        }
+    }
+
+    /// True when the active mode has a non-empty caption after trimming whitespace.
+    var hasActiveCaption: Bool {
+        !captionText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    func clearCaption() {
+        captionText = ""
+    }
+
     var styleOptions: QRStyleOptions {
         QRStyleOptions(
             moduleStyle: moduleStyle,
@@ -202,7 +296,12 @@ final class QRCodeViewModel {
             gradientDirection: gradientDirection,
             centerBackingShape: centerBackingShape,
             centerScale: centerScale,
-            centerSymbolName: activeCenterSymbolName
+            centerSymbolName: activeCenterSymbolName,
+            captionText: captionText,
+            captionPosition: captionPosition,
+            captionFontStyle: captionFontStyle,
+            captionWeight: captionWeight,
+            captionSize: captionSize
         )
     }
 

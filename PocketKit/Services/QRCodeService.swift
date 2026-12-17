@@ -8,6 +8,7 @@
 import SwiftUI
 import CoreImage
 import CoreImage.CIFilterBuiltins
+import CoreText
 import AppKit
 import Vision
 
@@ -90,6 +91,11 @@ final class QRCodeService {
         let matrix = getQRMatrix(outputCIImage: outputCIImage)
         guard !matrix.isEmpty else { return (nil, nil, nil) }
 
+        let captionLayout = computeCaptionLayout(
+            for: style,
+            qrDimension: CGFloat(pixelDimension)
+        )
+
         guard let finalCGImage = renderCGImage(
             matrix: matrix,
             foregroundColor: foregroundColor,
@@ -98,12 +104,14 @@ final class QRCodeService {
             pixelDimension: pixelDimension,
             margin: margin,
             centerMark: centerMark,
+            captionLayout: captionLayout,
             style: style
         ) else {
             return (nil, nil, nil)
         }
 
-        let finalImage = NSImage(cgImage: finalCGImage, size: NSSize(width: dimension, height: dimension))
+        let outputHeight = dimension + (captionLayout?.bandHeight ?? 0)
+        let finalImage = NSImage(cgImage: finalCGImage, size: NSSize(width: dimension, height: outputHeight))
         let rep = NSBitmapImageRep(cgImage: finalCGImage)
         let pngData = rep.representation(using: .png, properties: [:])
 
@@ -114,6 +122,7 @@ final class QRCodeService {
             dimension: dimension,
             margin: margin,
             centerMark: centerMark,
+            captionLayout: captionLayout,
             style: style
         )
 
@@ -215,6 +224,167 @@ final class QRCodeService {
         return ctx.makeImage()
     }
 
+    // MARK: - Caption Layout & CoreText Rendering (Shared 1:1 by PNG & SVG)
+
+    private struct CaptionLayout {
+        let text: String
+        let position: QRCaptionPosition
+        let fontStyle: QRCaptionFontStyle
+        let weight: QRCaptionWeight
+        let requestedFontSize: CGFloat
+        let fittedFontSize: CGFloat
+        let pixelBandHeight: Int
+        let textCenterY: CGFloat
+        let qrOffsetY: CGFloat
+        let font: NSFont
+
+        var bandHeight: CGFloat { CGFloat(pixelBandHeight) }
+    }
+
+    private func computeCaptionLayout(
+        for style: QRStyleOptions,
+        qrDimension: CGFloat
+    ) -> CaptionLayout? {
+        let trimmedText = style.trimmedCaptionText
+        guard !trimmedText.isEmpty, qrDimension > 0 else { return nil }
+
+        let clampedSize = CGFloat(QRStyleOptions.clampedCaptionSize(style.captionSize))
+        let requestedFontSize = max(8, qrDimension * clampedSize)
+        let horizontalInset = qrDimension * 0.06
+        let maxTextWidth = max(1, qrDimension - horizontalInset * 2)
+
+        var fittedFontSize = requestedFontSize
+        var font = resolveCaptionFont(
+            fontStyle: style.captionFontStyle,
+            weight: style.captionWeight,
+            pointSize: fittedFontSize
+        )
+
+        let initialWidth = measureSingleLineWidth(trimmedText, font: font)
+        if initialWidth > maxTextWidth, initialWidth > 0 {
+            fittedFontSize = max(8, requestedFontSize * (maxTextWidth / initialWidth))
+            font = resolveCaptionFont(
+                fontStyle: style.captionFontStyle,
+                weight: style.captionWeight,
+                pointSize: fittedFontSize
+            )
+            // Refinement pass handles non-linear optical sizing (e.g., SF Pro Display vs Text)
+            let refinedWidth = measureSingleLineWidth(trimmedText, font: font)
+            if refinedWidth > maxTextWidth, refinedWidth > 0 {
+                fittedFontSize = max(8, fittedFontSize * (maxTextWidth / refinedWidth) * 0.99)
+                font = resolveCaptionFont(
+                    fontStyle: style.captionFontStyle,
+                    weight: style.captionWeight,
+                    pointSize: fittedFontSize
+                )
+            }
+        }
+
+        // ~1.95x font size provides balanced vertical padding plus subtle extra clearance from the QR edge
+        let pixelBandHeight = max(1, Int((fittedFontSize * 1.95).rounded()))
+        let bandHeight = CGFloat(pixelBandHeight)
+        let qrEdgeExtraInset = fittedFontSize * 0.10
+
+        let qrOffsetY: CGFloat
+        let textCenterY: CGFloat
+        switch style.captionPosition {
+        case .top:
+            qrOffsetY = bandHeight
+            textCenterY = (bandHeight - qrEdgeExtraInset) / 2
+        case .bottom:
+            qrOffsetY = 0
+            textCenterY = qrDimension + qrEdgeExtraInset + (bandHeight - qrEdgeExtraInset) / 2
+        }
+
+        return CaptionLayout(
+            text: trimmedText,
+            position: style.captionPosition,
+            fontStyle: style.captionFontStyle,
+            weight: style.captionWeight,
+            requestedFontSize: requestedFontSize,
+            fittedFontSize: fittedFontSize,
+            pixelBandHeight: pixelBandHeight,
+            textCenterY: textCenterY,
+            qrOffsetY: qrOffsetY,
+            font: font
+        )
+    }
+
+    private func resolveCaptionFont(
+        fontStyle: QRCaptionFontStyle,
+        weight: QRCaptionWeight,
+        pointSize: CGFloat
+    ) -> NSFont {
+        let nsWeight: NSFont.Weight
+        switch weight {
+        case .regular: nsWeight = .regular
+        case .medium: nsWeight = .medium
+        case .semibold: nsWeight = .semibold
+        case .bold: nsWeight = .bold
+        }
+
+        let design: NSFontDescriptor.SystemDesign
+        switch fontStyle {
+        case .sfPro: design = .default
+        case .sfRounded: design = .rounded
+        case .sfMono: design = .monospaced
+        case .newYork: design = .serif
+        }
+
+        let baseFont = NSFont.systemFont(ofSize: pointSize, weight: nsWeight)
+        if design != .default,
+           let descriptor = baseFont.fontDescriptor.withDesign(design),
+           let designedFont = NSFont(descriptor: descriptor, size: pointSize) {
+            return designedFont
+        }
+        return baseFont
+    }
+
+    private func measureSingleLineWidth(_ text: String, font: NSFont) -> CGFloat {
+        let attributes: [NSAttributedString.Key: Any] = [
+            NSAttributedString.Key(kCTFontAttributeName as String): font
+        ]
+        let attributed = NSAttributedString(string: text, attributes: attributes)
+        let line = CTLineCreateWithAttributedString(attributed)
+        return CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+    }
+
+    private func drawCaption(
+        _ layout: CaptionLayout,
+        in ctx: CGContext,
+        canvasWidth: CGFloat,
+        color: NSColor
+    ) {
+        let attributes: [NSAttributedString.Key: Any] = [
+            NSAttributedString.Key(kCTFontAttributeName as String): layout.font,
+            NSAttributedString.Key(kCTForegroundColorAttributeName as String): color.cgColor
+        ]
+        let attributed = NSAttributedString(string: layout.text, attributes: attributes)
+        let line = CTLineCreateWithAttributedString(attributed)
+
+        var ascent: CGFloat = 0
+        var descent: CGFloat = 0
+        var leading: CGFloat = 0
+        let lineWidth = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
+
+        let textX = (canvasWidth - lineWidth) / 2
+        // Center glyph ascent/descent around y = 0 to match SVG dominant-baseline="central"
+        let baselineY = (descent - ascent) / 2
+
+        ctx.saveGState()
+        // Use clean grayscale antialiasing so transparent PNGs never get LCD subpixel fringes
+        ctx.setShouldSmoothFonts(false)
+        ctx.setShouldSubpixelPositionFonts(true)
+        ctx.setAllowsFontSubpixelPositioning(true)
+        // Flip locally around layout.textCenterY so CoreText renders right-side up in top-down space
+        ctx.translateBy(x: 0, y: layout.textCenterY)
+        ctx.scaleBy(x: 1, y: -1)
+        ctx.textMatrix = .identity
+        ctx.textPosition = CGPoint(x: textX, y: baselineY)
+        CTLineDraw(line, ctx)
+        ctx.restoreGState()
+    }
+
     // MARK: - CoreGraphics Vector Renderer
 
     private func renderCGImage(
@@ -225,17 +395,19 @@ final class QRCodeService {
         pixelDimension: Int,
         margin: CGFloat,
         centerMark: ResolvedCenterMark?,
+        captionLayout: CaptionLayout?,
         style: QRStyleOptions
     ) -> CGImage? {
         let moduleCount = matrix.count
         let totalModules = CGFloat(moduleCount) + margin * 2
         guard totalModules > 0 else { return nil }
 
+        let pixelHeight = pixelDimension + (captionLayout?.pixelBandHeight ?? 0)
         let colorSpace = CGColorSpaceCreateDeviceRGB()
         guard let ctx = CGContext(
             data: nil,
             width: pixelDimension,
-            height: pixelDimension,
+            height: pixelHeight,
             bitsPerComponent: 8,
             bytesPerRow: 0,
             space: colorSpace,
@@ -245,22 +417,23 @@ final class QRCodeService {
         }
 
         // Flip to top-down coordinate space so CoreGraphics and SVG share identical geometry
-        ctx.translateBy(x: 0, y: CGFloat(pixelDimension))
+        ctx.translateBy(x: 0, y: CGFloat(pixelHeight))
         ctx.scaleBy(x: 1, y: -1)
         ctx.setShouldAntialias(true)
         ctx.setAllowsAntialiasing(true)
 
-        let canvasSize = CGFloat(pixelDimension)
-        let moduleSize = canvasSize / totalModules
+        let canvasWidth = CGFloat(pixelDimension)
+        let canvasHeight = CGFloat(pixelHeight)
+        let moduleSize = canvasWidth / totalModules
 
         let fgNSColor = NSColor(foregroundColor).usingColorSpace(.sRGB) ?? .black
         let bgNSColor = NSColor(backgroundColor).usingColorSpace(.sRGB) ?? .white
         let gradientEndNSColor = NSColor(style.gradientEndColor).usingColorSpace(.sRGB) ?? fgNSColor
 
-        // Fill opaque background or leave true alpha transparency
+        // Fill opaque background across the entire expanded canvas or leave true alpha transparency
         if !style.isTransparentBackground {
             ctx.setFillColor(bgNSColor.cgColor)
-            ctx.fill(CGRect(x: 0, y: 0, width: canvasSize, height: canvasSize))
+            ctx.fill(CGRect(x: 0, y: 0, width: canvasWidth, height: canvasHeight))
         }
 
         let bounds = qrBounds(in: matrix)
@@ -296,6 +469,12 @@ final class QRCodeService {
             style: style,
             clearanceRect: moduleClearanceRect
         )
+
+        // Translate the QR square downward when the caption band sits at the top
+        ctx.saveGState()
+        if let qrOffsetY = captionLayout?.qrOffsetY, qrOffsetY > 0 {
+            ctx.translateBy(x: 0, y: qrOffsetY)
+        }
 
         if style.useGradient {
             ctx.saveGState()
@@ -370,6 +549,11 @@ final class QRCodeService {
             ctx.interpolationQuality = .high
             ctx.draw(markCGImage, in: drawRect)
             ctx.restoreGState()
+        }
+        ctx.restoreGState()
+
+        if let captionLayout {
+            drawCaption(captionLayout, in: ctx, canvasWidth: canvasWidth, color: fgNSColor)
         }
 
         return ctx.makeImage()
@@ -872,6 +1056,7 @@ final class QRCodeService {
         dimension: CGFloat,
         margin: CGFloat,
         centerMark: ResolvedCenterMark?,
+        captionLayout: CaptionLayout?,
         style: QRStyleOptions
     ) -> String {
         let moduleCount = matrix.count
@@ -879,6 +1064,7 @@ final class QRCodeService {
         guard totalModules > 0 else { return "" }
 
         let moduleSize = dimension / totalModules
+        let totalHeight = dimension + (captionLayout?.bandHeight ?? 0)
 
         let fgColor = NSColor(foregroundColor).usingColorSpace(.sRGB) ?? .black
         let bgColor = NSColor(backgroundColor).usingColorSpace(.sRGB) ?? .white
@@ -925,7 +1111,7 @@ final class QRCodeService {
 
         var svg = """
         <?xml version="1.0" encoding="UTF-8"?>
-        <svg width="\(dimension)" height="\(dimension)" viewBox="0 0 \(dimension) \(dimension)" xmlns="http://www.w3.org/2000/svg">
+        <svg width="\(dimension)" height="\(totalHeight)" viewBox="0 0 \(dimension) \(totalHeight)" xmlns="http://www.w3.org/2000/svg">
 
         """
 
@@ -975,7 +1161,7 @@ final class QRCodeService {
 
         // Background rect omitted when transparent background is enabled
         if !style.isTransparentBackground {
-            svg += "  <rect width=\"\(dimension)\" height=\"\(dimension)\" fill=\"\(bgHex)\"\(bgOpacityAttr)/>\n"
+            svg += "  <rect width=\"\(dimension)\" height=\"\(totalHeight)\" fill=\"\(bgHex)\"\(bgOpacityAttr)/>\n"
         }
 
         // Build unified SVG path matching CoreGraphics geometry 1:1
@@ -1069,7 +1255,11 @@ final class QRCodeService {
             ? " mask=\"url(#qr-logo-cutout)\""
             : ""
 
-        svg += "  <g>\n"
+        if let qrOffsetY = captionLayout?.qrOffsetY, qrOffsetY > 0 {
+            svg += "  <g transform=\"translate(0, \(svgNum(qrOffsetY)))\">\n"
+        } else {
+            svg += "  <g>\n"
+        }
         svg += "    <path d=\"\(pathData)\" fill=\"\(fillValue)\"\(fillOpacityAttr)\(maskAttr)/>\n"
 
         // Center mark (SF Symbol or custom image) — same geometry & backing as PNG
@@ -1090,6 +1280,15 @@ final class QRCodeService {
         }
 
         svg += "  </g>\n"
+
+        if let captionLayout {
+            let escapedText = Self.escapeXMLString(captionLayout.text)
+            let captionOpacityAttr = fgColor.alphaComponent < 0.999
+                ? " fill-opacity=\"\(svgNum(fgColor.alphaComponent))\""
+                : ""
+            svg += "  <text x=\"\(svgNum(dimension / 2))\" y=\"\(svgNum(captionLayout.textCenterY))\" text-anchor=\"middle\" dominant-baseline=\"central\" fill=\"\(fgHex)\"\(captionOpacityAttr) font-family='\(captionLayout.fontStyle.svgFontFamily)' font-size=\"\(svgNum(captionLayout.fittedFontSize))\" font-weight=\"\(captionLayout.weight.svgFontWeight)\">\(escapedText)</text>\n"
+        }
+
         svg += "</svg>"
 
         return svg
@@ -1385,6 +1584,17 @@ final class QRCodeService {
 }
 
 extension QRCodeService {
+    /// XML 1.0 character entity escaping for SVG `<text>` content.
+    /// Order matters — ampersand first.
+    static func escapeXMLString(_ string: String) -> String {
+        string
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
+            .replacingOccurrences(of: "'", with: "&apos;")
+    }
+
     /// Wi-Fi QR spec (ZXing): escape `\ ; , : "` in SSID/password.
     /// Order matters — backslash first.
     static func escapeWifiString(_ string: String) -> String {

@@ -20,6 +20,7 @@ struct QRCodeStudioView: View {
     private enum InspectorTab: String, CaseIterable, Identifiable {
         case style = "Style"
         case center = "Center"
+        case caption = "Caption"
 
         var id: String { rawValue }
     }
@@ -237,13 +238,20 @@ struct QRCodeStudioView: View {
         let useCrispNearestInterpolation = viewModel.moduleStyle == .sharp
             && viewModel.finderEyeStyle == .square
             && !viewModel.hasActiveCenterMark
+            && !viewModel.hasActiveCaption
 
         return VStack(alignment: .center, spacing: innerSpacing) {
             if let qrImage = viewModel.qrImage {
+                let imageAspectRatio: CGFloat = qrImage.size.height > 0
+                    ? qrImage.size.width / qrImage.size.height
+                    : 1.0
+                let fittedWidth: CGFloat = imageAspectRatio >= 1.0 ? imageSize : imageSize * imageAspectRatio
+                let fittedHeight: CGFloat = imageAspectRatio >= 1.0 ? imageSize / imageAspectRatio : imageSize
+
                 ZStack {
                     if viewModel.isTransparentBackground {
                         TransparencyCheckerboardView()
-                            .frame(width: imageSize, height: imageSize)
+                            .frame(width: fittedWidth, height: fittedHeight)
                             .clipShape(RoundedRectangle(cornerRadius: 8))
                             .overlay(
                                 RoundedRectangle(cornerRadius: 8)
@@ -254,8 +262,8 @@ struct QRCodeStudioView: View {
                     Image(nsImage: qrImage)
                         .interpolation(useCrispNearestInterpolation ? .none : .high)
                         .resizable()
-                        .scaledToFit()
-                        .frame(width: imageSize, height: imageSize)
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: fittedWidth, height: fittedHeight)
                         .clipShape(RoundedRectangle(cornerRadius: viewModel.isTransparentBackground ? 8 : 0))
                         .accessibilityLabel("QR Code preview")
                         .accessibilityValue("QR Code generated with \(viewModel.selectedType.rawValue) type")
@@ -269,6 +277,7 @@ struct QRCodeStudioView: View {
                             .accessibilityLabel("Generating QR code")
                     }
                 }
+                .frame(width: imageSize, height: imageSize)
 
                 // Honest Vision-Verified Scan Status Badge
                 HStack(spacing: 5) {
@@ -347,7 +356,7 @@ struct QRCodeStudioView: View {
             )
 
             metadataPill(
-                "\(Int(viewModel.outputDimension)) px",
+                dimensionPillLabel,
                 horizontalPadding: horizontalPadding
             )
 
@@ -356,6 +365,17 @@ struct QRCodeStudioView: View {
                 horizontalPadding: horizontalPadding
             )
         }
+    }
+
+    private var dimensionPillLabel: String {
+        if let size = viewModel.qrImage?.size {
+            let width = Int(size.width.rounded())
+            let height = Int(size.height.rounded())
+            if width > 0, height > 0, width != height {
+                return "\(width)×\(height) px"
+            }
+        }
+        return "\(Int(viewModel.outputDimension)) px"
     }
 
     private func metadataPill(_ text: String, horizontalPadding: CGFloat) -> some View {
@@ -492,12 +512,13 @@ struct QRCodeStudioView: View {
         var body: some View {
             VStack(alignment: .leading, spacing: isCompactHeight ? 10 : 12) {
                 // Inspector Header + Native Liquid Glass Tab Switcher
-                HStack(alignment: .center, spacing: 12) {
+                HStack(alignment: .center, spacing: 8) {
                     Text("Studio Inspector")
                         .font(.headline)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.85)
 
-                    Spacer(minLength: 8)
+                    Spacer(minLength: 4)
 
                     LiquidGlassSegmentedControl(
                         selection: $selectedTab,
@@ -517,6 +538,8 @@ struct QRCodeStudioView: View {
                     styleTabContent
                 case .center:
                     centerTabContent
+                case .caption:
+                    captionTabContent
                 }
             }
             .padding(isCompactHeight ? 12 : 14)
@@ -1034,6 +1057,145 @@ struct QRCodeStudioView: View {
                 }
             } else {
                 return "Manual Error Correction active (\(viewModel.correctionLevel.label))."
+            }
+        }
+
+        // MARK: - Caption Tab Content (Label Text, Position, Typeface, Weight, Size)
+
+        private var captionTabContent: some View {
+            let isCaptionActive = viewModel.hasActiveCaption
+            let captionPointSize = Int((viewModel.outputDimension * viewModel.captionSize).rounded())
+            let isAtCharacterLimit = viewModel.captionText.count >= QRCodeViewModel.maxCaptionLength
+
+            return VStack(alignment: .leading, spacing: isCompactHeight ? 9 : 11) {
+                // Label Text Input + Character Counter + Inline Clear Button
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("Label Text")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+
+                        Spacer()
+
+                        Text("\(viewModel.captionText.count)/\(QRCodeViewModel.maxCaptionLength)")
+                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                            .foregroundColor(isAtCharacterLimit ? .orange : .secondary)
+                    }
+
+                    HStack(spacing: 6) {
+                        TextField("Optional label (e.g., Scan to Connect)", text: $viewModel.captionText)
+                            .textFieldStyle(.roundedBorder)
+                            .controlSize(.regular)
+                            .accessibilityLabel("QR code caption text")
+
+                        if !viewModel.captionText.isEmpty {
+                            Button("Clear") {
+                                viewModel.clearCaption()
+                            }
+                            .controlSize(.small)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .accessibilityLabel("Clear caption text")
+                        }
+                    }
+                }
+
+                Divider()
+
+                // Caption Formatting Controls (softly dimmed when caption text is empty)
+                VStack(alignment: .leading, spacing: isCompactHeight ? 9 : 11) {
+                    // Position: Bottom | Top
+                    HStack(alignment: .center, spacing: 10) {
+                        Text("Position")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+
+                        Spacer(minLength: 4)
+
+                        LiquidGlassSegmentedControl(
+                            selection: $viewModel.captionPosition,
+                            items: QRCaptionPosition.allCases,
+                            controlSize: .regular,
+                            label: { $0.label }
+                        )
+                        .fixedSize(horizontal: true, vertical: false)
+                        .accessibilityLabel("Caption position")
+                    }
+
+                    // Typeface & Weight (Clean 2-Column Picker Row)
+                    HStack(alignment: .top, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Font")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                                .lineLimit(1)
+
+                            Picker("Font", selection: $viewModel.captionFontStyle) {
+                                ForEach(QRCaptionFontStyle.allCases) { style in
+                                    Text(style.label).tag(style)
+                                }
+                            }
+                            .pickerStyle(.menu)
+                            .labelsHidden()
+                            .controlSize(.small)
+                            .accessibilityLabel("Caption font style")
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Weight")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                                .lineLimit(1)
+
+                            Picker("Weight", selection: $viewModel.captionWeight) {
+                                ForEach(QRCaptionWeight.allCases) { weight in
+                                    Text(weight.label).tag(weight)
+                                }
+                            }
+                            .pickerStyle(.menu)
+                            .labelsHidden()
+                            .controlSize(.small)
+                            .accessibilityLabel("Caption font weight")
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+
+                    // Proportional Size Slider (Small to Large)
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text("Size")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+
+                            Spacer()
+
+                            Text("\(captionPointSize) pt")
+                                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                                .foregroundColor(.secondary)
+                        }
+
+                        HStack(spacing: 8) {
+                            Text("Small")
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
+
+                            Slider(
+                                value: $viewModel.captionSize,
+                                in: QRStyleOptions.captionSizeRange
+                            )
+                            .controlSize(.small)
+                            .accessibilityLabel("Caption size")
+                            .accessibilityValue("\(captionPointSize) points")
+
+                            Text("Large")
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                }
+                .disabled(!isCaptionActive)
+                .opacity(isCaptionActive ? 1.0 : 0.45)
             }
         }
     }

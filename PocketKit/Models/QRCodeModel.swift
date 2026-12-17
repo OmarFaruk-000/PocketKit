@@ -128,10 +128,63 @@ enum QRCenterSymbolPreset: String, CaseIterable, Identifiable, Hashable, Sendabl
     }
 }
 
+enum QRCaptionPosition: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case bottom = "Bottom"
+    case top = "Top"
+
+    var id: String { rawValue }
+    var label: String { rawValue }
+}
+
+enum QRCaptionFontStyle: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case sfPro = "SF Pro"
+    case sfRounded = "SF Rounded"
+    case sfMono = "SF Mono"
+    case newYork = "New York"
+
+    var id: String { rawValue }
+    var label: String { rawValue }
+
+    var svgFontFamily: String {
+        switch self {
+        case .sfPro:
+            return "-apple-system, BlinkMacSystemFont, \"SF Pro Display\", sans-serif"
+        case .sfRounded:
+            return "\"SF Pro Rounded\", ui-rounded, -apple-system, sans-serif"
+        case .sfMono:
+            return "\"SF Mono\", ui-monospace, Menlo, monospace"
+        case .newYork:
+            return "\"New York\", ui-serif, Georgia, serif"
+        }
+    }
+}
+
+enum QRCaptionWeight: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case regular = "Regular"
+    case medium = "Medium"
+    case semibold = "Semibold"
+    case bold = "Bold"
+
+    var id: String { rawValue }
+    var label: String { rawValue }
+
+    var svgFontWeight: Int {
+        switch self {
+        case .regular: return 400
+        case .medium: return 500
+        case .semibold: return 600
+        case .bold: return 700
+        }
+    }
+}
+
 struct QRStyleOptions: Hashable, Sendable {
     static let defaultGradientEndColor = Color(red: 0.16, green: 0.35, blue: 0.78)
     static let centerScaleRange: ClosedRange<Double> = 0.12...0.26
     static let defaultCenterScale: Double = 0.20
+    static let captionSizeRange: ClosedRange<Double> = 0.035...0.085
+    static let defaultCaptionSize: Double = 0.055
+    static let maxCaptionLength: Int = 48
     static let `default` = QRStyleOptions()
 
     var moduleStyle: QRModuleStyle
@@ -150,10 +203,35 @@ struct QRStyleOptions: Hashable, Sendable {
         }
     }
     var centerSymbolName: String?
+    var captionText: String
+    var captionPosition: QRCaptionPosition
+    var captionFontStyle: QRCaptionFontStyle
+    var captionWeight: QRCaptionWeight
+    var captionSize: Double {
+        didSet {
+            let clamped = Self.clampedCaptionSize(captionSize)
+            if captionSize != clamped {
+                captionSize = clamped
+            }
+        }
+    }
+
+    var trimmedCaptionText: String {
+        captionText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var hasCaption: Bool {
+        !trimmedCaptionText.isEmpty
+    }
 
     static func clampedCenterScale(_ value: Double) -> Double {
         guard value.isFinite else { return defaultCenterScale }
         return min(max(value, centerScaleRange.lowerBound), centerScaleRange.upperBound)
+    }
+
+    static func clampedCaptionSize(_ value: Double) -> Double {
+        guard value.isFinite else { return defaultCaptionSize }
+        return min(max(value, captionSizeRange.lowerBound), captionSizeRange.upperBound)
     }
 
     init(
@@ -165,7 +243,12 @@ struct QRStyleOptions: Hashable, Sendable {
         gradientDirection: QRGradientDirection = .diagonal,
         centerBackingShape: QRCenterBackingShape = .roundedSquare,
         centerScale: Double = QRStyleOptions.defaultCenterScale,
-        centerSymbolName: String? = nil
+        centerSymbolName: String? = nil,
+        captionText: String = "",
+        captionPosition: QRCaptionPosition = .bottom,
+        captionFontStyle: QRCaptionFontStyle = .sfPro,
+        captionWeight: QRCaptionWeight = .semibold,
+        captionSize: Double = QRStyleOptions.defaultCaptionSize
     ) {
         self.moduleStyle = moduleStyle
         self.finderEyeStyle = finderEyeStyle
@@ -176,6 +259,11 @@ struct QRStyleOptions: Hashable, Sendable {
         self.centerBackingShape = centerBackingShape
         self.centerScale = Self.clampedCenterScale(centerScale)
         self.centerSymbolName = centerSymbolName
+        self.captionText = captionText
+        self.captionPosition = captionPosition
+        self.captionFontStyle = captionFontStyle
+        self.captionWeight = captionWeight
+        self.captionSize = Self.clampedCaptionSize(captionSize)
     }
 }
 
