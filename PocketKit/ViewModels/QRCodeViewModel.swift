@@ -18,6 +18,14 @@ enum QRScanVerificationState: Equatable, Sendable {
 
 @Observable
 final class QRCodeViewModel {
+    private struct CenterMarkConfiguration {
+        var type: QRCenterMarkType = .none
+        var symbolPreset: QRCenterSymbolPreset
+        var customImage: NSImage? = nil
+        var backingShape: QRCenterBackingShape = .roundedSquare
+        var scale: Double = QRStyleOptions.defaultCenterScale
+    }
+
     var selectedType: QRType = .urlText {
         didSet { generateQRCode() }
     }
@@ -91,6 +99,99 @@ final class QRCodeViewModel {
         didSet { generateQRCode() }
     }
 
+    // MARK: - Step 3 Per-Mode Center Mark & Smart Auto-Boost State
+
+    /// Per-mode isolated center mark configuration so each QR mode (`URL / Text`,
+    /// `Wi-Fi`, `Contact`) independently remembers its own mark type, symbol,
+    /// custom image, backing shape, and scale.
+    private var centerMarkByMode: [QRType: CenterMarkConfiguration] = [:]
+
+    private static func defaultSymbolPreset(for mode: QRType) -> QRCenterSymbolPreset {
+        switch mode {
+        case .urlText: return .link
+        case .wifi: return .wifi
+        case .vcard: return .contact
+        }
+    }
+
+    private func centerMarkConfig(for mode: QRType) -> CenterMarkConfiguration {
+        centerMarkByMode[mode] ?? CenterMarkConfiguration(symbolPreset: Self.defaultSymbolPreset(for: mode))
+    }
+
+    var centerMarkType: QRCenterMarkType {
+        get { centerMarkConfig(for: selectedType).type }
+        set {
+            var config = centerMarkConfig(for: selectedType)
+            guard config.type != newValue else { return }
+            config.type = newValue
+            centerMarkByMode[selectedType] = config
+            generateQRCode()
+        }
+    }
+
+    var centerSymbolPreset: QRCenterSymbolPreset {
+        get { centerMarkConfig(for: selectedType).symbolPreset }
+        set {
+            var config = centerMarkConfig(for: selectedType)
+            guard config.symbolPreset != newValue else { return }
+            config.symbolPreset = newValue
+            centerMarkByMode[selectedType] = config
+            generateQRCode()
+        }
+    }
+
+    var centerBackingShape: QRCenterBackingShape {
+        get { centerMarkConfig(for: selectedType).backingShape }
+        set {
+            var config = centerMarkConfig(for: selectedType)
+            guard config.backingShape != newValue else { return }
+            config.backingShape = newValue
+            centerMarkByMode[selectedType] = config
+            generateQRCode()
+        }
+    }
+
+    var centerScale: Double {
+        get { centerMarkConfig(for: selectedType).scale }
+        set {
+            let clamped = QRStyleOptions.clampedCenterScale(newValue)
+            var config = centerMarkConfig(for: selectedType)
+            guard config.scale != clamped else { return }
+            config.scale = clamped
+            centerMarkByMode[selectedType] = config
+            generateQRCode()
+        }
+    }
+
+    /// Active SF Symbol name rendered on the QR code when the active mode uses `.symbol`.
+    var activeCenterSymbolName: String? {
+        centerMarkType == .symbol ? centerSymbolPreset.symbolName : nil
+    }
+
+    /// Active custom logo rendered on the QR code when the active mode uses `.image`.
+    var activeCenterImage: NSImage? {
+        centerMarkType == .image ? centerMarkConfig(for: selectedType).customImage : nil
+    }
+
+    /// True when the active mode has a rendered center mark (an SF Symbol or a chosen image).
+    var hasActiveCenterMark: Bool {
+        let config = centerMarkConfig(for: selectedType)
+        switch config.type {
+        case .none:
+            return false
+        case .symbol:
+            return true
+        case .image:
+            return config.customImage != nil
+        }
+    }
+
+    /// When `true` and the active mode has an active center mark (`.symbol` or `.image`),
+    /// automatically enforces `Error Correction = .high` (30%).
+    var autoBoostErrorCorrectionForCenterMark: Bool = true {
+        didSet { generateQRCode() }
+    }
+
     var styleOptions: QRStyleOptions {
         QRStyleOptions(
             moduleStyle: moduleStyle,
@@ -98,31 +199,32 @@ final class QRCodeViewModel {
             isTransparentBackground: isTransparentBackground,
             useGradient: useGradient,
             gradientEndColor: gradientEndColor,
-            gradientDirection: gradientDirection
+            gradientDirection: gradientDirection,
+            centerBackingShape: centerBackingShape,
+            centerScale: centerScale,
+            centerSymbolName: activeCenterSymbolName
         )
     }
 
-    /// Per-mode isolated logo storage so choosing/removing a logo in one mode
-    /// never bleeds into other QR modes.
-    private var logosByMode: [QRType: NSImage] = [:]
-
-    /// User's chosen error correction level when the active mode has no logo.
+    /// User's chosen error correction level when error correction is not auto-boosted.
     private var storedCorrectionLevel: QRCorrectionLevel = .medium
 
-    /// True when the currently active mode has a logo and error correction is auto-locked to High.
+    /// True when the currently active mode has an active center mark and Auto-Boost
+    /// is enabled, locking error correction to High (30%).
     var isErrorCorrectionLocked: Bool {
-        logo != nil
+        autoBoostErrorCorrectionForCenterMark && hasActiveCenterMark
     }
 
     /// Active mode's effective error correction level. Automatically locks to `.high`
-    /// while the active mode has a logo and immediately restores the user's normal
-    /// selection when switching to a logo-free mode or removing the logo.
+    /// while Auto-Boost is enabled and the active mode has an active center mark, and
+    /// immediately restores the user's normal selection when switching to a mark-free
+    /// mode, clearing the mark, or disabling Auto-Boost.
     var correctionLevel: QRCorrectionLevel {
         get {
-            logo != nil ? .high : storedCorrectionLevel
+            isErrorCorrectionLocked ? .high : storedCorrectionLevel
         }
         set {
-            guard logo == nil else { return }
+            guard !isErrorCorrectionLocked else { return }
             storedCorrectionLevel = newValue
             generateQRCode()
         }
@@ -133,15 +235,20 @@ final class QRCodeViewModel {
         didSet { generateQRCode() }
     }
 
-    /// Backward-compatible computed property scoped strictly to the currently active mode.
+    /// Backward-compatible custom logo property scoped strictly to the currently active mode.
+    /// Setting a non-nil image switches the active mode's center mark type to `.image`;
+    /// clearing it switches back to `.none` if the active mode is currently `.image`.
     var logo: NSImage? {
-        get { logosByMode[selectedType] }
+        get { centerMarkConfig(for: selectedType).customImage }
         set {
-            if let newValue {
-                logosByMode[selectedType] = newValue
-            } else {
-                logosByMode.removeValue(forKey: selectedType)
+            var config = centerMarkConfig(for: selectedType)
+            config.customImage = newValue
+            if newValue != nil {
+                config.type = .image
+            } else if config.type == .image {
+                config.type = .none
             }
+            centerMarkByMode[selectedType] = config
             generateQRCode()
         }
     }
@@ -265,14 +372,20 @@ final class QRCodeViewModel {
         if !isTransparentBackground && !isForegroundDarkerThanBackground {
             return "Swap to dark foreground on light background"
         }
-        if logo != nil && (moduleStyle == .dots || finderEyeStyle == .circle) {
-            return "Try Rounded/Soft or remove logo"
+        if hasActiveCenterMark && !autoBoostErrorCorrectionForCenterMark && correctionLevel != .high {
+            return "Enable High EC or reduce center mark size"
+        }
+        if hasActiveCenterMark && centerScale > 0.22 {
+            return "Reduce center mark size or adjust backing"
+        }
+        if hasActiveCenterMark && (moduleStyle == .dots || finderEyeStyle == .circle) {
+            return "Try Rounded/Soft or smaller center mark"
         }
         if moduleStyle == .dots || finderEyeStyle == .circle {
             return "Try Rounded/Soft or higher Quiet Zone"
         }
-        if logo != nil {
-            return "Try higher Quiet Zone or simpler logo"
+        if hasActiveCenterMark {
+            return "Try smaller center mark or higher Quiet Zone"
         }
         return "Try Rounded/Soft or higher Quiet Zone"
     }
@@ -406,7 +519,7 @@ final class QRCodeViewModel {
         }
 
         let payloadBytes = payload.utf8.count
-        let capacity = QRCodeService.byteCapacity(for: correctionLevel, hasLogo: logo != nil)
+        let capacity = QRCodeService.byteCapacity(for: correctionLevel, hasLogo: isErrorCorrectionLocked)
         guard payloadBytes <= capacity else {
             qrImage = nil
             pngData = nil
@@ -426,8 +539,9 @@ final class QRCodeViewModel {
         let backgroundColor = self.backgroundColor
         let dimension = self.outputDimension
         let margin = self.margin
-        let logo = self.logo
+        let logo = self.activeCenterImage
         let styleOptions = self.styleOptions
+        let autoBoostErrorCorrection = self.autoBoostErrorCorrectionForCenterMark
         let isDarkForeground = self.isDarkForegroundForTestBackdrop
 
         Task.detached(priority: .userInitiated) { [weak self] in
@@ -439,7 +553,8 @@ final class QRCodeViewModel {
                 dimension: dimension,
                 margin: margin,
                 logo: logo,
-                style: styleOptions
+                style: styleOptions,
+                autoBoostErrorCorrection: autoBoostErrorCorrection
             )
 
             await MainActor.run {
@@ -585,7 +700,10 @@ final class QRCodeViewModel {
                   let image = NSImage(contentsOf: url) else {
                 return
             }
-            self.logosByMode[targetType] = image
+            var config = self.centerMarkConfig(for: targetType)
+            config.customImage = image
+            config.type = .image
+            self.centerMarkByMode[targetType] = config
             if self.selectedType == targetType {
                 self.generateQRCode()
             }
@@ -593,7 +711,9 @@ final class QRCodeViewModel {
     }
 
     func removeLogo() {
-        logosByMode.removeValue(forKey: selectedType)
+        var config = centerMarkConfig(for: selectedType)
+        config.customImage = nil
+        centerMarkByMode[selectedType] = config
         generateQRCode()
     }
 
