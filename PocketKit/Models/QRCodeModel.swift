@@ -5,7 +5,7 @@
 
 import SwiftUI
 
-enum QRCorrectionLevel: String, CaseIterable, Identifiable {
+enum QRCorrectionLevel: String, CaseIterable, Identifiable, Hashable, Sendable {
     case low = "L"
     case medium = "M"
     case quartile = "Q"
@@ -23,7 +23,7 @@ enum QRCorrectionLevel: String, CaseIterable, Identifiable {
     }
 }
 
-enum QRType: String, CaseIterable, Identifiable {
+enum QRType: String, CaseIterable, Identifiable, Hashable, Sendable {
     case urlText = "URL / Text"
     case wifi = "Wi-Fi Network"
     case vcard = "Contact (vCard)"
@@ -48,7 +48,62 @@ enum QRType: String, CaseIterable, Identifiable {
     }
 }
 
-struct QRPreset: Identifiable {
+enum QRModuleStyle: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case sharp = "Sharp"
+    case rounded = "Rounded"
+    case dots = "Dots"
+
+    var id: String { rawValue }
+    var label: String { rawValue }
+}
+
+enum QRFinderEyeStyle: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case square = "Square"
+    case soft = "Soft"
+    case circle = "Circle"
+
+    var id: String { rawValue }
+    var label: String { rawValue }
+}
+
+enum QRGradientDirection: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case diagonal = "Diagonal"
+    case horizontal = "Horizontal"
+    case vertical = "Vertical"
+
+    var id: String { rawValue }
+    var label: String { rawValue }
+}
+
+struct QRStyleOptions: Hashable, Sendable {
+    static let defaultGradientEndColor = Color(red: 0.16, green: 0.35, blue: 0.78)
+    static let `default` = QRStyleOptions()
+
+    var moduleStyle: QRModuleStyle
+    var finderEyeStyle: QRFinderEyeStyle
+    var isTransparentBackground: Bool
+    var useGradient: Bool
+    var gradientEndColor: Color
+    var gradientDirection: QRGradientDirection
+
+    init(
+        moduleStyle: QRModuleStyle = .sharp,
+        finderEyeStyle: QRFinderEyeStyle = .square,
+        isTransparentBackground: Bool = false,
+        useGradient: Bool = false,
+        gradientEndColor: Color = QRStyleOptions.defaultGradientEndColor,
+        gradientDirection: QRGradientDirection = .diagonal
+    ) {
+        self.moduleStyle = moduleStyle
+        self.finderEyeStyle = finderEyeStyle
+        self.isTransparentBackground = isTransparentBackground
+        self.useGradient = useGradient
+        self.gradientEndColor = gradientEndColor
+        self.gradientDirection = gradientDirection
+    }
+}
+
+struct QRPreset: Identifiable, Sendable {
     let id = UUID()
     let name: String
     let foreground: Color

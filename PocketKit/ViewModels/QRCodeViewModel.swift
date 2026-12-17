@@ -9,6 +9,13 @@ import CoreImage.CIFilterBuiltins
 import AppKit
 import UniformTypeIdentifiers
 
+enum QRScanVerificationState: Equatable, Sendable {
+    case idle
+    case verifying
+    case verified
+    case failed
+}
+
 @Observable
 final class QRCodeViewModel {
     var selectedType: QRType = .urlText {
@@ -63,21 +70,86 @@ final class QRCodeViewModel {
     var backgroundColor: Color = .white {
         didSet { generateQRCode() }
     }
-    var correctionLevel: QRCorrectionLevel = .medium {
+
+    // Step 2 Studio Styling Options
+    var moduleStyle: QRModuleStyle = .sharp {
         didSet { generateQRCode() }
     }
+    var finderEyeStyle: QRFinderEyeStyle = .square {
+        didSet { generateQRCode() }
+    }
+    var isTransparentBackground: Bool = false {
+        didSet { generateQRCode() }
+    }
+    var useGradient: Bool = false {
+        didSet { generateQRCode() }
+    }
+    var gradientEndColor: Color = QRStyleOptions.defaultGradientEndColor {
+        didSet { generateQRCode() }
+    }
+    var gradientDirection: QRGradientDirection = .diagonal {
+        didSet { generateQRCode() }
+    }
+
+    var styleOptions: QRStyleOptions {
+        QRStyleOptions(
+            moduleStyle: moduleStyle,
+            finderEyeStyle: finderEyeStyle,
+            isTransparentBackground: isTransparentBackground,
+            useGradient: useGradient,
+            gradientEndColor: gradientEndColor,
+            gradientDirection: gradientDirection
+        )
+    }
+
+    /// Per-mode isolated logo storage so choosing/removing a logo in one mode
+    /// never bleeds into other QR modes.
+    private var logosByMode: [QRType: NSImage] = [:]
+
+    /// User's chosen error correction level when the active mode has no logo.
+    private var storedCorrectionLevel: QRCorrectionLevel = .medium
+
+    /// True when the currently active mode has a logo and error correction is auto-locked to High.
+    var isErrorCorrectionLocked: Bool {
+        logo != nil
+    }
+
+    /// Active mode's effective error correction level. Automatically locks to `.high`
+    /// while the active mode has a logo and immediately restores the user's normal
+    /// selection when switching to a logo-free mode or removing the logo.
+    var correctionLevel: QRCorrectionLevel {
+        get {
+            logo != nil ? .high : storedCorrectionLevel
+        }
+        set {
+            guard logo == nil else { return }
+            storedCorrectionLevel = newValue
+            generateQRCode()
+        }
+    }
+
     var outputDimension: CGFloat = 1024
     var margin: CGFloat = 2 {
         didSet { generateQRCode() }
     }
 
+    /// Backward-compatible computed property scoped strictly to the currently active mode.
     var logo: NSImage? {
-        didSet {
-            if logo != nil {
-                correctionLevel = .high
+        get { logosByMode[selectedType] }
+        set {
+            if let newValue {
+                logosByMode[selectedType] = newValue
+            } else {
+                logosByMode.removeValue(forKey: selectedType)
             }
             generateQRCode()
         }
+    }
+
+    /// Bridged alias for the currently active mode's logo image.
+    var logoImage: NSImage? {
+        get { logo }
+        set { logo = newValue }
     }
 
     var isGenerating: Bool = false
@@ -85,19 +157,35 @@ final class QRCodeViewModel {
     /// Non-intrusive validation message (capacity overflow etc.), shown under the preview.
     private(set) var validationMessage: String?
 
-    /// Exact WCAG 2.x contrast ratio between foreground and background colors.
+    /// Exact WCAG 2.x contrast ratio between foreground (worst-case if gradient is enabled)
+    /// and background colors.
     var contrastRatio: Double {
-        QRCodeService.shared.calculateContrastRatio(foreground: foregroundColor, background: backgroundColor)
+        let primaryRatio = QRCodeService.shared.calculateContrastRatio(
+            foreground: foregroundColor,
+            background: backgroundColor
+        )
+        guard useGradient else { return primaryRatio }
+        let endRatio = QRCodeService.shared.calculateContrastRatio(
+            foreground: gradientEndColor,
+            background: backgroundColor
+        )
+        return min(primaryRatio, endRatio)
     }
 
     /// True when foreground is darker than background (conventional, most-scannable polarity).
     var isForegroundDarkerThanBackground: Bool {
-        QRCodeService.shared.calculateRelativeLuminance(of: foregroundColor)
-            < QRCodeService.shared.calculateRelativeLuminance(of: backgroundColor)
+        let bgLuminance = QRCodeService.shared.calculateRelativeLuminance(of: backgroundColor)
+        let fgDarker = QRCodeService.shared.calculateRelativeLuminance(of: foregroundColor) < bgLuminance
+        guard useGradient else { return fgDarker }
+        let endDarker = QRCodeService.shared.calculateRelativeLuminance(of: gradientEndColor) < bgLuminance
+        return fgDarker && endDarker
     }
 
     /// Computed contrast label for UI.
     var contrastMessage: String {
+        if isTransparentBackground {
+            return "Transparent BG • Check surface contrast"
+        }
         let ratio = contrastRatio
         let formatted = String(format: "%.1f", ratio)
         if ratio >= 4.5 {
@@ -113,14 +201,120 @@ final class QRCodeViewModel {
         }
     }
 
-    /// Color for contrast badge (Green/Amber/Red).
+    /// Color for contrast badge (Green/Amber/Red, or neutral secondary on transparent background).
     var contrastColor: Color {
+        if isTransparentBackground {
+            return .secondary
+        }
         if contrastRatio >= 4.5 && isForegroundDarkerThanBackground {
             return .green
         } else if contrastRatio >= 3.0 {
             return .orange
         } else {
             return .red
+        }
+    }
+
+    // MARK: - Vision Scan Verification Status
+
+    /// Live status of Apple Vision QR decode verification on the rendered preview image.
+    private(set) var scanVerificationState: QRScanVerificationState = .idle
+
+    /// True when the active foreground (or gradient average) is dark enough to test against white.
+    private var isDarkForegroundForTestBackdrop: Bool {
+        let primaryLuminance = QRCodeService.shared.calculateRelativeLuminance(of: foregroundColor)
+        if useGradient {
+            let endLuminance = QRCodeService.shared.calculateRelativeLuminance(of: gradientEndColor)
+            return ((primaryLuminance + endLuminance) / 2.0) < 0.5
+        }
+        return primaryLuminance < 0.5
+    }
+
+    /// Honest primary status message backed by real Apple Vision QR decoding.
+    var scanStatusMessage: String {
+        switch scanVerificationState {
+        case .idle, .verifying:
+            return "Verifying scan..."
+        case .verified:
+            if isTransparentBackground {
+                return "Transparent BG • Geometry verified, check surface contrast"
+            }
+            let ratio = contrastRatio
+            let formatted = String(format: "%.1f", ratio)
+            if ratio >= 4.5 {
+                return isForegroundDarkerThanBackground
+                    ? "Scan-Verified • High Contrast (\(formatted):1)"
+                    : "Scan-Verified • Inverted Colors (\(formatted):1)"
+            } else {
+                return "Scan-Verified • Low Contrast (\(formatted):1)"
+            }
+        case .failed:
+            return "Hard to Scan"
+        }
+    }
+
+    /// Actionable hint shown when Vision fails to decode the rendered QR code.
+    var scanStatusHint: String? {
+        guard scanVerificationState == .failed else { return nil }
+        if margin < 2 {
+            return "Increase Quiet Zone (2+)"
+        }
+        if !isTransparentBackground && contrastRatio < 4.5 {
+            return "Increase color contrast"
+        }
+        if !isTransparentBackground && !isForegroundDarkerThanBackground {
+            return "Swap to dark foreground on light background"
+        }
+        if logo != nil && (moduleStyle == .dots || finderEyeStyle == .circle) {
+            return "Try Rounded/Soft or remove logo"
+        }
+        if moduleStyle == .dots || finderEyeStyle == .circle {
+            return "Try Rounded/Soft or higher Quiet Zone"
+        }
+        if logo != nil {
+            return "Try higher Quiet Zone or simpler logo"
+        }
+        return "Try Rounded/Soft or higher Quiet Zone"
+    }
+
+    /// Full badge text combining verification status and any actionable hint.
+    var scanStatusDisplayText: String {
+        if let hint = scanStatusHint {
+            return "\(scanStatusMessage) • \(hint)"
+        }
+        return scanStatusMessage
+    }
+
+    /// Badge tint color: Green only when Vision succeeds and contrast is healthy;
+    /// Amber when Vision succeeds with low/inverted contrast; Red when Vision fails.
+    var scanStatusColor: Color {
+        switch scanVerificationState {
+        case .idle, .verifying:
+            return .secondary
+        case .verified:
+            if isTransparentBackground {
+                return .secondary
+            }
+            return (contrastRatio >= 4.5 && isForegroundDarkerThanBackground) ? .green : .orange
+        case .failed:
+            return .red
+        }
+    }
+
+    /// SF Symbol paired with the scan status badge.
+    var scanStatusSymbolName: String? {
+        switch scanVerificationState {
+        case .idle, .verifying:
+            return nil
+        case .verified:
+            if isTransparentBackground {
+                return "checkmark.circle"
+            }
+            return (contrastRatio >= 4.5 && isForegroundDarkerThanBackground)
+                ? "checkmark.seal.fill"
+                : "exclamationmark.triangle.fill"
+        case .failed:
+            return "exclamationmark.triangle.fill"
         }
     }
 
@@ -135,6 +329,7 @@ final class QRCodeViewModel {
     private(set) var svgData: String?
 
     private var generationCounter: UInt64 = 0
+    private var verificationTask: Task<Void, Never>?
 
     private var isPayloadValid: Bool {
         switch selectedType {
@@ -197,6 +392,8 @@ final class QRCodeViewModel {
         // Increment counter immediately to invalidate previous tasks
         let currentGeneration = generationCounter + 1
         generationCounter = currentGeneration
+        verificationTask?.cancel()
+        verificationTask = nil
 
         guard isPayloadValid else {
             qrImage = nil
@@ -204,6 +401,7 @@ final class QRCodeViewModel {
             svgData = nil
             isGenerating = false
             validationMessage = nil
+            scanVerificationState = .idle
             return
         }
 
@@ -215,6 +413,7 @@ final class QRCodeViewModel {
             svgData = nil
             isGenerating = false
             validationMessage = "Content exceeds QR capacity for current error correction level"
+            scanVerificationState = .idle
             return
         }
         validationMessage = nil
@@ -228,8 +427,10 @@ final class QRCodeViewModel {
         let dimension = self.outputDimension
         let margin = self.margin
         let logo = self.logo
+        let styleOptions = self.styleOptions
+        let isDarkForeground = self.isDarkForegroundForTestBackdrop
 
-        Task.detached(priority: .userInitiated) {
+        Task.detached(priority: .userInitiated) { [weak self] in
             let result = await QRCodeService.shared.generate(
                 payload: payload,
                 correctionLevel: correctionLevel,
@@ -237,15 +438,68 @@ final class QRCodeViewModel {
                 backgroundColor: backgroundColor,
                 dimension: dimension,
                 margin: margin,
-                logo: logo
+                logo: logo,
+                style: styleOptions
             )
 
             await MainActor.run {
-                guard self.generationCounter == currentGeneration else { return }
+                guard let self, self.generationCounter == currentGeneration else { return }
                 self.qrImage = result.image
                 self.pngData = result.data
                 self.svgData = result.svgString
                 self.isGenerating = false
+
+                let renderedCGImage = result.image?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+                self.scheduleScanVerification(
+                    cgImage: renderedCGImage,
+                    expectedPayload: payload,
+                    isTransparentBackground: styleOptions.isTransparentBackground,
+                    isDarkForeground: isDarkForeground,
+                    generation: currentGeneration
+                )
+            }
+        }
+    }
+
+    private func scheduleScanVerification(
+        cgImage: CGImage?,
+        expectedPayload: String,
+        isTransparentBackground: Bool,
+        isDarkForeground: Bool,
+        generation: UInt64
+    ) {
+        verificationTask?.cancel()
+        verificationTask = nil
+
+        guard let cgImage else {
+            scanVerificationState = .idle
+            return
+        }
+
+        scanVerificationState = .verifying
+
+        verificationTask = Task { [weak self] in
+            // Short debounce so rapid slider or color-picker edits cancel cleanly at 60fps
+            do {
+                try await Task.sleep(nanoseconds: 100_000_000)
+            } catch {
+                return
+            }
+            guard !Task.isCancelled else { return }
+
+            let result = await Task.detached(priority: .utility) {
+                QRCodeService.verifyQRCode(
+                    cgImage: cgImage,
+                    expectedPayload: expectedPayload,
+                    isTransparentBackground: isTransparentBackground,
+                    isDarkForeground: isDarkForeground
+                )
+            }.value
+
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                guard let self, self.generationCounter == generation else { return }
+                self.scanVerificationState = result.isVerified ? .verified : .failed
             }
         }
     }
@@ -286,6 +540,7 @@ final class QRCodeViewModel {
     @MainActor
     func exportPNG() async -> Bool {
         guard let qrImage else { return false }
+        let cachedPNGData = self.pngData
 
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.png]
@@ -300,6 +555,16 @@ final class QRCodeViewModel {
                     continuation.resume(returning: false)
                     return
                 }
+                if let cachedPNGData {
+                    do {
+                        try cachedPNGData.write(to: url, options: .atomic)
+                        continuation.resume(returning: true)
+                        return
+                    } catch {
+                        continuation.resume(returning: false)
+                        return
+                    }
+                }
                 let success = self.saveImage(qrImage, to: url)
                 continuation.resume(returning: success)
             }
@@ -313,15 +578,23 @@ final class QRCodeViewModel {
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
 
+        let targetType = self.selectedType
         panel.begin { response in
-            guard response == .OK, let url = panel.url else { return }
-            self.logo = NSImage(contentsOf: url)
-            self.correctionLevel = .high
+            guard response == .OK,
+                  let url = panel.url,
+                  let image = NSImage(contentsOf: url) else {
+                return
+            }
+            self.logosByMode[targetType] = image
+            if self.selectedType == targetType {
+                self.generateQRCode()
+            }
         }
     }
 
     func removeLogo() {
-        self.logo = nil
+        logosByMode.removeValue(forKey: selectedType)
+        generateQRCode()
     }
 
     func applySample() {

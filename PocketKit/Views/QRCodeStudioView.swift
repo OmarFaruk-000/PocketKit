@@ -189,7 +189,7 @@ struct QRCodeStudioView: View {
         let verticalPadding: CGFloat = isCompactHeight ? 14 : 20
         let cardSpacing: CGFloat = isCompactHeight ? 12 : 16
 
-        return ScrollView(.vertical, showsIndicators: false) {
+        return ScrollView(.vertical, showsIndicators: true) {
             VStack(alignment: .center, spacing: cardSpacing) {
                 previewCard(
                     columnWidth: columnWidth,
@@ -229,15 +229,29 @@ struct QRCodeStudioView: View {
         )
         let cardPadding: CGFloat = isCompactHeight ? 12 : 16
         let innerSpacing: CGFloat = isCompactHeight ? 10 : 12
+        let useCrispNearestInterpolation = viewModel.moduleStyle == .sharp
+            && viewModel.finderEyeStyle == .square
+            && viewModel.logo == nil
 
         return VStack(alignment: .center, spacing: innerSpacing) {
             if let qrImage = viewModel.qrImage {
                 ZStack {
+                    if viewModel.isTransparentBackground {
+                        TransparencyCheckerboardView()
+                            .frame(width: imageSize, height: imageSize)
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8)
+                                    .strokeBorder(adaptiveBorderColor, lineWidth: 1)
+                            )
+                    }
+
                     Image(nsImage: qrImage)
-                        .interpolation(.none)
+                        .interpolation(useCrispNearestInterpolation ? .none : .high)
                         .resizable()
                         .scaledToFit()
                         .frame(width: imageSize, height: imageSize)
+                        .clipShape(RoundedRectangle(cornerRadius: viewModel.isTransparentBackground ? 8 : 0))
                         .accessibilityLabel("QR Code preview")
                         .accessibilityValue("QR Code generated with \(viewModel.selectedType.rawValue) type")
 
@@ -251,16 +265,28 @@ struct QRCodeStudioView: View {
                     }
                 }
 
-                // Scan-Ready Contrast Badge
-                Text(viewModel.contrastMessage)
-                    .font(.caption)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, isCompactHeight ? 5 : 6)
-                    .background(Color(nsColor: .controlBackgroundColor))
-                    .foregroundColor(viewModel.contrastColor)
-                    .cornerRadius(6)
+                // Honest Vision-Verified Scan Status Badge
+                HStack(spacing: 5) {
+                    if viewModel.scanVerificationState == .verifying {
+                        ProgressView()
+                            .controlSize(.mini)
+                    } else if let symbolName = viewModel.scanStatusSymbolName {
+                        Image(systemName: symbolName)
+                            .font(.caption)
+                    }
+
+                    Text(viewModel.scanStatusDisplayText)
+                        .font(.caption)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.82)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, isCompactHeight ? 5 : 6)
+                .background(Color(nsColor: .controlBackgroundColor))
+                .foregroundColor(viewModel.scanStatusColor)
+                .cornerRadius(6)
+                .accessibilityLabel("QR scan verification status")
+                .accessibilityValue(viewModel.scanStatusDisplayText)
 
                 // Compact Metadata Pills (EC, resolution, payload bytes)
                 ViewThatFits(in: .horizontal) {
@@ -434,22 +460,21 @@ struct QRCodeStudioView: View {
 
         var body: some View {
             VStack(alignment: .leading, spacing: isCompactHeight ? 10 : 12) {
-                // Inspector Header + Native Segmented Tab Switcher
+                // Inspector Header + Native Liquid Glass Tab Switcher
                 HStack(alignment: .center, spacing: 12) {
                     Text("Studio Inspector")
                         .font(.headline)
+                        .lineLimit(1)
 
                     Spacer(minLength: 8)
 
-                    Picker("Inspector Tab", selection: $selectedTab) {
-                        ForEach(InspectorTab.allCases) { tab in
-                            Text(tab.rawValue).tag(tab)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .controlSize(.regular)
-                    .frame(width: 152)
+                    LiquidGlassSegmentedControl(
+                        selection: $selectedTab,
+                        items: InspectorTab.allCases,
+                        controlSize: .regular,
+                        label: { $0.rawValue }
+                    )
+                    .fixedSize(horizontal: true, vertical: false)
                     .accessibilityLabel("Studio Inspector Tab")
                 }
 
@@ -488,12 +513,16 @@ struct QRCodeStudioView: View {
                     }
                     .controlSize(.small)
                     .fixedSize(horizontal: true, vertical: false)
+                    .disabled(viewModel.isTransparentBackground)
                     .accessibilityLabel("Swap foreground and background colors")
 
                     Spacer(minLength: 4)
 
                     ColorPicker("Background", selection: $viewModel.backgroundColor)
                         .lineLimit(1)
+                        .disabled(viewModel.isTransparentBackground)
+                        .opacity(viewModel.isTransparentBackground ? 0.45 : 1.0)
+                        .help(viewModel.isTransparentBackground ? "Disabled while Transparent Background is enabled" : "")
                         .accessibilityLabel("QR code background color")
                 }
 
@@ -535,6 +564,64 @@ struct QRCodeStudioView: View {
                     }
                 }
 
+                // Compact Surface & Gradient Toggles
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 14) {
+                        transparentBackgroundToggle
+                        Spacer(minLength: 4)
+                        foregroundGradientToggle
+                    }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        transparentBackgroundToggle
+                        foregroundGradientToggle
+                    }
+                }
+
+                // Conditional Gradient Controls (only shown when Foreground Gradient is ON)
+                if viewModel.useGradient {
+                    HStack(spacing: 10) {
+                        ColorPicker("End Color", selection: $viewModel.gradientEndColor)
+                            .lineLimit(1)
+                            .accessibilityLabel("Gradient end color")
+
+                        Spacer(minLength: 6)
+
+                        HStack(spacing: 6) {
+                            Text("Direction")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                                .lineLimit(1)
+
+                            Picker("Direction", selection: $viewModel.gradientDirection) {
+                                ForEach(QRGradientDirection.allCases) { direction in
+                                    Text(direction.label).tag(direction)
+                                }
+                            }
+                            .pickerStyle(.menu)
+                            .labelsHidden()
+                            .controlSize(.small)
+                            .frame(width: 98)
+                            .accessibilityLabel("Gradient direction")
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .background(Color(nsColor: .controlBackgroundColor))
+                    .cornerRadius(6)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6)
+                            .strokeBorder(adaptiveBorderColor.opacity(0.65), lineWidth: 1)
+                    )
+                }
+
+                // Compact 2-Column Shape Selectors (Modules & Eyes)
+                ViewThatFits(in: .horizontal) {
+                    shapeSelectorsRow(layout: .tabsRegular)
+                    shapeSelectorsRow(layout: .tabsSmall)
+                    shapeSelectorsRow(layout: .menu)
+                }
+
                 // Quiet Zone (Margin) & Error Correction (Compact 2-Column Row)
                 HStack(alignment: .top, spacing: 14) {
                     VStack(alignment: .leading, spacing: 4) {
@@ -543,7 +630,7 @@ struct QRCodeStudioView: View {
                             .foregroundColor(.secondary)
                             .lineLimit(1)
 
-                        Slider(value: $viewModel.margin, in: 0...4, step: 1)
+                        Slider(value: $viewModel.margin, in: 0...8, step: 1)
                             .controlSize(.small)
                             .accessibilityLabel("Quiet zone margin")
                             .accessibilityValue("\(viewModel.margin, specifier: "%.0f") modules")
@@ -561,12 +648,123 @@ struct QRCodeStudioView: View {
                         }
                         .labelsHidden()
                         .controlSize(.small)
-                        .disabled(viewModel.logo != nil)
-                        .help(viewModel.logo != nil ? "Error correction locked to High (30%) while logo is active" : "")
+                        .disabled(viewModel.isErrorCorrectionLocked)
+                        .help(viewModel.isErrorCorrectionLocked ? "Error correction locked to High (30%) while logo is active" : "")
                         .accessibilityLabel("Error correction level")
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
+            }
+        }
+
+        private var transparentBackgroundToggle: some View {
+            Toggle("Transparent Background", isOn: $viewModel.isTransparentBackground)
+                .toggleStyle(.checkbox)
+                .controlSize(.small)
+                .font(.caption)
+                .fixedSize(horizontal: true, vertical: false)
+                .accessibilityLabel("Transparent background")
+        }
+
+        private var foregroundGradientToggle: some View {
+            Toggle("Foreground Gradient", isOn: $viewModel.useGradient)
+                .toggleStyle(.checkbox)
+                .controlSize(.small)
+                .font(.caption)
+                .fixedSize(horizontal: true, vertical: false)
+                .accessibilityLabel("Foreground gradient")
+        }
+
+        private enum ShapeSelectorLayout {
+            case tabsRegular
+            case tabsSmall
+            case menu
+        }
+
+        @ViewBuilder
+        private func shapeSelectorsRow(layout: ShapeSelectorLayout) -> some View {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Modules")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+
+                    switch layout {
+                    case .tabsRegular:
+                        LiquidGlassSegmentedControl(
+                            selection: $viewModel.moduleStyle,
+                            items: QRModuleStyle.allCases,
+                            controlSize: .regular,
+                            label: { $0.label }
+                        )
+                        .fixedSize(horizontal: true, vertical: false)
+                        .accessibilityLabel("Module style")
+
+                    case .tabsSmall:
+                        LiquidGlassSegmentedControl(
+                            selection: $viewModel.moduleStyle,
+                            items: QRModuleStyle.allCases,
+                            controlSize: .small,
+                            label: { $0.label }
+                        )
+                        .fixedSize(horizontal: true, vertical: false)
+                        .accessibilityLabel("Module style")
+
+                    case .menu:
+                        Picker("Modules", selection: $viewModel.moduleStyle) {
+                            ForEach(QRModuleStyle.allCases) { style in
+                                Text(style.label).tag(style)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .labelsHidden()
+                        .controlSize(.small)
+                        .accessibilityLabel("Module style")
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Eyes")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+
+                    switch layout {
+                    case .tabsRegular:
+                        LiquidGlassSegmentedControl(
+                            selection: $viewModel.finderEyeStyle,
+                            items: QRFinderEyeStyle.allCases,
+                            controlSize: .regular,
+                            label: { $0.label }
+                        )
+                        .fixedSize(horizontal: true, vertical: false)
+                        .accessibilityLabel("Finder eye style")
+
+                    case .tabsSmall:
+                        LiquidGlassSegmentedControl(
+                            selection: $viewModel.finderEyeStyle,
+                            items: QRFinderEyeStyle.allCases,
+                            controlSize: .small,
+                            label: { $0.label }
+                        )
+                        .fixedSize(horizontal: true, vertical: false)
+                        .accessibilityLabel("Finder eye style")
+
+                    case .menu:
+                        Picker("Eyes", selection: $viewModel.finderEyeStyle) {
+                            ForEach(QRFinderEyeStyle.allCases) { style in
+                                Text(style.label).tag(style)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .labelsHidden()
+                        .controlSize(.small)
+                        .accessibilityLabel("Finder eye style")
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
 
@@ -812,6 +1010,41 @@ private struct ExportResolutionCard: View {
             RoundedRectangle(cornerRadius: 10)
                 .strokeBorder(adaptiveBorderColor, lineWidth: 1)
         )
+    }
+}
+
+// MARK: - Adaptive Transparency Checkerboard
+
+private struct TransparencyCheckerboardView: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    private let tileSize: CGFloat = 10
+
+    var body: some View {
+        Canvas { context, size in
+            let lightTile = colorScheme == .light ? Color(white: 0.96) : Color(white: 0.22)
+            let darkTile = colorScheme == .light ? Color(white: 0.86) : Color(white: 0.16)
+
+            context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(lightTile))
+
+            let columns = Int(ceil(size.width / tileSize))
+            let rows = Int(ceil(size.height / tileSize))
+
+            var darkPath = Path()
+            for row in 0..<rows {
+                for col in 0..<columns where (row + col).isMultiple(of: 2) {
+                    let rect = CGRect(
+                        x: CGFloat(col) * tileSize,
+                        y: CGFloat(row) * tileSize,
+                        width: tileSize,
+                        height: tileSize
+                    )
+                    darkPath.addRect(rect)
+                }
+            }
+            context.fill(darkPath, with: .color(darkTile))
+        }
+        .accessibilityHidden(true)
     }
 }
 
