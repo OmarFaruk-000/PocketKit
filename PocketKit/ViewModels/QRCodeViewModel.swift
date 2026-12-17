@@ -9,8 +9,33 @@ import CoreImage.CIFilterBuiltins
 import AppKit
 import UniformTypeIdentifiers
 
+enum QRScanVerificationState: Equatable, Sendable {
+    case idle
+    case verifying
+    case verified
+    case failed
+}
+
 @Observable
 final class QRCodeViewModel {
+    static let maxCaptionLength: Int = QRStyleOptions.maxCaptionLength
+
+    private struct CenterMarkConfiguration {
+        var type: QRCenterMarkType = .none
+        var symbolPreset: QRCenterSymbolPreset
+        var customImage: NSImage? = nil
+        var backingShape: QRCenterBackingShape = .roundedSquare
+        var scale: Double = QRStyleOptions.defaultCenterScale
+    }
+
+    private struct CaptionConfiguration {
+        var text: String = ""
+        var position: QRCaptionPosition = .bottom
+        var fontStyle: QRCaptionFontStyle = .sfPro
+        var weight: QRCaptionWeight = .semibold
+        var size: Double = QRStyleOptions.defaultCaptionSize
+    }
+
     var selectedType: QRType = .urlText {
         didSet { generateQRCode() }
     }
@@ -63,21 +88,274 @@ final class QRCodeViewModel {
     var backgroundColor: Color = .white {
         didSet { generateQRCode() }
     }
-    var correctionLevel: QRCorrectionLevel = .medium {
+
+    // Step 2 Studio Styling Options
+    var moduleStyle: QRModuleStyle = .sharp {
         didSet { generateQRCode() }
     }
+    var finderEyeStyle: QRFinderEyeStyle = .square {
+        didSet { generateQRCode() }
+    }
+    var isTransparentBackground: Bool = false {
+        didSet { generateQRCode() }
+    }
+    var useGradient: Bool = false {
+        didSet { generateQRCode() }
+    }
+    var gradientEndColor: Color = QRStyleOptions.defaultGradientEndColor {
+        didSet { generateQRCode() }
+    }
+    var gradientDirection: QRGradientDirection = .diagonal {
+        didSet { generateQRCode() }
+    }
+
+    // MARK: - Step 3 Per-Mode Center Mark & Smart Auto-Boost State
+
+    /// Per-mode isolated center mark configuration so each QR mode (`URL / Text`,
+    /// `Wi-Fi`, `Contact`) independently remembers its own mark type, symbol,
+    /// custom image, backing shape, and scale.
+    private var centerMarkByMode: [QRType: CenterMarkConfiguration] = [:]
+
+    private static func defaultSymbolPreset(for mode: QRType) -> QRCenterSymbolPreset {
+        switch mode {
+        case .urlText: return .link
+        case .wifi: return .wifi
+        case .vcard: return .contact
+        }
+    }
+
+    private func centerMarkConfig(for mode: QRType) -> CenterMarkConfiguration {
+        centerMarkByMode[mode] ?? CenterMarkConfiguration(symbolPreset: Self.defaultSymbolPreset(for: mode))
+    }
+
+    var centerMarkType: QRCenterMarkType {
+        get { centerMarkConfig(for: selectedType).type }
+        set {
+            var config = centerMarkConfig(for: selectedType)
+            guard config.type != newValue else { return }
+            config.type = newValue
+            centerMarkByMode[selectedType] = config
+            generateQRCode()
+        }
+    }
+
+    var centerSymbolPreset: QRCenterSymbolPreset {
+        get { centerMarkConfig(for: selectedType).symbolPreset }
+        set {
+            var config = centerMarkConfig(for: selectedType)
+            guard config.symbolPreset != newValue else { return }
+            config.symbolPreset = newValue
+            centerMarkByMode[selectedType] = config
+            generateQRCode()
+        }
+    }
+
+    var centerBackingShape: QRCenterBackingShape {
+        get { centerMarkConfig(for: selectedType).backingShape }
+        set {
+            var config = centerMarkConfig(for: selectedType)
+            guard config.backingShape != newValue else { return }
+            config.backingShape = newValue
+            centerMarkByMode[selectedType] = config
+            generateQRCode()
+        }
+    }
+
+    var centerScale: Double {
+        get { centerMarkConfig(for: selectedType).scale }
+        set {
+            let clamped = QRStyleOptions.clampedCenterScale(newValue)
+            var config = centerMarkConfig(for: selectedType)
+            guard config.scale != clamped else { return }
+            config.scale = clamped
+            centerMarkByMode[selectedType] = config
+            generateQRCode()
+        }
+    }
+
+    /// Active SF Symbol name rendered on the QR code when the active mode uses `.symbol`.
+    var activeCenterSymbolName: String? {
+        centerMarkType == .symbol ? centerSymbolPreset.symbolName : nil
+    }
+
+    /// Active custom logo rendered on the QR code when the active mode uses `.image`.
+    var activeCenterImage: NSImage? {
+        centerMarkType == .image ? centerMarkConfig(for: selectedType).customImage : nil
+    }
+
+    /// True when the active mode has a rendered center mark (an SF Symbol or a chosen image).
+    var hasActiveCenterMark: Bool {
+        let config = centerMarkConfig(for: selectedType)
+        switch config.type {
+        case .none:
+            return false
+        case .symbol:
+            return true
+        case .image:
+            return config.customImage != nil
+        }
+    }
+
+    /// When `true` and the active mode has an active center mark (`.symbol` or `.image`),
+    /// automatically enforces `Error Correction = .high` (30%).
+    var autoBoostErrorCorrectionForCenterMark: Bool = true {
+        didSet { generateQRCode() }
+    }
+
+    // MARK: - Step 4 Per-Mode Caption State
+
+    /// Per-mode isolated caption configuration so each QR mode (`URL / Text`,
+    /// `Wi-Fi`, `Contact`) independently remembers its own label text, position,
+    /// typeface, weight, and proportional size.
+    private var captionByMode: [QRType: CaptionConfiguration] = [:]
+
+    private func captionConfig(for mode: QRType) -> CaptionConfiguration {
+        captionByMode[mode] ?? CaptionConfiguration()
+    }
+
+    var captionText: String {
+        get { captionConfig(for: selectedType).text }
+        set {
+            let singleLine = newValue
+                .replacingOccurrences(of: "\r\n", with: " ")
+                .replacingOccurrences(of: "\n", with: " ")
+                .replacingOccurrences(of: "\r", with: " ")
+            let limited = String(singleLine.prefix(Self.maxCaptionLength))
+            var config = captionConfig(for: selectedType)
+            let changed = config.text != limited
+            guard changed || newValue != limited else { return }
+            config.text = limited
+            captionByMode[selectedType] = config
+            if changed {
+                generateQRCode()
+            }
+        }
+    }
+
+    var captionPosition: QRCaptionPosition {
+        get { captionConfig(for: selectedType).position }
+        set {
+            var config = captionConfig(for: selectedType)
+            guard config.position != newValue else { return }
+            config.position = newValue
+            captionByMode[selectedType] = config
+            generateQRCode()
+        }
+    }
+
+    var captionFontStyle: QRCaptionFontStyle {
+        get { captionConfig(for: selectedType).fontStyle }
+        set {
+            var config = captionConfig(for: selectedType)
+            guard config.fontStyle != newValue else { return }
+            config.fontStyle = newValue
+            captionByMode[selectedType] = config
+            generateQRCode()
+        }
+    }
+
+    var captionWeight: QRCaptionWeight {
+        get { captionConfig(for: selectedType).weight }
+        set {
+            var config = captionConfig(for: selectedType)
+            guard config.weight != newValue else { return }
+            config.weight = newValue
+            captionByMode[selectedType] = config
+            generateQRCode()
+        }
+    }
+
+    var captionSize: Double {
+        get { captionConfig(for: selectedType).size }
+        set {
+            let clamped = QRStyleOptions.clampedCaptionSize(newValue)
+            var config = captionConfig(for: selectedType)
+            guard config.size != clamped else { return }
+            config.size = clamped
+            captionByMode[selectedType] = config
+            generateQRCode()
+        }
+    }
+
+    /// True when the active mode has a non-empty caption after trimming whitespace.
+    var hasActiveCaption: Bool {
+        !captionText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    func clearCaption() {
+        captionText = ""
+    }
+
+    var styleOptions: QRStyleOptions {
+        QRStyleOptions(
+            moduleStyle: moduleStyle,
+            finderEyeStyle: finderEyeStyle,
+            isTransparentBackground: isTransparentBackground,
+            useGradient: useGradient,
+            gradientEndColor: gradientEndColor,
+            gradientDirection: gradientDirection,
+            centerBackingShape: centerBackingShape,
+            centerScale: centerScale,
+            centerSymbolName: activeCenterSymbolName,
+            captionText: captionText,
+            captionPosition: captionPosition,
+            captionFontStyle: captionFontStyle,
+            captionWeight: captionWeight,
+            captionSize: captionSize
+        )
+    }
+
+    /// User's chosen error correction level when error correction is not auto-boosted.
+    private var storedCorrectionLevel: QRCorrectionLevel = .medium
+
+    /// True when the currently active mode has an active center mark and Auto-Boost
+    /// is enabled, locking error correction to High (30%).
+    var isErrorCorrectionLocked: Bool {
+        autoBoostErrorCorrectionForCenterMark && hasActiveCenterMark
+    }
+
+    /// Active mode's effective error correction level. Automatically locks to `.high`
+    /// while Auto-Boost is enabled and the active mode has an active center mark, and
+    /// immediately restores the user's normal selection when switching to a mark-free
+    /// mode, clearing the mark, or disabling Auto-Boost.
+    var correctionLevel: QRCorrectionLevel {
+        get {
+            isErrorCorrectionLocked ? .high : storedCorrectionLevel
+        }
+        set {
+            guard !isErrorCorrectionLocked else { return }
+            storedCorrectionLevel = newValue
+            generateQRCode()
+        }
+    }
+
     var outputDimension: CGFloat = 1024
     var margin: CGFloat = 2 {
         didSet { generateQRCode() }
     }
 
+    /// Backward-compatible custom logo property scoped strictly to the currently active mode.
+    /// Setting a non-nil image switches the active mode's center mark type to `.image`;
+    /// clearing it switches back to `.none` if the active mode is currently `.image`.
     var logo: NSImage? {
-        didSet {
-            if logo != nil {
-                correctionLevel = .high
+        get { centerMarkConfig(for: selectedType).customImage }
+        set {
+            var config = centerMarkConfig(for: selectedType)
+            config.customImage = newValue
+            if newValue != nil {
+                config.type = .image
+            } else if config.type == .image {
+                config.type = .none
             }
+            centerMarkByMode[selectedType] = config
             generateQRCode()
         }
+    }
+
+    /// Bridged alias for the currently active mode's logo image.
+    var logoImage: NSImage? {
+        get { logo }
+        set { logo = newValue }
     }
 
     var isGenerating: Bool = false
@@ -85,19 +363,35 @@ final class QRCodeViewModel {
     /// Non-intrusive validation message (capacity overflow etc.), shown under the preview.
     private(set) var validationMessage: String?
 
-    /// Exact WCAG 2.x contrast ratio between foreground and background colors.
+    /// Exact WCAG 2.x contrast ratio between foreground (worst-case if gradient is enabled)
+    /// and background colors.
     var contrastRatio: Double {
-        QRCodeService.shared.calculateContrastRatio(foreground: foregroundColor, background: backgroundColor)
+        let primaryRatio = QRCodeService.shared.calculateContrastRatio(
+            foreground: foregroundColor,
+            background: backgroundColor
+        )
+        guard useGradient else { return primaryRatio }
+        let endRatio = QRCodeService.shared.calculateContrastRatio(
+            foreground: gradientEndColor,
+            background: backgroundColor
+        )
+        return min(primaryRatio, endRatio)
     }
 
     /// True when foreground is darker than background (conventional, most-scannable polarity).
     var isForegroundDarkerThanBackground: Bool {
-        QRCodeService.shared.calculateRelativeLuminance(of: foregroundColor)
-            < QRCodeService.shared.calculateRelativeLuminance(of: backgroundColor)
+        let bgLuminance = QRCodeService.shared.calculateRelativeLuminance(of: backgroundColor)
+        let fgDarker = QRCodeService.shared.calculateRelativeLuminance(of: foregroundColor) < bgLuminance
+        guard useGradient else { return fgDarker }
+        let endDarker = QRCodeService.shared.calculateRelativeLuminance(of: gradientEndColor) < bgLuminance
+        return fgDarker && endDarker
     }
 
     /// Computed contrast label for UI.
     var contrastMessage: String {
+        if isTransparentBackground {
+            return "Transparent BG • Check surface contrast"
+        }
         let ratio = contrastRatio
         let formatted = String(format: "%.1f", ratio)
         if ratio >= 4.5 {
@@ -113,14 +407,126 @@ final class QRCodeViewModel {
         }
     }
 
-    /// Color for contrast badge (Green/Amber/Red).
+    /// Color for contrast badge (Green/Amber/Red, or neutral secondary on transparent background).
     var contrastColor: Color {
+        if isTransparentBackground {
+            return .secondary
+        }
         if contrastRatio >= 4.5 && isForegroundDarkerThanBackground {
             return .green
         } else if contrastRatio >= 3.0 {
             return .orange
         } else {
             return .red
+        }
+    }
+
+    // MARK: - Vision Scan Verification Status
+
+    /// Live status of Apple Vision QR decode verification on the rendered preview image.
+    private(set) var scanVerificationState: QRScanVerificationState = .idle
+
+    /// True when the active foreground (or gradient average) is dark enough to test against white.
+    private var isDarkForegroundForTestBackdrop: Bool {
+        let primaryLuminance = QRCodeService.shared.calculateRelativeLuminance(of: foregroundColor)
+        if useGradient {
+            let endLuminance = QRCodeService.shared.calculateRelativeLuminance(of: gradientEndColor)
+            return ((primaryLuminance + endLuminance) / 2.0) < 0.5
+        }
+        return primaryLuminance < 0.5
+    }
+
+    /// Honest primary status message backed by real Apple Vision QR decoding.
+    var scanStatusMessage: String {
+        switch scanVerificationState {
+        case .idle, .verifying:
+            return "Verifying scan..."
+        case .verified:
+            if isTransparentBackground {
+                return "Transparent BG • Geometry verified, check surface contrast"
+            }
+            let ratio = contrastRatio
+            let formatted = String(format: "%.1f", ratio)
+            if ratio >= 4.5 {
+                return isForegroundDarkerThanBackground
+                    ? "Scan-Verified • High Contrast (\(formatted):1)"
+                    : "Scan-Verified • Inverted Colors (\(formatted):1)"
+            } else {
+                return "Scan-Verified • Low Contrast (\(formatted):1)"
+            }
+        case .failed:
+            return "Hard to Scan"
+        }
+    }
+
+    /// Actionable hint shown when Vision fails to decode the rendered QR code.
+    var scanStatusHint: String? {
+        guard scanVerificationState == .failed else { return nil }
+        if margin < 2 {
+            return "Increase Quiet Zone (2+)"
+        }
+        if !isTransparentBackground && contrastRatio < 4.5 {
+            return "Increase color contrast"
+        }
+        if !isTransparentBackground && !isForegroundDarkerThanBackground {
+            return "Swap to dark foreground on light background"
+        }
+        if hasActiveCenterMark && !autoBoostErrorCorrectionForCenterMark && correctionLevel != .high {
+            return "Enable High EC or reduce center mark size"
+        }
+        if hasActiveCenterMark && centerScale > 0.22 {
+            return "Reduce center mark size or adjust backing"
+        }
+        if hasActiveCenterMark && (moduleStyle == .dots || finderEyeStyle == .circle) {
+            return "Try Rounded/Soft or smaller center mark"
+        }
+        if moduleStyle == .dots || finderEyeStyle == .circle {
+            return "Try Rounded/Soft or higher Quiet Zone"
+        }
+        if hasActiveCenterMark {
+            return "Try smaller center mark or higher Quiet Zone"
+        }
+        return "Try Rounded/Soft or higher Quiet Zone"
+    }
+
+    /// Full badge text combining verification status and any actionable hint.
+    var scanStatusDisplayText: String {
+        if let hint = scanStatusHint {
+            return "\(scanStatusMessage) • \(hint)"
+        }
+        return scanStatusMessage
+    }
+
+    /// Badge tint color: Green only when Vision succeeds and contrast is healthy;
+    /// Amber when Vision succeeds with low/inverted contrast; Red when Vision fails.
+    var scanStatusColor: Color {
+        switch scanVerificationState {
+        case .idle, .verifying:
+            return .secondary
+        case .verified:
+            if isTransparentBackground {
+                return .secondary
+            }
+            return (contrastRatio >= 4.5 && isForegroundDarkerThanBackground) ? .green : .orange
+        case .failed:
+            return .red
+        }
+    }
+
+    /// SF Symbol paired with the scan status badge.
+    var scanStatusSymbolName: String? {
+        switch scanVerificationState {
+        case .idle, .verifying:
+            return nil
+        case .verified:
+            if isTransparentBackground {
+                return "checkmark.circle"
+            }
+            return (contrastRatio >= 4.5 && isForegroundDarkerThanBackground)
+                ? "checkmark.seal.fill"
+                : "exclamationmark.triangle.fill"
+        case .failed:
+            return "exclamationmark.triangle.fill"
         }
     }
 
@@ -135,6 +541,7 @@ final class QRCodeViewModel {
     private(set) var svgData: String?
 
     private var generationCounter: UInt64 = 0
+    private var verificationTask: Task<Void, Never>?
 
     private var isPayloadValid: Bool {
         switch selectedType {
@@ -197,6 +604,8 @@ final class QRCodeViewModel {
         // Increment counter immediately to invalidate previous tasks
         let currentGeneration = generationCounter + 1
         generationCounter = currentGeneration
+        verificationTask?.cancel()
+        verificationTask = nil
 
         guard isPayloadValid else {
             qrImage = nil
@@ -204,17 +613,19 @@ final class QRCodeViewModel {
             svgData = nil
             isGenerating = false
             validationMessage = nil
+            scanVerificationState = .idle
             return
         }
 
         let payloadBytes = payload.utf8.count
-        let capacity = QRCodeService.byteCapacity(for: correctionLevel, hasLogo: logo != nil)
+        let capacity = QRCodeService.byteCapacity(for: correctionLevel, hasLogo: isErrorCorrectionLocked)
         guard payloadBytes <= capacity else {
             qrImage = nil
             pngData = nil
             svgData = nil
             isGenerating = false
             validationMessage = "Content exceeds QR capacity for current error correction level"
+            scanVerificationState = .idle
             return
         }
         validationMessage = nil
@@ -227,9 +638,12 @@ final class QRCodeViewModel {
         let backgroundColor = self.backgroundColor
         let dimension = self.outputDimension
         let margin = self.margin
-        let logo = self.logo
+        let logo = self.activeCenterImage
+        let styleOptions = self.styleOptions
+        let autoBoostErrorCorrection = self.autoBoostErrorCorrectionForCenterMark
+        let isDarkForeground = self.isDarkForegroundForTestBackdrop
 
-        Task.detached(priority: .userInitiated) {
+        Task.detached(priority: .userInitiated) { [weak self] in
             let result = await QRCodeService.shared.generate(
                 payload: payload,
                 correctionLevel: correctionLevel,
@@ -237,15 +651,69 @@ final class QRCodeViewModel {
                 backgroundColor: backgroundColor,
                 dimension: dimension,
                 margin: margin,
-                logo: logo
+                logo: logo,
+                style: styleOptions,
+                autoBoostErrorCorrection: autoBoostErrorCorrection
             )
 
             await MainActor.run {
-                guard self.generationCounter == currentGeneration else { return }
+                guard let self, self.generationCounter == currentGeneration else { return }
                 self.qrImage = result.image
                 self.pngData = result.data
                 self.svgData = result.svgString
                 self.isGenerating = false
+
+                let renderedCGImage = result.image?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+                self.scheduleScanVerification(
+                    cgImage: renderedCGImage,
+                    expectedPayload: payload,
+                    isTransparentBackground: styleOptions.isTransparentBackground,
+                    isDarkForeground: isDarkForeground,
+                    generation: currentGeneration
+                )
+            }
+        }
+    }
+
+    private func scheduleScanVerification(
+        cgImage: CGImage?,
+        expectedPayload: String,
+        isTransparentBackground: Bool,
+        isDarkForeground: Bool,
+        generation: UInt64
+    ) {
+        verificationTask?.cancel()
+        verificationTask = nil
+
+        guard let cgImage else {
+            scanVerificationState = .idle
+            return
+        }
+
+        scanVerificationState = .verifying
+
+        verificationTask = Task { [weak self] in
+            // Short debounce so rapid slider or color-picker edits cancel cleanly at 60fps
+            do {
+                try await Task.sleep(nanoseconds: 100_000_000)
+            } catch {
+                return
+            }
+            guard !Task.isCancelled else { return }
+
+            let result = await Task.detached(priority: .utility) {
+                QRCodeService.verifyQRCode(
+                    cgImage: cgImage,
+                    expectedPayload: expectedPayload,
+                    isTransparentBackground: isTransparentBackground,
+                    isDarkForeground: isDarkForeground
+                )
+            }.value
+
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                guard let self, self.generationCounter == generation else { return }
+                self.scanVerificationState = result.isVerified ? .verified : .failed
             }
         }
     }
@@ -286,6 +754,7 @@ final class QRCodeViewModel {
     @MainActor
     func exportPNG() async -> Bool {
         guard let qrImage else { return false }
+        let cachedPNGData = self.pngData
 
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.png]
@@ -300,6 +769,16 @@ final class QRCodeViewModel {
                     continuation.resume(returning: false)
                     return
                 }
+                if let cachedPNGData {
+                    do {
+                        try cachedPNGData.write(to: url, options: .atomic)
+                        continuation.resume(returning: true)
+                        return
+                    } catch {
+                        continuation.resume(returning: false)
+                        return
+                    }
+                }
                 let success = self.saveImage(qrImage, to: url)
                 continuation.resume(returning: success)
             }
@@ -313,15 +792,28 @@ final class QRCodeViewModel {
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
 
+        let targetType = self.selectedType
         panel.begin { response in
-            guard response == .OK, let url = panel.url else { return }
-            self.logo = NSImage(contentsOf: url)
-            self.correctionLevel = .high
+            guard response == .OK,
+                  let url = panel.url,
+                  let image = NSImage(contentsOf: url) else {
+                return
+            }
+            var config = self.centerMarkConfig(for: targetType)
+            config.customImage = image
+            config.type = .image
+            self.centerMarkByMode[targetType] = config
+            if self.selectedType == targetType {
+                self.generateQRCode()
+            }
         }
     }
 
     func removeLogo() {
-        self.logo = nil
+        var config = centerMarkConfig(for: selectedType)
+        config.customImage = nil
+        centerMarkByMode[selectedType] = config
+        generateQRCode()
     }
 
     func applySample() {
