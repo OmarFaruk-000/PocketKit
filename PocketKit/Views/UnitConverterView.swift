@@ -6,9 +6,13 @@
 //
 
 import SwiftUI
+import AppKit
 
 struct UnitConverterView: View {
     @State private var viewModel = UnitConverterViewModel()
+    @State private var inputText: String = "1"
+    @State private var lastValidInput: String = "1"
+    @State private var showInvalidInputAlert: Bool = false
     @State private var history: [ConversionRecord] = []
     @State private var showFeedback: Bool = false
     @State private var feedbackMessage: String = ""
@@ -24,10 +28,16 @@ struct UnitConverterView: View {
         ZStack(alignment: .bottom) {
             GeometryReader { geometry in
                 let detailWidth = geometry.size.width
+                let showSideHistory = detailWidth >= 1000
+                let contentWidth = showSideHistory ? detailWidth - 281 : detailWidth
+                let horizontalPadding: CGFloat = contentWidth >= 820 ? 24 : 16
 
-                if detailWidth >= 860 {
+                if showSideHistory {
                     HStack(spacing: 0) {
-                        mainConverterScroll(includeHistoryBelow: false)
+                        mainConverterScroll(
+                            includeHistoryBelow: false,
+                            horizontalPadding: horizontalPadding
+                        )
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                         Divider()
@@ -48,7 +58,10 @@ struct UnitConverterView: View {
                             .background(Color(nsColor: .windowBackgroundColor))
                     }
                 } else {
-                    mainConverterScroll(includeHistoryBelow: true)
+                    mainConverterScroll(
+                        includeHistoryBelow: true,
+                        horizontalPadding: horizontalPadding
+                    )
                 }
             }
 
@@ -67,7 +80,18 @@ struct UnitConverterView: View {
             }
         }
         .animation(.spring(response: 0.3, dampingFraction: 0.8), value: showFeedback)
-        .onAppear(perform: loadHistory)
+        .onAppear {
+            loadHistory()
+            syncInputFromViewModel(viewModel.fromValueString)
+        }
+        .onChange(of: viewModel.fromValueString) { _, newValue in
+            syncInputFromViewModel(newValue)
+        }
+        .alert("Numbers Only", isPresented: $showInvalidInputAlert) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Enter digits (0–9), a decimal point (.), a minus sign (-), or 'e' for scientific notation.")
+        }
         .alert(Text("Delete This Calculation?"), isPresented: $showDeleteConfirmation, actions: {
             Button("Delete", role: .destructive) {
                 if let item = pendingDeleteEntry { deleteHistoryItem(item) }
@@ -92,16 +116,16 @@ struct UnitConverterView: View {
         }, message: { Text(viewModel.selectedHistoryIDs.count == 1 ? "This entry will be permanently removed from your conversion history." : "This will permanently remove the selected entries from your conversion history.") })
     }
 
-    private func mainConverterScroll(includeHistoryBelow: Bool = false) -> some View {
+    private func mainConverterScroll(includeHistoryBelow: Bool = false, horizontalPadding: CGFloat = 24) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 categoryBar
-                    .padding(.horizontal, 24)
+                    .padding(.horizontal, horizontalPadding)
                     .padding(.top, 16)
                 heroInputCard
-                    .padding(.horizontal, 24)
+                    .padding(.horizontal, horizontalPadding)
                 equivalentGrid
-                    .padding(.horizontal, 24)
+                    .padding(.horizontal, horizontalPadding)
 
                 if includeHistoryBelow && !history.isEmpty {
                     StackedHistorySection(
@@ -116,7 +140,7 @@ struct UnitConverterView: View {
                         onBulkDelete: { showBulkDeleteConfirmation = true },
                         onLoad: loadHistoryItem
                     )
-                    .padding(.horizontal, 24)
+                    .padding(.horizontal, horizontalPadding)
                 }
             }
             .padding(.vertical, 16)
@@ -127,30 +151,14 @@ struct UnitConverterView: View {
 
     private var categoryBar: some View {
         VStack(alignment: .leading, spacing: 10) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(ConversionCategory.allCases) { category in
-                        Button {
-                            viewModel.selectedCategory = category
-                        } label: {
-                            Text(category.rawValue)
-                                .font(.system(size: 13, weight: .medium))
-                                .lineLimit(1)
-                                .fixedSize(horizontal: true, vertical: false)
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 8)
-                                .background(viewModel.selectedCategory == category ? Color.accentColor : Color(nsColor: .controlBackgroundColor))
-                                .foregroundColor(viewModel.selectedCategory == category ? .white : .primary)
-                                .cornerRadius(8)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 8)
-                                        .strokeBorder(Color.secondary.opacity(0.2), lineWidth: 1)
-                                )
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
+            LiquidGlassSegmentedControl(
+                selection: $viewModel.selectedCategory,
+                items: ConversionCategory.allCases,
+                controlSize: .regular,
+                label: { $0.rawValue }
+            )
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityLabel("Unit Category")
 
             TextField("Filter units...", text: Binding(
                 get: { viewModel.searchText },
@@ -198,7 +206,7 @@ struct UnitConverterView: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 10) {
-                    TextField("0.0", text: $viewModel.fromValueString)
+                    TextField("0.0", text: $inputText)
                         .font(.system(size: 32, weight: .bold, design: .rounded))
                         .monospacedDigit()
                         .textFieldStyle(.plain)
@@ -207,6 +215,9 @@ struct UnitConverterView: View {
                         .background(Color(nsColor: .textBackgroundColor))
                         .cornerRadius(8)
                         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.secondary.opacity(0.2), lineWidth: 1))
+                        .onChange(of: inputText) { _, newValue in
+                            handleUserInputChange(newValue)
+                        }
 
                     Button { viewModel.fromValueString = "0" } label: {
                         Image(systemName: "xmark.circle.fill").foregroundColor(.secondary)
@@ -305,7 +316,7 @@ struct UnitConverterView: View {
                     onUse: {
                         if let index = viewModel.currentUnits.firstIndex(where: { $0.name == conversion.name }) {
                             viewModel.fromUnitIndex = index
-                            viewModel.fromValueString = conversion.value
+                            viewModel.fromValueString = conversion.value.replacingOccurrences(of: ",", with: "")
                         }
                     },
                     onCopy: {
@@ -319,7 +330,99 @@ struct UnitConverterView: View {
 
     private func loadHistoryItem(_ item: ConversionRecord) {
         viewModel.loadFromHistory(item)
+        let normalized = viewModel.fromValueString.replacingOccurrences(of: ",", with: "")
+        if normalized != viewModel.fromValueString {
+            viewModel.fromValueString = normalized
+        }
+        syncInputFromViewModel(viewModel.fromValueString)
         showFeedback(message: "Loaded \(item.fromValue) \(item.fromUnit)", isError: false)
+    }
+
+    private func handleUserInputChange(_ newValue: String) {
+        // Ignore no-op updates caused by programmatic syncs or invalid-edit restoration.
+        if newValue == lastValidInput {
+            return
+        }
+
+        if Self.isValidNumericInput(newValue) {
+            lastValidInput = newValue
+            if viewModel.fromValueString != newValue {
+                viewModel.fromValueString = newValue
+            }
+        } else {
+            inputText = lastValidInput
+            NSSound.beep()
+            if !showInvalidInputAlert {
+                showInvalidInputAlert = true
+            }
+        }
+    }
+
+    private func syncInputFromViewModel(_ value: String) {
+        let normalized = value.replacingOccurrences(of: ",", with: "")
+        if lastValidInput != normalized {
+            lastValidInput = normalized
+        }
+        if inputText != normalized {
+            inputText = normalized
+        }
+    }
+
+    /// Validates numeric editing inputs: empty, optional leading `-`, ASCII digits `0-9`,
+    /// at most one `.` before any exponent, and optional scientific notation (`e`/`E` after
+    /// at least one digit, optionally followed by a single `+` or `-` and digits).
+    private static func isValidNumericInput(_ text: String) -> Bool {
+        if text.isEmpty { return true }
+
+        var hasMantissaDigit = false
+        var hasDecimalPoint = false
+        var hasExponent = false
+        var hasExponentSign = false
+        var hasExponentDigit = false
+
+        for (index, scalar) in text.unicodeScalars.enumerated() {
+            switch scalar {
+            case "0"..."9":
+                if hasExponent {
+                    hasExponentDigit = true
+                } else {
+                    hasMantissaDigit = true
+                }
+
+            case ".":
+                if hasDecimalPoint || hasExponent {
+                    return false
+                }
+                hasDecimalPoint = true
+
+            case "-":
+                if index == 0 {
+                    continue
+                } else if hasExponent && !hasExponentSign && !hasExponentDigit {
+                    hasExponentSign = true
+                } else {
+                    return false
+                }
+
+            case "+":
+                if hasExponent && !hasExponentSign && !hasExponentDigit {
+                    hasExponentSign = true
+                } else {
+                    return false
+                }
+
+            case "e", "E":
+                if hasExponent || !hasMantissaDigit {
+                    return false
+                }
+                hasExponent = true
+
+            default:
+                return false
+            }
+        }
+
+        return true
     }
 
     private func deleteHistoryItem(_ item: ConversionRecord) {

@@ -12,7 +12,7 @@ struct PocketKitApp: App {
     var body: some Scene {
         WindowGroup(id: "main") {
             ContentView()
-                .frame(minWidth: 740, minHeight: 540)
+                .frame(minWidth: 960, minHeight: 600)
         }
         .commands {
             CommandGroup(replacing: .appInfo) {
@@ -34,7 +34,7 @@ struct PocketKitApp: App {
         .windowStyle(.titleBar)
         .windowToolbarStyle(.unified(showsTitle: false))
         .windowResizability(.contentMinSize)
-        .defaultSize(width: 1120, height: 740)
+        .defaultSize(width: 1120, height: 720)
 
         // Single-instance About window (a `Window` scene never duplicates).
         Window("About PocketKit", id: AboutPocketKitView.windowID) {

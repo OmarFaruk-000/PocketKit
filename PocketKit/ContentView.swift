@@ -48,13 +48,13 @@ struct ContentView: View {
     var body: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
             SidebarContent()
-                .navigationSplitViewColumnWidth(min: 230, ideal: 255, max: 290)
+                .navigationSplitViewColumnWidth(min: 200, ideal: 220, max: 260)
                 .background(.ultraThinMaterial)
         } detail: {
             DetailContainer(selectedTool: $selectedTool)
         }
         .navigationSplitViewStyle(.balanced)
-        .frame(minWidth: 380, minHeight: 440)
+        .frame(minWidth: 960, minHeight: 600)
         .onAppear {
             // One-time cleanup of legacy persisted disclosure defaults from
             // earlier @AppStorage versions (no-op if keys are absent).
@@ -369,7 +369,7 @@ struct SubToolRowView: View {
                     Text(tool.rawValue)
                         .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
                         .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
+                        .minimumScaleFactor(0.85)
                     Spacer()
                 }
                 .contentShape(Rectangle())
@@ -466,7 +466,11 @@ struct AppHeaderView: View {
             }
             VStack(alignment: .leading, spacing: 0) {
                 Text("PocketKit").font(.system(size: 16, weight: .bold))
-                Text("Zero Dependencies • Offline").font(.system(size: 10, weight: .medium)).foregroundColor(.secondary)
+                Text("Zero Dependencies • Offline")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
             }
         }
     }
