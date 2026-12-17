@@ -145,7 +145,7 @@ enum QRCaptionFontStyle: String, CaseIterable, Identifiable, Hashable, Sendable 
     var id: String { rawValue }
     var label: String { rawValue }
 
-    var svgFontFamily: String {
+    nonisolated var svgFontFamily: String {
         switch self {
         case .sfPro:
             return "-apple-system, BlinkMacSystemFont, \"SF Pro Display\", sans-serif"
@@ -168,7 +168,7 @@ enum QRCaptionWeight: String, CaseIterable, Identifiable, Hashable, Sendable {
     var id: String { rawValue }
     var label: String { rawValue }
 
-    var svgFontWeight: Int {
+    nonisolated var svgFontWeight: Int {
         switch self {
         case .regular: return 400
         case .medium: return 500
@@ -178,8 +178,39 @@ enum QRCaptionWeight: String, CaseIterable, Identifiable, Hashable, Sendable {
     }
 }
 
+enum QRPDFColorSpace: String, CaseIterable, Identifiable, Sendable, Hashable {
+    case sRGB = "sRGB (Standard)"
+    case cmyk = "CMYK (Print)"
+    case grayscale = "Grayscale"
+
+    var id: String { rawValue }
+    var label: String { rawValue }
+    var displayTitle: String { rawValue }
+
+    var shortName: String {
+        switch self {
+        case .sRGB: return "sRGB"
+        case .cmyk: return "CMYK"
+        case .grayscale: return "Grayscale"
+        }
+    }
+
+    var menuTitle: String {
+        "PDF — \(rawValue)..."
+    }
+
+    var defaultFileName: String {
+        switch self {
+        case .sRGB: return "PocketKit-QR.pdf"
+        case .cmyk: return "PocketKit-QR-CMYK.pdf"
+        case .grayscale: return "PocketKit-QR-Grayscale.pdf"
+        }
+    }
+}
+
 struct QRStyleOptions: Hashable, Sendable {
     static let defaultGradientEndColor = Color(red: 0.16, green: 0.35, blue: 0.78)
+    static let defaultCaptionColor: Color = .black
     static let centerScaleRange: ClosedRange<Double> = 0.12...0.26
     static let defaultCenterScale: Double = 0.20
     static let captionSizeRange: ClosedRange<Double> = 0.035...0.085
@@ -215,6 +246,8 @@ struct QRStyleOptions: Hashable, Sendable {
             }
         }
     }
+    var useCustomCaptionColor: Bool
+    var captionColor: Color
 
     var trimmedCaptionText: String {
         captionText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -248,7 +281,9 @@ struct QRStyleOptions: Hashable, Sendable {
         captionPosition: QRCaptionPosition = .bottom,
         captionFontStyle: QRCaptionFontStyle = .sfPro,
         captionWeight: QRCaptionWeight = .semibold,
-        captionSize: Double = QRStyleOptions.defaultCaptionSize
+        captionSize: Double = QRStyleOptions.defaultCaptionSize,
+        useCustomCaptionColor: Bool = false,
+        captionColor: Color = QRStyleOptions.defaultCaptionColor
     ) {
         self.moduleStyle = moduleStyle
         self.finderEyeStyle = finderEyeStyle
@@ -264,6 +299,8 @@ struct QRStyleOptions: Hashable, Sendable {
         self.captionFontStyle = captionFontStyle
         self.captionWeight = captionWeight
         self.captionSize = Self.clampedCaptionSize(captionSize)
+        self.useCustomCaptionColor = useCustomCaptionColor
+        self.captionColor = captionColor
     }
 }
 

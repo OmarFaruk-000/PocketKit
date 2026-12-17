@@ -16,6 +16,38 @@ enum QRScanVerificationState: Equatable, Sendable {
     case failed
 }
 
+enum QRPDFExportOutcome: Equatable, Sendable {
+    case saved(QRPDFColorSpace)
+    case cancelled
+    case failed(String)
+}
+
+/// Lightweight `Sendable` `Transferable` payload backing native macOS `ShareLink`
+/// so AirDrop, Notes, Add to Photos, Freeform, and Mail reliably receive a crisp PNG.
+struct ShareableQRPNG: Transferable, Sendable {
+    let pngData: Data
+    let suggestedFilename: String
+
+    nonisolated init(pngData: Data, suggestedFilename: String = "PocketKit-QR.png") {
+        self.pngData = pngData
+        self.suggestedFilename = suggestedFilename
+    }
+
+    nonisolated static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(exportedContentType: .png) { item in
+            let directory = FileManager.default.temporaryDirectory
+                .appendingPathComponent("PocketKitShare", isDirectory: true)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let fileURL = directory.appendingPathComponent(item.suggestedFilename, isDirectory: false)
+            try item.pngData.write(to: fileURL, options: .atomic)
+            return SentTransferredFile(fileURL)
+        }
+        DataRepresentation(exportedContentType: .png) { item in
+            item.pngData
+        }
+    }
+}
+
 @Observable
 final class QRCodeViewModel {
     static let maxCaptionLength: Int = QRStyleOptions.maxCaptionLength
@@ -34,6 +66,8 @@ final class QRCodeViewModel {
         var fontStyle: QRCaptionFontStyle = .sfPro
         var weight: QRCaptionWeight = .semibold
         var size: Double = QRStyleOptions.defaultCaptionSize
+        var useCustomColor: Bool = false
+        var color: Color = QRStyleOptions.defaultCaptionColor
     }
 
     var selectedType: QRType = .urlText {
@@ -277,6 +311,28 @@ final class QRCodeViewModel {
         }
     }
 
+    var useCustomCaptionColor: Bool {
+        get { captionConfig(for: selectedType).useCustomColor }
+        set {
+            var config = captionConfig(for: selectedType)
+            guard config.useCustomColor != newValue else { return }
+            config.useCustomColor = newValue
+            captionByMode[selectedType] = config
+            generateQRCode()
+        }
+    }
+
+    var captionColor: Color {
+        get { captionConfig(for: selectedType).color }
+        set {
+            var config = captionConfig(for: selectedType)
+            guard config.color != newValue else { return }
+            config.color = newValue
+            captionByMode[selectedType] = config
+            generateQRCode()
+        }
+    }
+
     /// True when the active mode has a non-empty caption after trimming whitespace.
     var hasActiveCaption: Bool {
         !captionText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -301,7 +357,9 @@ final class QRCodeViewModel {
             captionPosition: captionPosition,
             captionFontStyle: captionFontStyle,
             captionWeight: captionWeight,
-            captionSize: captionSize
+            captionSize: captionSize,
+            useCustomCaptionColor: useCustomCaptionColor,
+            captionColor: captionColor
         )
     }
 
@@ -633,45 +691,48 @@ final class QRCodeViewModel {
         isGenerating = true
 
         let payload = self.payload
-        let correctionLevel = self.correctionLevel
-        let foregroundColor = self.foregroundColor
-        let backgroundColor = self.backgroundColor
-        let dimension = self.outputDimension
-        let margin = self.margin
-        let logo = self.activeCenterImage
         let styleOptions = self.styleOptions
-        let autoBoostErrorCorrection = self.autoBoostErrorCorrectionForCenterMark
         let isDarkForeground = self.isDarkForegroundForTestBackdrop
 
-        Task.detached(priority: .userInitiated) { [weak self] in
-            let result = await QRCodeService.shared.generate(
-                payload: payload,
-                correctionLevel: correctionLevel,
-                foregroundColor: foregroundColor,
-                backgroundColor: backgroundColor,
-                dimension: dimension,
-                margin: margin,
-                logo: logo,
-                style: styleOptions,
-                autoBoostErrorCorrection: autoBoostErrorCorrection
+        guard let job = QRCodeService.shared.prepareRenderJob(
+            payload: payload,
+            correctionLevel: self.correctionLevel,
+            foregroundColor: self.foregroundColor,
+            backgroundColor: self.backgroundColor,
+            dimension: self.outputDimension,
+            margin: self.margin,
+            logo: self.activeCenterImage,
+            style: styleOptions,
+            autoBoostErrorCorrection: self.autoBoostErrorCorrectionForCenterMark
+        ) else {
+            qrImage = nil
+            pngData = nil
+            svgData = nil
+            isGenerating = false
+            scanVerificationState = .idle
+            return
+        }
+
+        let isTransparentBackground = styleOptions.isTransparentBackground
+
+        Task { @MainActor [weak self] in
+            let output = await Task.detached(priority: .userInitiated) {
+                QRCodeService.render(job: job)
+            }.value
+
+            guard let self, self.generationCounter == currentGeneration else { return }
+            self.qrImage = output.cgImage.map { NSImage(cgImage: $0, size: output.imageSize) }
+            self.pngData = output.pngData
+            self.svgData = output.svgString
+            self.isGenerating = false
+
+            self.scheduleScanVerification(
+                cgImage: output.cgImage,
+                expectedPayload: payload,
+                isTransparentBackground: isTransparentBackground,
+                isDarkForeground: isDarkForeground,
+                generation: currentGeneration
             )
-
-            await MainActor.run {
-                guard let self, self.generationCounter == currentGeneration else { return }
-                self.qrImage = result.image
-                self.pngData = result.data
-                self.svgData = result.svgString
-                self.isGenerating = false
-
-                let renderedCGImage = result.image?.cgImage(forProposedRect: nil, context: nil, hints: nil)
-                self.scheduleScanVerification(
-                    cgImage: renderedCGImage,
-                    expectedPayload: payload,
-                    isTransparentBackground: styleOptions.isTransparentBackground,
-                    isDarkForeground: isDarkForeground,
-                    generation: currentGeneration
-                )
-            }
         }
     }
 
@@ -692,7 +753,7 @@ final class QRCodeViewModel {
 
         scanVerificationState = .verifying
 
-        verificationTask = Task { [weak self] in
+        verificationTask = Task { @MainActor [weak self] in
             // Short debounce so rapid slider or color-picker edits cancel cleanly at 60fps
             do {
                 try await Task.sleep(nanoseconds: 100_000_000)
@@ -711,10 +772,8 @@ final class QRCodeViewModel {
             }.value
 
             guard !Task.isCancelled else { return }
-            await MainActor.run {
-                guard let self, self.generationCounter == generation else { return }
-                self.scanVerificationState = result.isVerified ? .verified : .failed
-            }
+            guard let self, self.generationCounter == generation else { return }
+            self.scanVerificationState = result.isVerified ? .verified : .failed
         }
     }
 
@@ -782,6 +841,99 @@ final class QRCodeViewModel {
                 let success = self.saveImage(qrImage, to: url)
                 continuation.resume(returning: success)
             }
+        }
+    }
+
+    @MainActor
+    func savePDF(colorSpace: QRPDFColorSpace) async -> QRPDFExportOutcome {
+        guard isPayloadValid, qrImage != nil else {
+            return .failed("No valid QR code to export")
+        }
+
+        guard let job = QRCodeService.shared.preparePDFRenderJob(
+            payload: payload,
+            correctionLevel: correctionLevel,
+            foregroundColor: foregroundColor,
+            backgroundColor: backgroundColor,
+            margin: margin,
+            logo: activeCenterImage,
+            style: styleOptions,
+            autoBoostErrorCorrection: autoBoostErrorCorrectionForCenterMark,
+            colorSpace: colorSpace
+        ) else {
+            return .failed("Failed to prepare Vector PDF")
+        }
+
+        let pdfData = await Task.detached(priority: .userInitiated) {
+            QRCodeService.renderPDF(job: job)
+        }.value
+
+        guard let pdfData else {
+            return .failed("Failed to generate Vector PDF")
+        }
+
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.pdf]
+        panel.canCreateDirectories = true
+        panel.isExtensionHidden = false
+        panel.title = "Save QR Code as Vector PDF (\(colorSpace.shortName))"
+        panel.nameFieldStringValue = colorSpace.defaultFileName
+
+        return await withCheckedContinuation { continuation in
+            panel.begin { response in
+                guard response == .OK, let url = panel.url else {
+                    continuation.resume(returning: .cancelled)
+                    return
+                }
+                do {
+                    try pdfData.write(to: url, options: .atomic)
+                    continuation.resume(returning: .saved(colorSpace))
+                } catch {
+                    continuation.resume(returning: .failed("Failed to save Vector PDF"))
+                }
+            }
+        }
+    }
+
+    /// Lightweight `Transferable` PNG representation for native SwiftUI `ShareLink`.
+    var shareableQRPNG: ShareableQRPNG? {
+        if let pngData {
+            return ShareableQRPNG(pngData: pngData)
+        }
+        if let qrImage,
+           let tiffData = qrImage.tiffRepresentation,
+           let bitmap = NSBitmapImageRep(data: tiffData),
+           let encoded = bitmap.representation(using: .png, properties: [:]) {
+            return ShareableQRPNG(pngData: encoded)
+        }
+        return nil
+    }
+
+    /// Writes the currently rendered high-resolution QR PNG to a sandbox-safe
+    /// temporary file so macOS Share Sheet works 100% offline with AirDrop,
+    /// Notes, Photos, Freeform, and Mail.
+    @MainActor
+    func prepareShareablePNGURL() -> URL? {
+        let dataToWrite: Data?
+        if let pngData {
+            dataToWrite = pngData
+        } else if let qrImage,
+                  let tiffData = qrImage.tiffRepresentation,
+                  let bitmap = NSBitmapImageRep(data: tiffData) {
+            dataToWrite = bitmap.representation(using: .png, properties: [:])
+        } else {
+            dataToWrite = nil
+        }
+
+        guard let data = dataToWrite else { return nil }
+
+        let tempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PocketKit-QR.png", isDirectory: false)
+        do {
+            try data.write(to: tempURL, options: .atomic)
+            return tempURL
+        } catch {
+            return nil
         }
     }
 

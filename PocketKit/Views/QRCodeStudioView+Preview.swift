@@ -9,6 +9,7 @@
 //
 
 import SwiftUI
+import AppKit
 
 extension QRCodeStudioView {
     /// Computes a balanced square QR preview dimension that scales smoothly from
@@ -197,37 +198,12 @@ extension QRCodeStudioView {
     }
 
     private func actionButtonsRow(spacing: CGFloat, controlSize: ControlSize) -> some View {
-        HStack(spacing: spacing) {
-            Button("Copy Image") {
-                let success = viewModel.copyToClipboard()
-                showFeedback(message: success ? "Copied to clipboard" : "Failed to copy", isError: !success)
-            }
-            .fixedSize(horizontal: true, vertical: false)
-            .accessibilityLabel("Copy QR code image to clipboard")
-
-            Button("Save PNG...") {
-                Task {
-                    let success = await viewModel.exportPNG()
-                    await MainActor.run {
-                        showFeedback(message: success ? "Saved as PNG" : "Save cancelled or failed", isError: !success)
-                    }
-                }
-            }
-            .fixedSize(horizontal: true, vertical: false)
-            .accessibilityLabel("Save QR code as PNG")
-
-            Button("Save SVG...") {
-                Task {
-                    let success = await viewModel.exportSVG()
-                    await MainActor.run {
-                        showFeedback(message: success ? "Saved as SVG" : "Save cancelled or failed", isError: !success)
-                    }
-                }
-            }
-            .fixedSize(horizontal: true, vertical: false)
-            .accessibilityLabel("Save QR code as SVG")
-        }
-        .controlSize(controlSize)
+        QRActionBarView(
+            viewModel: viewModel,
+            spacing: spacing,
+            controlSize: controlSize,
+            onFeedback: showFeedback
+        )
     }
 
     var feedbackOverlay: some View {
@@ -282,6 +258,179 @@ extension QRCodeStudioView {
                 showFeedback = false
             }
             feedbackDismissTask = nil
+        }
+    }
+}
+
+// MARK: - Option B Minimalist Action Bar & Format Guide Popover
+
+private struct QRActionBarView: View {
+    let viewModel: QRCodeViewModel
+    let spacing: CGFloat
+    let controlSize: ControlSize
+    let onFeedback: (String, Bool) -> Void
+
+    @State private var showFormatGuide: Bool = false
+
+    private var hasValidQR: Bool {
+        viewModel.qrImage != nil
+    }
+
+    var body: some View {
+        HStack(spacing: spacing) {
+            Button {
+                let success = viewModel.copyToClipboard()
+                onFeedback(success ? "Copied to clipboard" : "Failed to copy", !success)
+            } label: {
+                Label("Copy Image", systemImage: "doc.on.doc")
+                    .labelStyle(.titleAndIcon)
+            }
+            .fixedSize(horizontal: true, vertical: false)
+            .disabled(!hasValidQR)
+            .accessibilityLabel("Copy QR code image to clipboard")
+
+            Menu {
+                Button("Save PNG...") {
+                    Task {
+                        let success = await viewModel.exportPNG()
+                        onFeedback(success ? "Saved as PNG" : "Save cancelled or failed", !success)
+                    }
+                }
+
+                Button("Save SVG...") {
+                    Task {
+                        let success = await viewModel.exportSVG()
+                        onFeedback(success ? "Saved as SVG" : "Save cancelled or failed", !success)
+                    }
+                }
+
+                Section("Vector PDF") {
+                    ForEach(QRPDFColorSpace.allCases) { colorSpace in
+                        Button(colorSpace.menuTitle) {
+                            Task {
+                                let outcome = await viewModel.savePDF(colorSpace: colorSpace)
+                                switch outcome {
+                                case .saved(let savedSpace):
+                                    onFeedback("Saved Vector PDF (\(savedSpace.shortName))", false)
+                                case .cancelled:
+                                    break
+                                case .failed(let message):
+                                    onFeedback(message, true)
+                                }
+                            }
+                        }
+                    }
+                }
+            } label: {
+                Label("Export", systemImage: "square.and.arrow.down")
+                    .labelStyle(.titleAndIcon)
+            }
+            .fixedSize(horizontal: true, vertical: false)
+            .disabled(!hasValidQR)
+            .accessibilityLabel("Export QR code")
+
+            if let qrImage = viewModel.qrImage, let shareItem = viewModel.shareableQRPNG {
+                ShareLink(
+                    item: shareItem,
+                    preview: SharePreview("PocketKit-QR.png", image: Image(nsImage: qrImage))
+                ) {
+                    Label("Share", systemImage: "square.and.arrow.up")
+                        .labelStyle(.titleAndIcon)
+                }
+                .fixedSize(horizontal: true, vertical: false)
+                .accessibilityLabel("Share QR code")
+            } else {
+                Button {} label: {
+                    Label("Share", systemImage: "square.and.arrow.up")
+                        .labelStyle(.titleAndIcon)
+                }
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(true)
+                .accessibilityLabel("Share QR code")
+            }
+
+            Button {
+                showFormatGuide.toggle()
+            } label: {
+                Image(systemName: "info.circle")
+                    .font(controlSize == .small ? .callout : .body)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 22, height: 22)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .fixedSize(horizontal: true, vertical: false)
+            .help("Export Format Guide")
+            .accessibilityLabel("Export Format Guide")
+            .popover(isPresented: $showFormatGuide, arrowEdge: .bottom) {
+                QRFormatGuidePopoverView()
+            }
+        }
+        .controlSize(controlSize)
+    }
+}
+
+private struct QRFormatGuidePopoverView: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 6) {
+                Image(systemName: "info.circle.fill")
+                    .foregroundStyle(.secondary)
+                Text("Export Format Guide")
+                    .font(.headline)
+            }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 10) {
+                formatRow(
+                    icon: "photo",
+                    title: "PNG",
+                    detail: "Best for screens, messaging, and quick sharing (uses selected export resolution)."
+                )
+
+                formatRow(
+                    icon: "point.topleft.down.to.point.bottomright.curvepath",
+                    title: "SVG",
+                    detail: "Infinite-scale vector for web, Figma, and vector editors."
+                )
+
+                formatRow(
+                    icon: "doc.richtext",
+                    title: "PDF (Vector)",
+                    detail: "Print-ready vector format — choose **CMYK** for commercial print (pure K-black), **sRGB** for general documents, or **Grayscale** for monochrome printing."
+                )
+
+                formatRow(
+                    icon: "square.and.arrow.up",
+                    title: "Share",
+                    detail: "Works offline via AirDrop, Notes, Photos, and Freeform."
+                )
+            }
+        }
+        .padding(16)
+        .frame(width: 320, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func formatRow(icon: String, title: String, detail: LocalizedStringKey) -> some View {
+        HStack(alignment: .top, spacing: 9) {
+            Image(systemName: icon)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .frame(width: 18, alignment: .center)
+                .padding(.top, 1)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+
+                Text(detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 }
