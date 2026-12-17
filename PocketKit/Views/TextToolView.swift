@@ -31,7 +31,7 @@ struct TextToolView: View {
 
     private var mainContent: some View {
         GeometryReader { geometry in
-            let isWide = geometry.size.width >= 860
+            let isWide = geometry.size.width >= 640
 
             VStack(spacing: 0) {
                 // Slim status strip only (JSON). Base64/URL: panes sit
@@ -45,12 +45,12 @@ struct TextToolView: View {
                         pane(title: "INPUT", trailing: "\(viewModel.stats.characterCount) chars") {
                             inputEditor
                         }
-                        .frame(minWidth: 240, idealWidth: 350)
+                        .frame(minWidth: 240, idealWidth: 350, maxWidth: .infinity)
 
                         pane(title: "OUTPUT", trailing: viewModel.isOutputStale ? "⚠️ STALE" : "") {
                             outputView
                         }
-                        .frame(minWidth: 240)
+                        .frame(minWidth: 240, idealWidth: 350, maxWidth: .infinity)
                     }
                 } else {
                     VSplitView {

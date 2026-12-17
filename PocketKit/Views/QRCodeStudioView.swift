@@ -17,8 +17,9 @@ struct QRCodeStudioView: View {
 
     var body: some View {
         GeometryReader { geometry in
-            // Width tiers drive only preview sizing; the 680pt two-pane vs.
-            // stacked breakpoint (and the 380x440 window minimum) is unchanged.
+            // Width tiers drive preview sizing and compact/wide column padding;
+            // the 680pt two-pane vs. stacked breakpoint keeps both panes side-by-side
+            // even at the 960x600 window minimum with the sidebar open (~740pt detail).
             let tier = previewTier(for: geometry.size.width)
 
             if tier == .compact {
@@ -29,7 +30,7 @@ struct QRCodeStudioView: View {
                 wideLayout(tier: tier)
             }
         }
-        .frame(minWidth: 380, minHeight: 440)
+        .frame(minWidth: 680, minHeight: 540)
     }
 
     // MARK: - Preview Width Tiers
@@ -67,8 +68,8 @@ struct QRCodeStudioView: View {
     private func wideLayout(tier: PreviewTier) -> some View {
         HStack(spacing: 0) {
             // Left Configuration Column
-            configurationColumn
-                .frame(minWidth: 370, idealWidth: 410, maxWidth: 450)
+            configurationColumn(tier: tier)
+                .frame(minWidth: 356, idealWidth: 380, maxWidth: 440)
 
             // Continuous full-height divider: stretches edge-to-edge with
             // no floating/broken segments between the two panes.
@@ -77,7 +78,7 @@ struct QRCodeStudioView: View {
 
             // Right Live Preview Canvas
             previewColumn(tier: tier)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(minWidth: 340, maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(nsColor: .controlBackgroundColor))
@@ -87,7 +88,7 @@ struct QRCodeStudioView: View {
     private func compactLayout(tier: PreviewTier) -> some View {
         ScrollView {
             VStack(spacing: 20) {
-                configurationColumn
+                configurationColumn(tier: tier)
                     .frame(maxWidth: .infinity)
 
                 Divider()
@@ -102,47 +103,54 @@ struct QRCodeStudioView: View {
     }
 
     // MARK: - Configuration Column (Shared)
-    private var configurationColumn: some View {
-        ScrollView {
+    private func configurationColumn(tier: PreviewTier) -> some View {
+        let horizontalPadding: CGFloat = tier == .expanded ? 24 : 16
+        return ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 // Mode Switcher + Sample (single row, top-aligned)
-                HStack(spacing: 8) {
+                HStack(alignment: .center, spacing: 8) {
                     LiquidGlassSegmentedControl(
                         selection: $viewModel.selectedType,
                         items: QRType.allCases,
-                        label: { $0.rawValue }
+                        controlSize: .regular,
+                        label: { tabLabel(for: $0) }
                     )
-                    .fixedSize(horizontal: true, vertical: false)
                     .accessibilityLabel("QR Code Type")
-
-                    Spacer(minLength: 8)
 
                     Button("Sample") {
                         viewModel.applySample()
                     }
-                    .controlSize(.small)
+                    .controlSize(.regular)
                     .fixedSize(horizontal: true, vertical: false)
                     .layoutPriority(1)
                     .accessibilityLabel("Load sample data")
                 }
-                .padding(.horizontal, 24)
+                .padding(.horizontal, horizontalPadding)
                 .padding(.top, 16)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
                 // Dynamic Input Card
                 DynamicInputCard(viewModel: viewModel)
-                    .padding(.horizontal, 24)
+                    .padding(.horizontal, horizontalPadding)
 
                 // Appearance Card
                 AppearanceCard(viewModel: viewModel)
-                    .padding(.horizontal, 24)
+                    .padding(.horizontal, horizontalPadding)
 
                 // Export Resolution Card
                 ExportResolutionCard(viewModel: viewModel, exportSize: $exportSize)
-                    .padding(.horizontal, 24)
+                    .padding(.horizontal, horizontalPadding)
             }
             .padding(.vertical, 16)
             .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func tabLabel(for type: QRType) -> String {
+        switch type {
+        case .urlText: return "URL / Text"
+        case .wifi: return "Wi-Fi"
+        case .vcard: return "Contact"
         }
     }
 
@@ -150,15 +158,19 @@ struct QRCodeStudioView: View {
     private func previewColumn(tier: PreviewTier) -> some View {
         // Top-aligned: starts flush with the left column's top padding with
         // no floating top Spacer; the only flexible space is at the bottom.
-        // Expanded gets 24pt outer padding so the enlarged card fills the
-        // right pane gracefully; other tiers keep the 16pt inset.
-        let outerPadding: CGFloat = tier == .expanded ? 24 : 16
-        return VStack(alignment: .center, spacing: 16) {
-            previewCard(tier: tier)
-            Spacer(minLength: 0)
+        // Expanded gets 24pt outer padding; medium uses 12pt so action buttons
+        // keep ample breathing room at 960pt with the sidebar open.
+        let outerPadding: CGFloat = tier == .expanded ? 24 : 12
+        return ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .center, spacing: 16) {
+                previewCard(tier: tier)
+            }
+            .padding(.top, outerPadding)
+            .padding(.bottom, outerPadding)
+            .padding(.horizontal, outerPadding)
+            .frame(maxWidth: .infinity, alignment: .top)
         }
-        .padding(.top, outerPadding)
-        .padding(.horizontal, outerPadding)
+        .scrollBounceBehavior(.basedOnSize)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Color(nsColor: .controlBackgroundColor))
         .overlay(feedbackOverlay)
@@ -196,9 +208,11 @@ struct QRCodeStudioView: View {
                     .cornerRadius(6)
 
                 // Live QR Spec Strip
-                HStack(spacing: 8) {
+                HStack(spacing: tier == .expanded ? 8 : 6) {
                     Text("EC: \(viewModel.correctionLevel.rawValue) • \(viewModel.correctionLevel.label.replacingOccurrences(of: " (", with: "").replacingOccurrences(of: ")", with: ""))")
                         .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
                         .background(adaptiveCardBackground)
@@ -207,6 +221,8 @@ struct QRCodeStudioView: View {
 
                     Text("\(Int(viewModel.outputDimension)) px")
                         .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
                         .background(adaptiveCardBackground)
@@ -215,6 +231,8 @@ struct QRCodeStudioView: View {
 
                     Text("\(viewModel.payload.utf8.count) bytes")
                         .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
                         .background(adaptiveCardBackground)
@@ -245,43 +263,55 @@ struct QRCodeStudioView: View {
                 .frame(maxWidth: .infinity, minHeight: 200)
             }
 
-            // Action Buttons — one clean, evenly aligned row inside the card.
-            HStack(spacing: 12) {
-                Button("Copy Image") {
-                    let success = viewModel.copyToClipboard()
-                    showFeedback(message: success ? "Copied to clipboard" : "Failed to copy", isError: !success)
-                }
-                .accessibilityLabel("Copy QR code image to clipboard")
-
-                Button("Save PNG...") {
-                    Task {
-                        let success = await viewModel.exportPNG()
-                        await MainActor.run {
-                            showFeedback(message: success ? "Saved as PNG" : "Save cancelled or failed", isError: !success)
-                        }
-                    }
-                }
-                .accessibilityLabel("Save QR code as PNG")
-
-                Button("Save SVG...") {
-                    Task {
-                        let success = await viewModel.exportSVG()
-                        await MainActor.run {
-                            showFeedback(message: success ? "Saved as SVG" : "Save cancelled or failed", isError: !success)
-                        }
-                    }
-                }
-                .accessibilityLabel("Save QR code as SVG")
+            // Action Buttons — one clean, evenly aligned row inside the card,
+            // stepping down to `.small` only if narrowed by a max-width sidebar.
+            ViewThatFits(in: .horizontal) {
+                actionButtonsRow(spacing: tier == .expanded ? 12 : 8, controlSize: .regular)
+                actionButtonsRow(spacing: 6, controlSize: .small)
             }
         }
-        .padding(16)
-        .frame(maxWidth: tier == .expanded ? 580 : 420)
+        .padding(tier == .expanded ? 16 : 14)
+        .frame(maxWidth: tier.cardMaxWidth)
         .background(adaptiveCardBackground)
         .cornerRadius(12)
         .overlay(
             RoundedRectangle(cornerRadius: 12)
                 .strokeBorder(adaptiveBorderColor, lineWidth: 1)
         )
+    }
+
+    private func actionButtonsRow(spacing: CGFloat, controlSize: ControlSize) -> some View {
+        HStack(spacing: spacing) {
+            Button("Copy Image") {
+                let success = viewModel.copyToClipboard()
+                showFeedback(message: success ? "Copied to clipboard" : "Failed to copy", isError: !success)
+            }
+            .fixedSize(horizontal: true, vertical: false)
+            .accessibilityLabel("Copy QR code image to clipboard")
+
+            Button("Save PNG...") {
+                Task {
+                    let success = await viewModel.exportPNG()
+                    await MainActor.run {
+                        showFeedback(message: success ? "Saved as PNG" : "Save cancelled or failed", isError: !success)
+                    }
+                }
+            }
+            .fixedSize(horizontal: true, vertical: false)
+            .accessibilityLabel("Save QR code as PNG")
+
+            Button("Save SVG...") {
+                Task {
+                    let success = await viewModel.exportSVG()
+                    await MainActor.run {
+                        showFeedback(message: success ? "Saved as SVG" : "Save cancelled or failed", isError: !success)
+                    }
+                }
+            }
+            .fixedSize(horizontal: true, vertical: false)
+            .accessibilityLabel("Save QR code as SVG")
+        }
+        .controlSize(controlSize)
     }
 
     // MARK: - Computed Properties for Adaptive Colors
@@ -341,7 +371,7 @@ private struct DynamicInputCard: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Content")
                 .font(.headline)
-                .padding(.horizontal, 18)
+                .padding(.horizontal, 14)
 
             switch viewModel.selectedType {
             case .urlText:
@@ -370,7 +400,7 @@ private struct DynamicInputCard: View {
                         .accessibilityLabel("Paste from clipboard")
                     }
                 }
-                .padding(.horizontal, 18)
+                .padding(.horizontal, 14)
 
             case .wifi:
                 VStack(spacing: 10) {
@@ -390,7 +420,7 @@ private struct DynamicInputCard: View {
                         .padding(.bottom, 12)
                 }
                 .textFieldStyle(.roundedBorder)
-                .padding(.horizontal, 18)
+                .padding(.horizontal, 14)
 
             case .vcard:
                 VStack(spacing: 8) {
@@ -414,7 +444,7 @@ private struct DynamicInputCard: View {
                     RoundedRectangle(cornerRadius: 6)
                         .strokeBorder(adaptiveBorderColor, lineWidth: 1)
                 )
-                .padding(.horizontal, 18)
+                .padding(.horizontal, 14)
             }
         }
         .padding(.vertical, 12)
@@ -445,22 +475,25 @@ private struct AppearanceCard: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Appearance & Branding")
                 .font(.headline)
-                .padding(.horizontal, 18)
+                .padding(.horizontal, 14)
 
-            HStack {
+            HStack(spacing: 6) {
                 ColorPicker("Foreground", selection: $viewModel.foregroundColor)
+                    .lineLimit(1)
                     .accessibilityLabel("QR code foreground color")
-                Spacer()
+                Spacer(minLength: 4)
                 Button("Swap") {
                     viewModel.swapColors()
                 }
                 .controlSize(.small)
+                .fixedSize(horizontal: true, vertical: false)
                 .accessibilityLabel("Swap foreground and background colors")
-                Spacer()
+                Spacer(minLength: 4)
                 ColorPicker("Background", selection: $viewModel.backgroundColor)
+                    .lineLimit(1)
                     .accessibilityLabel("QR code background color")
             }
-            .padding(.horizontal, 18)
+            .padding(.horizontal, 14)
 
             // Color Presets (2x2 Grid)
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
@@ -471,7 +504,7 @@ private struct AppearanceCard: View {
                     }) {
                         HStack {
                             Rectangle().fill(preset.foreground).frame(width: 16, height: 16)
-                            Text(preset.name).font(.caption)
+                            Text(preset.name).font(.caption).lineLimit(1)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(8)
@@ -486,7 +519,7 @@ private struct AppearanceCard: View {
                     .accessibilityLabel("Apply \(preset.name) color preset")
                 }
             }
-            .padding(.horizontal, 18)
+            .padding(.horizontal, 14)
 
             // Quiet Zone
             VStack(alignment: .leading) {
@@ -496,21 +529,27 @@ private struct AppearanceCard: View {
                     .accessibilityLabel("Quiet zone margin")
                     .accessibilityValue("\(viewModel.margin, specifier: "%.0f") modules")
             }
-            .padding(.horizontal, 18)
+            .padding(.horizontal, 14)
 
             // Logo
             VStack(alignment: .leading, spacing: 8) {
-                HStack {
+                HStack(spacing: 6) {
                     Text("Logo")
-                    Spacer()
+                    Spacer(minLength: 4)
                     if viewModel.logo != nil {
                         Text("Selected").font(.caption).foregroundColor(.secondary)
-                        Button("Choose Logo...") { viewModel.selectLogo() }.controlSize(.small)
+                        Button("Choose Logo...") { viewModel.selectLogo() }
+                            .controlSize(.small)
+                            .fixedSize(horizontal: true, vertical: false)
                             .accessibilityLabel("Change logo image")
-                        Button("Remove Logo") { viewModel.removeLogo() }.controlSize(.small)
+                        Button("Remove Logo") { viewModel.removeLogo() }
+                            .controlSize(.small)
+                            .fixedSize(horizontal: true, vertical: false)
                             .accessibilityLabel("Remove logo")
                     } else {
-                        Button("Choose Logo...") { viewModel.selectLogo() }.controlSize(.small)
+                        Button("Choose Logo...") { viewModel.selectLogo() }
+                            .controlSize(.small)
+                            .fixedSize(horizontal: true, vertical: false)
                             .accessibilityLabel("Choose logo image")
                     }
                 }
@@ -520,7 +559,7 @@ private struct AppearanceCard: View {
                         .foregroundColor(.secondary)
                 }
             }
-            .padding(.horizontal, 18)
+            .padding(.horizontal, 14)
 
             // Correction Level
             VStack(alignment: .leading) {
@@ -532,7 +571,7 @@ private struct AppearanceCard: View {
                 .disabled(viewModel.logo != nil)
                 .accessibilityLabel("Error correction level")
             }
-            .padding(.horizontal, 18)
+            .padding(.horizontal, 14)
         }
         .padding(.vertical, 12)
         .background(adaptiveCardBackground)
@@ -563,7 +602,7 @@ private struct ExportResolutionCard: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Export Resolution")
                 .font(.headline)
-                .padding(.horizontal, 18)
+                .padding(.horizontal, 14)
 
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
                 ForEach([512, 1024, 2048, 4096], id: \.self) { size in
@@ -576,7 +615,7 @@ private struct ExportResolutionCard: View {
                     .accessibilityLabel("Set export resolution to \(size) pixels")
                 }
             }
-            .padding(.horizontal, 18)
+            .padding(.horizontal, 14)
         }
         .padding(.vertical, 12)
         .background(adaptiveCardBackground)
