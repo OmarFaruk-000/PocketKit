@@ -529,10 +529,58 @@ private struct QRPreviewDropCard<Content: View>: View {
     @State private var isDropTargeted: Bool = false
     @Environment(\.colorScheme) private var colorScheme
 
+    private var undoTooltip: String {
+        if let actionName = viewModel.undoActionName {
+            return "Undo \(actionName) (⌘Z)"
+        }
+        return "Undo Style Change (⌘Z)"
+    }
+
+    private var redoTooltip: String {
+        if let actionName = viewModel.redoActionName {
+            return "Redo \(actionName) (⇧⌘Z)"
+        }
+        return "Redo Style Change (⇧⌘Z)"
+    }
+
     var body: some View {
         VStack(alignment: .center, spacing: innerSpacing) {
-            HStack(spacing: 6) {
-                Spacer(minLength: 0)
+            HStack(alignment: .center, spacing: 6) {
+                HStack(alignment: .center, spacing: 2) {
+                    QRPreviewHeaderIconButton(
+                        systemImage: "arrow.uturn.backward",
+                        isEnabled: viewModel.canUndoStyle,
+                        helpText: undoTooltip,
+                        accessibilityLabelText: undoTooltip
+                    ) {
+                        viewModel.undoStyle()
+                    }
+
+                    QRPreviewHeaderIconButton(
+                        systemImage: "arrow.uturn.forward",
+                        isEnabled: viewModel.canRedoStyle,
+                        helpText: redoTooltip,
+                        accessibilityLabelText: redoTooltip
+                    ) {
+                        viewModel.redoStyle()
+                    }
+
+                    Divider()
+                        .frame(height: 12)
+                        .padding(.horizontal, 3)
+
+                    QRPreviewHeaderIconButton(
+                        systemImage: "arrow.counterclockwise",
+                        isEnabled: viewModel.canResetVisualStyle,
+                        helpText: "Reset Visual Style to Defaults",
+                        accessibilityLabelText: "Reset Visual Style to Defaults"
+                    ) {
+                        viewModel.resetVisualStyle()
+                    }
+                }
+                .fixedSize(horizontal: true, vertical: false)
+
+                Spacer(minLength: 12)
 
                 Menu {
                     Button {
@@ -655,6 +703,46 @@ private struct QRPreviewDropCard<Content: View>: View {
             }
         }
         return true
+    }
+}
+
+private struct QRPreviewHeaderIconButton: View {
+    let systemImage: String
+    let isEnabled: Bool
+    let helpText: String
+    let accessibilityLabelText: String
+    let action: () -> Void
+
+    @State private var isHovered: Bool = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(
+                    isEnabled
+                        ? Color.primary.opacity(isHovered ? 0.95 : 0.78)
+                        : Color.secondary.opacity(0.42)
+                )
+                .frame(width: 22, height: 22)
+                .background(
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(isEnabled && isHovered ? Color.primary.opacity(0.08) : Color.clear)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(!isEnabled)
+        .onHover { hovering in
+            isHovered = hovering && isEnabled
+        }
+        .onChange(of: isEnabled) { _, enabled in
+            if !enabled {
+                isHovered = false
+            }
+        }
+        .help(helpText)
+        .accessibilityLabel(accessibilityLabelText)
     }
 }
 

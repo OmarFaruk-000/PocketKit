@@ -62,6 +62,10 @@ private struct QRStudioCommands: Commands {
         target?.canExportOrPrint ?? false
     }
 
+    private var canResetVisualStyle: Bool {
+        target?.canResetVisualStyle ?? false
+    }
+
     var body: some Commands {
         CommandGroup(after: .saveItem) {
             Button("Save QR as PNG...") {
@@ -93,6 +97,13 @@ private struct QRStudioCommands: Commands {
             }
             .keyboardShortcut("v", modifiers: [.command, .shift])
             .disabled(target == nil)
+
+            Divider()
+
+            Button("Reset QR Style") {
+                target?.resetVisualStyle()
+            }
+            .disabled(!canResetVisualStyle)
         }
     }
 }

@@ -25,6 +25,10 @@ final class QRStudioCommandTarget: Equatable {
         return viewModel.qrImage != nil && viewModel.isPayloadValid
     }
 
+    var canResetVisualStyle: Bool {
+        viewModel?.canResetVisualStyle ?? false
+    }
+
     func savePNG() {
         guard let viewModel else { return }
         Task { @MainActor in
@@ -52,6 +56,10 @@ final class QRStudioCommandTarget: Equatable {
     func pasteAndDecodeQRImage() {
         viewModel?.pasteAndDecodeQRImage()
     }
+
+    func resetVisualStyle() {
+        viewModel?.resetVisualStyle()
+    }
 }
 
 private struct QRStudioCommandTargetKey: FocusedValueKey {
@@ -76,6 +84,7 @@ struct QRCodeStudioView: View {
     @State var feedbackDismissTask: Task<Void, Never>?
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.undoManager) private var undoManager
 
     enum InspectorTab: String, CaseIterable, Identifiable {
         case style = "Style"
@@ -101,8 +110,13 @@ struct QRCodeStudioView: View {
         .focusedSceneValue(\.qrStudioCommandTarget, commandTarget)
         .onAppear {
             commandTarget.viewModel = viewModel
+            viewModel.attachUndoManager(undoManager)
+        }
+        .onChange(of: undoManager) { _, newUndoManager in
+            viewModel.attachUndoManager(newUndoManager)
         }
         .onDisappear {
+            viewModel.detachUndoManager()
             commandTarget.viewModel = nil
             feedbackDismissTask?.cancel()
             feedbackDismissTask = nil
@@ -416,11 +430,15 @@ private struct ExportResolutionCard: View {
                 spacing: 8
             ) {
                 ForEach([512, 1024, 2048, 4096], id: \.self) { size in
-                    let isSelected = Int(viewModel.outputDimension) == size
+                    let isSelected = Int(Double(viewModel.outputDimension).rounded()) == size
                     Button {
-                        exportSize = CGFloat(size)
-                        viewModel.outputDimension = CGFloat(size)
-                        viewModel.generateQRCode()
+                        let targetSize = CGFloat(size)
+                        guard viewModel.outputDimension != targetSize else { return }
+                        viewModel.performUndoableStyleMutation(actionName: "Export Resolution") {
+                            exportSize = targetSize
+                            viewModel.outputDimension = targetSize
+                            viewModel.generateQRCode()
+                        }
                     } label: {
                         Text("\(size) px")
                             .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
@@ -447,6 +465,9 @@ private struct ExportResolutionCard: View {
             RoundedRectangle(cornerRadius: 10)
                 .strokeBorder(adaptiveBorderColor, lineWidth: 1)
         )
+        .onChange(of: viewModel.outputDimension) { _, newDimension in
+            exportSize = newDimension
+        }
     }
 }
 

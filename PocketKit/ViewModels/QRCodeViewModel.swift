@@ -702,6 +702,18 @@ final class QRCodeViewModel {
     var importTask: Task<Void, Never>?
     var isSuppressingGeneration: Bool = false
 
+    // MARK: - Design Undo/Redo State Hooks (implemented in QRCodeViewModel+Undo.swift)
+
+    var styleUndoStack = QRStyleUndoStack()
+    @ObservationIgnored var isApplyingUndoRedo: Bool = false
+    @ObservationIgnored var isPerformingUndoManagerCallback: Bool = false
+    @ObservationIgnored var activeStyleTransaction: QRStyleTransaction?
+    @ObservationIgnored var activeCoalescingState: QRStyleCoalescingState?
+    @ObservationIgnored weak var attachedUndoManager: UndoManager?
+    @ObservationIgnored let undoRegistrationTarget = QRUndoRegistrationTarget()
+    @ObservationIgnored var registeredUndoManagerUndoCount: Int = 0
+    @ObservationIgnored var registeredUndoManagerRedoCount: Int = 0
+
     var isPayloadValid: Bool {
         switch selectedType {
         case .urlText:

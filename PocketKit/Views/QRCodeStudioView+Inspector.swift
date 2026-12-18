@@ -77,6 +77,43 @@ extension QRCodeStudioView {
             }
         }
 
+        // MARK: - Undoable Control Binding Helpers
+
+        @MainActor
+        private func discreteStyleBinding<Value: Equatable>(
+            _ keyPath: ReferenceWritableKeyPath<QRCodeViewModel, Value>,
+            actionName: String
+        ) -> Binding<Value> {
+            let targetViewModel = viewModel
+            return Binding(
+                get: { targetViewModel[keyPath: keyPath] },
+                set: { newValue in
+                    guard targetViewModel[keyPath: keyPath] != newValue else { return }
+                    targetViewModel.performUndoableStyleMutation(actionName: actionName) {
+                        targetViewModel[keyPath: keyPath] = newValue
+                    }
+                }
+            )
+        }
+
+        @MainActor
+        private func coalescedColorBinding(
+            _ keyPath: ReferenceWritableKeyPath<QRCodeViewModel, Color>,
+            key: String,
+            actionName: String
+        ) -> Binding<Color> {
+            let targetViewModel = viewModel
+            return Binding(
+                get: { targetViewModel[keyPath: keyPath] },
+                set: { newValue in
+                    guard targetViewModel[keyPath: keyPath] != newValue else { return }
+                    targetViewModel.recordCoalescedStyleMutation(key: key, actionName: actionName) {
+                        targetViewModel[keyPath: keyPath] = newValue
+                    }
+                }
+            )
+        }
+
         private var styleTabContent: some View {
             VStack(alignment: .leading, spacing: isCompactHeight ? 10 : 12) {
                 // Foreground / Swap / Background Controls (prevent truncation at 960x600 with sidebar open)
@@ -92,8 +129,10 @@ extension QRCodeStudioView {
                 ) {
                     ForEach(QRPreset.presets) { preset in
                         Button {
-                            viewModel.foregroundColor = preset.foreground
-                            viewModel.backgroundColor = preset.background
+                            viewModel.performUndoableStyleMutation(actionName: "Color Preset") {
+                                viewModel.foregroundColor = preset.foreground
+                                viewModel.backgroundColor = preset.background
+                            }
                         } label: {
                             HStack(spacing: 8) {
                                 RoundedRectangle(cornerRadius: 4)
@@ -140,9 +179,16 @@ extension QRCodeStudioView {
                 // Conditional Gradient Controls (only shown when Foreground Gradient is ON)
                 if viewModel.useGradient {
                     HStack(spacing: 10) {
-                        ColorPicker("End Color", selection: $viewModel.gradientEndColor)
-                            .lineLimit(1)
-                            .accessibilityLabel("Gradient end color")
+                        ColorPicker(
+                            "End Color",
+                            selection: coalescedColorBinding(
+                                \.gradientEndColor,
+                                key: "gradientEndColor",
+                                actionName: "Gradient Color"
+                            )
+                        )
+                        .lineLimit(1)
+                        .accessibilityLabel("Gradient end color")
 
                         Spacer(minLength: 6)
 
@@ -152,7 +198,13 @@ extension QRCodeStudioView {
                                 .foregroundColor(.secondary)
                                 .lineLimit(1)
 
-                            Picker("Direction", selection: $viewModel.gradientDirection) {
+                            Picker(
+                                "Direction",
+                                selection: discreteStyleBinding(
+                                    \.gradientDirection,
+                                    actionName: "Gradient Direction"
+                                )
+                            ) {
                                 ForEach(QRGradientDirection.allCases) { direction in
                                     Text(direction.label).tag(direction)
                                 }
@@ -189,10 +241,21 @@ extension QRCodeStudioView {
                             .foregroundColor(.secondary)
                             .lineLimit(1)
 
-                        Slider(value: $viewModel.margin, in: 0...8, step: 1)
-                            .controlSize(.small)
-                            .accessibilityLabel("Quiet zone margin")
-                            .accessibilityValue("\(viewModel.margin, specifier: "%.0f") modules")
+                        Slider(
+                            value: $viewModel.margin,
+                            in: 0...8,
+                            step: 1,
+                            onEditingChanged: { isEditing in
+                                if isEditing {
+                                    viewModel.beginStyleTransaction(actionName: "Quiet Zone")
+                                } else {
+                                    viewModel.endStyleTransaction()
+                                }
+                            }
+                        )
+                        .controlSize(.small)
+                        .accessibilityLabel("Quiet zone margin")
+                        .accessibilityValue("\(viewModel.margin, specifier: "%.0f") modules")
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -202,7 +265,13 @@ extension QRCodeStudioView {
                             .foregroundColor(.secondary)
                             .lineLimit(1)
 
-                        Picker("", selection: $viewModel.correctionLevel) {
+                        Picker(
+                            "",
+                            selection: discreteStyleBinding(
+                                \.correctionLevel,
+                                actionName: "Error Correction"
+                            )
+                        ) {
                             ForEach(QRCorrectionLevel.allCases) { Text($0.label).tag($0) }
                         }
                         .labelsHidden()
@@ -218,17 +287,26 @@ extension QRCodeStudioView {
 
         private func colorControlsRow(compact: Bool) -> some View {
             HStack(spacing: compact ? 3 : 4) {
-                ColorPicker("Foreground", selection: $viewModel.foregroundColor)
-                    .font(compact ? .caption : .subheadline)
-                    .controlSize(.small)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .accessibilityLabel("QR code foreground color")
+                ColorPicker(
+                    "Foreground",
+                    selection: coalescedColorBinding(
+                        \.foregroundColor,
+                        key: "foregroundColor",
+                        actionName: "Foreground Color"
+                    )
+                )
+                .font(compact ? .caption : .subheadline)
+                .controlSize(.small)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .accessibilityLabel("QR code foreground color")
 
                 Spacer(minLength: 2)
 
                 Button("Swap") {
-                    viewModel.swapColors()
+                    viewModel.performUndoableStyleMutation(actionName: "Swap Colors") {
+                        viewModel.swapColors()
+                    }
                 }
                 .controlSize(.small)
                 .fixedSize(horizontal: true, vertical: false)
@@ -237,36 +315,55 @@ extension QRCodeStudioView {
 
                 Spacer(minLength: 2)
 
-                ColorPicker("Background", selection: $viewModel.backgroundColor)
-                    .font(compact ? .caption : .subheadline)
-                    .controlSize(.small)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .disabled(viewModel.isTransparentBackground)
-                    .opacity(viewModel.isTransparentBackground ? 0.45 : 1.0)
-                    .help(viewModel.isTransparentBackground ? "Disabled while Transparent Background is enabled" : "")
-                    .accessibilityLabel("QR code background color")
+                ColorPicker(
+                    "Background",
+                    selection: coalescedColorBinding(
+                        \.backgroundColor,
+                        key: "backgroundColor",
+                        actionName: "Background Color"
+                    )
+                )
+                .font(compact ? .caption : .subheadline)
+                .controlSize(.small)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(viewModel.isTransparentBackground)
+                .opacity(viewModel.isTransparentBackground ? 0.45 : 1.0)
+                .help(viewModel.isTransparentBackground ? "Disabled while Transparent Background is enabled" : "")
+                .accessibilityLabel("QR code background color")
             }
         }
 
         private var transparentBackgroundToggle: some View {
-            Toggle("Transparent BG", isOn: $viewModel.isTransparentBackground)
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .font(.caption)
-                .fixedSize(horizontal: true, vertical: false)
-                .help("Render QR code with a transparent background")
-                .accessibilityLabel("Transparent background")
+            Toggle(
+                "Transparent BG",
+                isOn: discreteStyleBinding(
+                    \.isTransparentBackground,
+                    actionName: "Transparent Background"
+                )
+            )
+            .toggleStyle(.switch)
+            .controlSize(.small)
+            .font(.caption)
+            .fixedSize(horizontal: true, vertical: false)
+            .help("Render QR code with a transparent background")
+            .accessibilityLabel("Transparent background")
         }
 
         private var foregroundGradientToggle: some View {
-            Toggle("Gradient", isOn: $viewModel.useGradient)
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .font(.caption)
-                .fixedSize(horizontal: true, vertical: false)
-                .help("Apply a linear gradient to the QR code foreground")
-                .accessibilityLabel("Foreground gradient")
+            Toggle(
+                "Gradient",
+                isOn: discreteStyleBinding(
+                    \.useGradient,
+                    actionName: "Gradient"
+                )
+            )
+            .toggleStyle(.switch)
+            .controlSize(.small)
+            .font(.caption)
+            .fixedSize(horizontal: true, vertical: false)
+            .help("Apply a linear gradient to the QR code foreground")
+            .accessibilityLabel("Foreground gradient")
         }
 
         private enum ShapeSelectorLayout {
@@ -277,6 +374,15 @@ extension QRCodeStudioView {
 
         @ViewBuilder
         private func shapeSelectorsRow(layout: ShapeSelectorLayout) -> some View {
+            let moduleBinding = discreteStyleBinding(
+                \.moduleStyle,
+                actionName: "Module Style"
+            )
+            let eyeBinding = discreteStyleBinding(
+                \.finderEyeStyle,
+                actionName: "Eye Style"
+            )
+
             switch layout {
             case .twoColumnRegular:
                 HStack(alignment: .top, spacing: 12) {
@@ -287,7 +393,7 @@ extension QRCodeStudioView {
                             .lineLimit(1)
 
                         LiquidGlassSegmentedControl(
-                            selection: $viewModel.moduleStyle,
+                            selection: moduleBinding,
                             items: QRModuleStyle.allCases,
                             controlSize: .regular,
                             label: { $0.label }
@@ -305,7 +411,7 @@ extension QRCodeStudioView {
                             .lineLimit(1)
 
                         LiquidGlassSegmentedControl(
-                            selection: $viewModel.finderEyeStyle,
+                            selection: eyeBinding,
                             items: QRFinderEyeStyle.allCases,
                             controlSize: .regular,
                             label: { $0.label }
@@ -332,7 +438,7 @@ extension QRCodeStudioView {
                         Spacer(minLength: 6)
 
                         LiquidGlassSegmentedControl(
-                            selection: $viewModel.moduleStyle,
+                            selection: moduleBinding,
                             items: QRModuleStyle.allCases,
                             controlSize: controlSize,
                             label: { $0.label }
@@ -352,7 +458,7 @@ extension QRCodeStudioView {
                         Spacer(minLength: 6)
 
                         LiquidGlassSegmentedControl(
-                            selection: $viewModel.finderEyeStyle,
+                            selection: eyeBinding,
                             items: QRFinderEyeStyle.allCases,
                             controlSize: controlSize,
                             label: { $0.label }
@@ -371,7 +477,10 @@ extension QRCodeStudioView {
             VStack(alignment: .leading, spacing: isCompactHeight ? 9 : 11) {
                 // Top Center Mark Type Selector: None | Symbol | Image
                 LiquidGlassSegmentedControl(
-                    selection: $viewModel.centerMarkType,
+                    selection: discreteStyleBinding(
+                        \.centerMarkType,
+                        actionName: "Center Mark"
+                    ),
                     items: QRCenterMarkType.allCases,
                     controlSize: .regular,
                     label: { $0.label }
@@ -405,7 +514,9 @@ extension QRCodeStudioView {
                 ForEach(QRCenterSymbolPreset.allCases) { preset in
                     let isSelected = viewModel.centerSymbolPreset == preset
                     Button {
-                        viewModel.centerSymbolPreset = preset
+                        viewModel.performUndoableStyleMutation(actionName: "Center Symbol") {
+                            viewModel.centerSymbolPreset = preset
+                        }
                     } label: {
                         VStack(spacing: 3) {
                             Image(systemName: preset.symbolName)
@@ -566,7 +677,10 @@ extension QRCodeStudioView {
 
         private var imageFitModeControl: some View {
             LiquidGlassSegmentedControl(
-                selection: $viewModel.centerImageFitMode,
+                selection: discreteStyleBinding(
+                    \.centerImageFitMode,
+                    actionName: "Image Fit"
+                ),
                 items: QRCenterImageFitMode.allCases,
                 controlSize: .regular,
                 label: { $0.displayTitle }
@@ -629,7 +743,14 @@ extension QRCodeStudioView {
                     Slider(
                         value: $viewModel.centerScale,
                         in: QRStyleOptions.centerScaleRange,
-                        step: 0.01
+                        step: 0.01,
+                        onEditingChanged: { isEditing in
+                            if isEditing {
+                                viewModel.beginStyleTransaction(actionName: "Center Mark Size")
+                            } else {
+                                viewModel.endStyleTransaction()
+                            }
+                        }
                     )
                     .controlSize(.small)
                     .accessibilityLabel("Center mark size")
@@ -638,7 +759,12 @@ extension QRCodeStudioView {
 
                 // Auto-Boost Error Correction Toggle + Status Caption
                 VStack(alignment: .leading, spacing: 3) {
-                    Toggle(isOn: $viewModel.autoBoostErrorCorrectionForCenterMark) {
+                    Toggle(
+                        isOn: discreteStyleBinding(
+                            \.autoBoostErrorCorrectionForCenterMark,
+                            actionName: "Auto-Boost EC"
+                        )
+                    ) {
                         Text("Auto-Boost EC (High 30%)")
                             .font(.caption)
                             .lineLimit(1)
@@ -658,7 +784,10 @@ extension QRCodeStudioView {
 
         private var backingShapeControl: some View {
             LiquidGlassSegmentedControl(
-                selection: $viewModel.centerBackingShape,
+                selection: discreteStyleBinding(
+                    \.centerBackingShape,
+                    actionName: "Center Backing"
+                ),
                 items: QRCenterBackingShape.allCases,
                 controlSize: .regular,
                 label: { $0.label }
@@ -733,7 +862,10 @@ extension QRCodeStudioView {
                         Spacer(minLength: 4)
 
                         LiquidGlassSegmentedControl(
-                            selection: $viewModel.captionPosition,
+                            selection: discreteStyleBinding(
+                                \.captionPosition,
+                                actionName: "Caption Position"
+                            ),
                             items: QRCaptionPosition.allCases,
                             controlSize: .regular,
                             label: { $0.label }
@@ -750,7 +882,13 @@ extension QRCodeStudioView {
                                 .foregroundColor(.secondary)
                                 .lineLimit(1)
 
-                            Picker("Font", selection: $viewModel.captionFontStyle) {
+                            Picker(
+                                "Font",
+                                selection: discreteStyleBinding(
+                                    \.captionFontStyle,
+                                    actionName: "Caption Font"
+                                )
+                            ) {
                                 ForEach(QRCaptionFontStyle.allCases) { style in
                                     Text(style.label).tag(style)
                                 }
@@ -768,7 +906,13 @@ extension QRCodeStudioView {
                                 .foregroundColor(.secondary)
                                 .lineLimit(1)
 
-                            Picker("Weight", selection: $viewModel.captionWeight) {
+                            Picker(
+                                "Weight",
+                                selection: discreteStyleBinding(
+                                    \.captionWeight,
+                                    actionName: "Caption Weight"
+                                )
+                            ) {
                                 ForEach(QRCaptionWeight.allCases) { weight in
                                     Text(weight.label).tag(weight)
                                 }
@@ -783,20 +927,33 @@ extension QRCodeStudioView {
 
                     // Optional Custom Caption Color Switch + Inline ColorPicker
                     HStack(alignment: .center, spacing: 10) {
-                        Toggle("Custom Color", isOn: $viewModel.useCustomCaptionColor)
-                            .toggleStyle(.switch)
-                            .controlSize(.small)
-                            .font(.caption)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .accessibilityLabel("Use custom caption color")
+                        Toggle(
+                            "Custom Color",
+                            isOn: discreteStyleBinding(
+                                \.useCustomCaptionColor,
+                                actionName: "Caption Color"
+                            )
+                        )
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .font(.caption)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .accessibilityLabel("Use custom caption color")
 
                         Spacer(minLength: 4)
 
                         if viewModel.useCustomCaptionColor {
-                            ColorPicker("Caption Color", selection: $viewModel.captionColor)
-                                .labelsHidden()
-                                .controlSize(.small)
-                                .accessibilityLabel("Caption text color")
+                            ColorPicker(
+                                "Caption Color",
+                                selection: coalescedColorBinding(
+                                    \.captionColor,
+                                    key: "captionColor",
+                                    actionName: "Caption Color"
+                                )
+                            )
+                            .labelsHidden()
+                            .controlSize(.small)
+                            .accessibilityLabel("Caption text color")
                         } else {
                             Text("Matches Foreground")
                                 .font(.caption2)
@@ -826,7 +983,14 @@ extension QRCodeStudioView {
 
                             Slider(
                                 value: $viewModel.captionSize,
-                                in: QRStyleOptions.captionSizeRange
+                                in: QRStyleOptions.captionSizeRange,
+                                onEditingChanged: { isEditing in
+                                    if isEditing {
+                                        viewModel.beginStyleTransaction(actionName: "Caption Size")
+                                    } else {
+                                        viewModel.endStyleTransaction()
+                                    }
+                                }
                             )
                             .controlSize(.small)
                             .accessibilityLabel("Caption size")

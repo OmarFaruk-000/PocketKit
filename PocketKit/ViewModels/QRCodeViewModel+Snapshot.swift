@@ -144,4 +144,46 @@ extension QRCodeViewModel {
     func resetVisualStyleToDefaults() {
         applyDesignSnapshot(.default, includeCenterMark: false)
     }
+
+    /// Returns `true` when core visual styling and the active mode's caption visual
+    /// styling match `QRDesignSnapshot.default`, ignoring user payload, caption text,
+    /// and center mark settings. Uses small sRGB/float tolerances so `Color` <-> `Double`
+    /// conversion precision never reports a false diff after resetting to defaults.
+    @MainActor
+    var hasDefaultVisualStyle: Bool {
+        let current = captureDesignSnapshot(includeCenterMark: false)
+        let defaults = QRDesignSnapshot.default
+        let colorTolerance = 0.0005
+        let scalarTolerance = 0.0001
+
+        func colorsMatch(_ lhs: QRColorRGBA, _ rhs: QRColorRGBA) -> Bool {
+            abs(lhs.red - rhs.red) <= colorTolerance
+                && abs(lhs.green - rhs.green) <= colorTolerance
+                && abs(lhs.blue - rhs.blue) <= colorTolerance
+                && abs(lhs.alpha - rhs.alpha) <= colorTolerance
+        }
+
+        guard colorsMatch(current.foregroundColor, defaults.foregroundColor),
+              colorsMatch(current.backgroundColor, defaults.backgroundColor),
+              current.isTransparentBackground == defaults.isTransparentBackground,
+              current.useGradient == defaults.useGradient,
+              colorsMatch(current.gradientEndColor, defaults.gradientEndColor),
+              current.gradientDirection == defaults.gradientDirection,
+              current.moduleStyle == defaults.moduleStyle,
+              current.finderEyeStyle == defaults.finderEyeStyle,
+              current.correctionLevel == defaults.correctionLevel,
+              abs(current.outputDimension - defaults.outputDimension) <= scalarTolerance,
+              abs(current.margin - defaults.margin) <= scalarTolerance else {
+            return false
+        }
+
+        let caption = current.captionStyle
+        let defaultCaption = defaults.captionStyle
+        return caption.position == defaultCaption.position
+            && caption.fontStyle == defaultCaption.fontStyle
+            && caption.weight == defaultCaption.weight
+            && abs(caption.size - defaultCaption.size) <= scalarTolerance
+            && caption.useCustomColor == defaultCaption.useCustomColor
+            && colorsMatch(caption.customColor, defaultCaption.customColor)
+    }
 }
