@@ -79,30 +79,10 @@ extension QRCodeStudioView {
 
         private var styleTabContent: some View {
             VStack(alignment: .leading, spacing: isCompactHeight ? 10 : 12) {
-                // Foreground / Swap / Background Controls
-                HStack(spacing: 6) {
-                    ColorPicker("Foreground", selection: $viewModel.foregroundColor)
-                        .lineLimit(1)
-                        .accessibilityLabel("QR code foreground color")
-
-                    Spacer(minLength: 4)
-
-                    Button("Swap") {
-                        viewModel.swapColors()
-                    }
-                    .controlSize(.small)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .disabled(viewModel.isTransparentBackground)
-                    .accessibilityLabel("Swap foreground and background colors")
-
-                    Spacer(minLength: 4)
-
-                    ColorPicker("Background", selection: $viewModel.backgroundColor)
-                        .lineLimit(1)
-                        .disabled(viewModel.isTransparentBackground)
-                        .opacity(viewModel.isTransparentBackground ? 0.45 : 1.0)
-                        .help(viewModel.isTransparentBackground ? "Disabled while Transparent Background is enabled" : "")
-                        .accessibilityLabel("QR code background color")
+                // Foreground / Swap / Background Controls (prevent truncation at 960x600 with sidebar open)
+                ViewThatFits(in: .horizontal) {
+                    colorControlsRow(compact: false)
+                    colorControlsRow(compact: true)
                 }
 
                 // 4 Color Presets (Compact 2x2 Grid)
@@ -233,6 +213,39 @@ extension QRCodeStudioView {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
+            }
+        }
+
+        private func colorControlsRow(compact: Bool) -> some View {
+            HStack(spacing: compact ? 3 : 4) {
+                ColorPicker("Foreground", selection: $viewModel.foregroundColor)
+                    .font(compact ? .caption : .subheadline)
+                    .controlSize(.small)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .accessibilityLabel("QR code foreground color")
+
+                Spacer(minLength: 2)
+
+                Button("Swap") {
+                    viewModel.swapColors()
+                }
+                .controlSize(.small)
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(viewModel.isTransparentBackground)
+                .accessibilityLabel("Swap foreground and background colors")
+
+                Spacer(minLength: 2)
+
+                ColorPicker("Background", selection: $viewModel.backgroundColor)
+                    .font(compact ? .caption : .subheadline)
+                    .controlSize(.small)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(viewModel.isTransparentBackground)
+                    .opacity(viewModel.isTransparentBackground ? 0.45 : 1.0)
+                    .help(viewModel.isTransparentBackground ? "Disabled while Transparent Background is enabled" : "")
+                    .accessibilityLabel("QR code background color")
             }
         }
 
@@ -429,43 +442,94 @@ extension QRCodeStudioView {
         @ViewBuilder
         private var centerImagePickerSection: some View {
             if let logoImage = viewModel.logoImage {
-                HStack(alignment: .center, spacing: 12) {
-                    Image(nsImage: logoImage)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 44, height: 44)
-                        .padding(4)
-                        .background(Color(nsColor: .textBackgroundColor))
-                        .cornerRadius(8)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8)
-                                .strokeBorder(adaptiveBorderColor, lineWidth: 1)
-                        )
-                        .accessibilityLabel("Selected logo preview")
+                VStack(alignment: .leading, spacing: isCompactHeight ? 8 : 10) {
+                    HStack(alignment: .center, spacing: 12) {
+                        Image(nsImage: logoImage)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: 44, height: 44)
+                            .padding(4)
+                            .background(Color(nsColor: .textBackgroundColor))
+                            .cornerRadius(8)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8)
+                                    .strokeBorder(adaptiveBorderColor, lineWidth: 1)
+                            )
+                            .accessibilityLabel("Selected logo preview")
 
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 6) {
-                            Text("Logo")
-                                .font(.subheadline.weight(.medium))
-                            Text("Selected")
-                                .font(.caption)
-                                .foregroundColor(.secondary)
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 6) {
+                                Text("Logo")
+                                    .font(.subheadline.weight(.medium))
+                                Text("Selected")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                            }
+
+                            HStack(spacing: 8) {
+                                Button("Choose Logo...") { viewModel.selectLogo() }
+                                    .controlSize(.small)
+                                    .fixedSize(horizontal: true, vertical: false)
+                                    .accessibilityLabel("Change logo image")
+
+                                Button("Remove") { viewModel.removeLogo() }
+                                    .controlSize(.small)
+                                    .fixedSize(horizontal: true, vertical: false)
+                                    .accessibilityLabel("Remove logo")
+                            }
                         }
 
-                        HStack(spacing: 8) {
-                            Button("Choose Logo...") { viewModel.selectLogo() }
-                                .controlSize(.small)
-                                .fixedSize(horizontal: true, vertical: false)
-                                .accessibilityLabel("Change logo image")
+                        Spacer(minLength: 0)
+                    }
 
-                            Button("Remove") { viewModel.removeLogo() }
-                                .controlSize(.small)
-                                .fixedSize(horizontal: true, vertical: false)
-                                .accessibilityLabel("Remove logo")
+                    // Image Fit Selector: Fit | Fill (shown only when a custom image is loaded)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .center, spacing: 10) {
+                            Text("Image Fit")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                                .lineLimit(1)
+
+                            Spacer(minLength: 4)
+
+                            imageFitModeControl
+                        }
+
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Image Fit")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                                .lineLimit(1)
+
+                            imageFitModeControl
                         }
                     }
 
-                    Spacer(minLength: 0)
+                    // Non-blocking inline aspect guide for non-square custom images
+                    if viewModel.isCenterImageNonSquare, let ratio = viewModel.centerImageAspectLabel {
+                        HStack(alignment: .top, spacing: 7) {
+                            Image(systemName: "info.circle")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                                .padding(.top, 1)
+
+                            Text(nonSquareGuideMessage(for: ratio))
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 7)
+                        .background(
+                            RoundedRectangle(cornerRadius: 7)
+                                .fill(colorScheme == .light ? Color.black.opacity(0.04) : Color.white.opacity(0.06))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 7)
+                                .strokeBorder(adaptiveBorderColor.opacity(0.55), lineWidth: 0.75)
+                        )
+                    }
                 }
             } else {
                 HStack(alignment: .center, spacing: 12) {
@@ -497,6 +561,27 @@ extension QRCodeStudioView {
                         .fixedSize(horizontal: true, vertical: false)
                         .accessibilityLabel("Choose logo image")
                 }
+            }
+        }
+
+        private var imageFitModeControl: some View {
+            LiquidGlassSegmentedControl(
+                selection: $viewModel.centerImageFitMode,
+                items: QRCenterImageFitMode.allCases,
+                controlSize: .regular,
+                label: { $0.displayTitle }
+            )
+            .frame(minWidth: 140)
+            .fixedSize(horizontal: true, vertical: false)
+            .accessibilityLabel("Center image fit mode")
+        }
+
+        private func nonSquareGuideMessage(for ratio: String) -> String {
+            switch viewModel.centerImageFitMode {
+            case .fit:
+                return "Non-square image (\(ratio)) — scaled cleanly with Aspect Fit. Switch to Fill to crop."
+            case .fill:
+                return "Non-square image (\(ratio)) — center-cropped cleanly with Fill, zero stretching."
             }
         }
 

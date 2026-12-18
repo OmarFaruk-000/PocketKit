@@ -58,6 +58,7 @@ final class QRCodeViewModel {
         var customImage: NSImage? = nil
         var backingShape: QRCenterBackingShape = .roundedSquare
         var scale: Double = QRStyleOptions.defaultCenterScale
+        var imageFitMode: QRCenterImageFitMode = .fit
     }
 
     private struct CaptionConfiguration {
@@ -147,7 +148,7 @@ final class QRCodeViewModel {
 
     /// Per-mode isolated center mark configuration so each QR mode (`URL / Text`,
     /// `Wi-Fi`, `Contact`) independently remembers its own mark type, symbol,
-    /// custom image, backing shape, and scale.
+    /// custom image, fit mode, backing shape, and scale.
     private var centerMarkByMode: [QRType: CenterMarkConfiguration] = [:]
 
     private static func defaultSymbolPreset(for mode: QRType) -> QRCenterSymbolPreset {
@@ -207,6 +208,17 @@ final class QRCodeViewModel {
         }
     }
 
+    var centerImageFitMode: QRCenterImageFitMode {
+        get { centerMarkConfig(for: selectedType).imageFitMode }
+        set {
+            var config = centerMarkConfig(for: selectedType)
+            guard config.imageFitMode != newValue else { return }
+            config.imageFitMode = newValue
+            centerMarkByMode[selectedType] = config
+            generateQRCode()
+        }
+    }
+
     /// Active SF Symbol name rendered on the QR code when the active mode uses `.symbol`.
     var activeCenterSymbolName: String? {
         centerMarkType == .symbol ? centerSymbolPreset.symbolName : nil
@@ -215,6 +227,79 @@ final class QRCodeViewModel {
     /// Active custom logo rendered on the QR code when the active mode uses `.image`.
     var activeCenterImage: NSImage? {
         centerMarkType == .image ? centerMarkConfig(for: selectedType).customImage : nil
+    }
+
+    private static func aspectRatioDimensions(for image: NSImage) -> CGSize? {
+        if let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+           cgImage.width > 0, cgImage.height > 0 {
+            return CGSize(width: cgImage.width, height: cgImage.height)
+        }
+        if let rep = image.representations.first(where: { $0.pixelsWide > 0 && $0.pixelsHigh > 0 }) {
+            return CGSize(width: rep.pixelsWide, height: rep.pixelsHigh)
+        }
+        if image.size.width > 0, image.size.height > 0 {
+            return image.size
+        }
+        return nil
+    }
+
+    /// True when the active mode has a custom center image whose aspect ratio
+    /// deviates from 1:1 by more than 8% (`abs((width / height) - 1.0) > 0.08`).
+    var isCenterImageNonSquare: Bool {
+        guard let image = activeCenterImage,
+              let size = Self.aspectRatioDimensions(for: image),
+              size.height > 0 else {
+            return false
+        }
+        let ratio = Double(size.width / size.height)
+        return abs(ratio - 1.0) > 0.08
+    }
+
+    /// Concise human-readable ratio for non-square custom center images
+    /// (snapping cleanly to familiar labels like `"16:9"`, `"4:3"`, `"3:2"`, `"2:1"`,
+    /// or simplified `"W:1"` / `"1:H"` when outside the 5% snap tolerance).
+    var centerImageAspectLabel: String? {
+        guard isCenterImageNonSquare,
+              let image = activeCenterImage,
+              let size = Self.aspectRatioDimensions(for: image),
+              size.height > 0 else {
+            return nil
+        }
+
+        let ratio = Double(size.width / size.height)
+        let knownRatios: [(label: String, value: Double)] = [
+            ("16:9", 16.0 / 9.0),
+            ("9:16", 9.0 / 16.0),
+            ("4:3", 4.0 / 3.0),
+            ("3:4", 3.0 / 4.0),
+            ("3:2", 3.0 / 2.0),
+            ("2:3", 2.0 / 3.0),
+            ("2:1", 2.0),
+            ("1:2", 0.5)
+        ]
+
+        if let closest = knownRatios.min(by: {
+            abs(ratio - $0.value) / $0.value < abs(ratio - $1.value) / $1.value
+        }) {
+            let relativeError = abs(ratio - closest.value) / closest.value
+            if relativeError <= 0.05 {
+                return closest.label
+            }
+        }
+
+        func formatRatioComponent(_ value: Double) -> String {
+            let rounded = (value * 10).rounded() / 10
+            if rounded.truncatingRemainder(dividingBy: 1) == 0 {
+                return String(Int(rounded))
+            }
+            return String(format: "%.1f", rounded)
+        }
+
+        if ratio >= 1.0 {
+            return "\(formatRatioComponent(ratio)):1"
+        } else {
+            return "1:\(formatRatioComponent(1.0 / ratio))"
+        }
     }
 
     /// True when the active mode has a rendered center mark (an SF Symbol or a chosen image).
@@ -353,6 +438,7 @@ final class QRCodeViewModel {
             centerBackingShape: centerBackingShape,
             centerScale: centerScale,
             centerSymbolName: activeCenterSymbolName,
+            centerImageFitMode: centerImageFitMode,
             captionText: captionText,
             captionPosition: captionPosition,
             captionFontStyle: captionFontStyle,

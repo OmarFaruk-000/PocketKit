@@ -93,6 +93,15 @@ enum QRCenterBackingShape: String, CaseIterable, Identifiable, Hashable, Sendabl
     var label: String { rawValue }
 }
 
+enum QRCenterImageFitMode: String, CaseIterable, Identifiable, Sendable, Hashable {
+    case fit = "Fit"
+    case fill = "Fill"
+
+    var id: String { rawValue }
+    var label: String { rawValue }
+    var displayTitle: String { rawValue }
+}
+
 enum QRCenterSymbolPreset: String, CaseIterable, Identifiable, Hashable, Sendable {
     case link = "link"
     case wifi = "wifi"
@@ -234,6 +243,7 @@ struct QRStyleOptions: Hashable, Sendable {
         }
     }
     var centerSymbolName: String?
+    var centerImageFitMode: QRCenterImageFitMode
     var captionText: String
     var captionPosition: QRCaptionPosition
     var captionFontStyle: QRCaptionFontStyle
@@ -277,6 +287,7 @@ struct QRStyleOptions: Hashable, Sendable {
         centerBackingShape: QRCenterBackingShape = .roundedSquare,
         centerScale: Double = QRStyleOptions.defaultCenterScale,
         centerSymbolName: String? = nil,
+        centerImageFitMode: QRCenterImageFitMode = .fit,
         captionText: String = "",
         captionPosition: QRCaptionPosition = .bottom,
         captionFontStyle: QRCaptionFontStyle = .sfPro,
@@ -294,6 +305,7 @@ struct QRStyleOptions: Hashable, Sendable {
         self.centerBackingShape = centerBackingShape
         self.centerScale = Self.clampedCenterScale(centerScale)
         self.centerSymbolName = centerSymbolName
+        self.centerImageFitMode = centerImageFitMode
         self.captionText = captionText
         self.captionPosition = captionPosition
         self.captionFontStyle = captionFontStyle

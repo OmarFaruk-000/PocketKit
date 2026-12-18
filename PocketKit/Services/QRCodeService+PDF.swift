@@ -272,30 +272,26 @@ extension QRCodeService {
             ctx.fill(CGRect(x: 0, y: 0, width: pageWidth, height: pageHeight))
         }
 
-        let bounds = pdfQRBounds(in: matrix)
-        let qrRect = pdfQRSymbolRect(
+        let bounds = qrBounds(in: matrix)
+        let qrRect = qrSymbolRect(
             moduleCount: moduleCount,
             bounds: bounds,
             margin: job.margin,
             moduleSize: moduleSize
         )
 
-        let centerLayout: PDFCenterMarkLayout? = job.centerMark.map { mark in
-            pdfCenterMarkLayout(
+        let centerLayout: CenterMarkLayout? = job.centerMark.map { mark in
+            centerMarkLayout(
                 in: qrRect,
                 moduleSize: moduleSize,
                 backingShape: job.style.centerBackingShape,
                 clampedScale: job.geometry.clampedCenterScale,
-                isSymbol: mark.isSymbol
+                isSymbol: mark.isSymbol,
+                fitMode: job.style.centerImageFitMode
             )
         }
-        let moduleClearanceRect: CGRect? = if let centerLayout, centerLayout.backingShape == .none {
-            centerLayout.clearanceRect
-        } else {
-            nil
-        }
 
-        // Build unified vector path (3 finder eyes + all non-finder data modules)
+        // Build unified vector path (3 finder eyes + grid-aligned non-excluded data modules)
         let qrPath = buildPDFQRPath(
             matrix: matrix,
             moduleCount: moduleCount,
@@ -304,16 +300,8 @@ extension QRCodeService {
             moduleSize: moduleSize,
             style: job.style,
             geometry: job.geometry,
-            clearanceRect: moduleClearanceRect
+            centerLayout: centerLayout
         )
-
-        let needsCenterCutoutClip: Bool = if let centerLayout,
-                                             centerLayout.backingShape != .none,
-                                             (job.style.isTransparentBackground || job.backgroundRGBA.a < 0.999) {
-            true
-        } else {
-            false
-        }
 
         // 2. QR Symbol Group (shifted downward when caption sits at top)
         ctx.saveGState()
@@ -321,22 +309,23 @@ extension QRCodeService {
             ctx.translateBy(x: 0, y: qrOffsetY)
         }
 
-        // Draw QR vector paths (solid or linear gradient), cleanly clipping out
-        // transparent/semi-transparent center backing shapes using pure-vector even-odd clip.
-        ctx.saveGState()
-        if needsCenterCutoutClip, let layout = centerLayout {
-            let cutoutPath = CGMutablePath()
-            cutoutPath.addRect(CGRect(x: 0, y: 0, width: pageWidth, height: pageWidth))
-            cutoutPath.addPath(pdfCenterBadgePath(for: layout))
-            ctx.addPath(cutoutPath)
-            ctx.clip(using: .evenOdd)
+        // Draw opaque backing badge behind the grid-aligned QR path so remaining modules are never sliced
+        if !job.style.isTransparentBackground,
+           job.backgroundRGBA.a >= 0.999,
+           let layout = centerLayout,
+           layout.backingShape != .none {
+            ctx.setFillColor(bgColor)
+            ctx.addPath(centerBadgePath(for: layout))
+            ctx.fillPath()
         }
 
+        // Draw QR vector paths (solid or linear gradient)
+        ctx.saveGState()
         if job.style.useGradient {
             ctx.addPath(qrPath)
             ctx.clip()
 
-            let (startPoint, endPoint) = pdfGradientEndpoints(for: job.style.gradientDirection, in: qrRect)
+            let (startPoint, endPoint) = gradientEndpoints(for: job.style.gradientDirection, in: qrRect)
             if let gradient = CGGradient(
                 colorsSpace: targetColorSpace,
                 colors: [fgColor, gradientEndColor] as CFArray,
@@ -356,22 +345,16 @@ extension QRCodeService {
         }
         ctx.restoreGState()
 
-        // 3. Center Mark (backing vector shape + tinted SF Symbol or custom image)
+        // 3. Center Mark (tinted SF Symbol or custom image with native CG path clipping + Fit/Fill)
         if let centerMark = job.centerMark, let layout = centerLayout {
-            if !job.style.isTransparentBackground && layout.backingShape != .none {
-                ctx.setFillColor(bgColor)
-                ctx.addPath(pdfCenterBadgePath(for: layout))
-                ctx.fillPath()
-            }
-
             let markCGImage = centerMark.cgImage
-            let drawRect = pdfAspectFitRect(
+            let drawRect = centerImageDrawRect(
                 for: CGSize(width: markCGImage.width, height: markCGImage.height),
-                in: layout.contentRect
+                in: layout
             )
 
             ctx.saveGState()
-            if let clipPath = pdfCenterContentClipPath(for: layout) {
+            if let clipPath = centerContentClipPath(for: layout) {
                 ctx.addPath(clipPath)
                 ctx.clip()
             }
@@ -630,238 +613,22 @@ extension QRCodeService {
         ctx.restoreGState()
     }
 
-    // MARK: - Vector Geometry Helpers (1:1 Parity with PNG & SVG)
-
-    private struct PDFQRBounds {
-        let minRow: Int
-        let maxRow: Int
-        let minCol: Int
-        let maxCol: Int
-
-        nonisolated var width: Int { maxCol - minCol + 1 }
-        nonisolated var height: Int { maxRow - minRow + 1 }
-        nonisolated var isValidQR: Bool { width >= 21 && height >= 21 }
-    }
-
-    private struct PDFCenterMarkLayout {
-        let badgeRect: CGRect
-        let contentRect: CGRect
-        let clearanceRect: CGRect
-        let cornerRadius: CGFloat
-        let backingShape: QRCenterBackingShape
-        let isSymbol: Bool
-    }
-
-    private nonisolated static func pdfQRBounds(in matrix: [[Bool]]) -> PDFQRBounds? {
-        var minRow = Int.max
-        var maxRow = Int.min
-        var minCol = Int.max
-        var maxCol = Int.min
-
-        for row in 0..<matrix.count {
-            for col in 0..<matrix[row].count where matrix[row][col] {
-                if row < minRow { minRow = row }
-                if row > maxRow { maxRow = row }
-                if col < minCol { minCol = col }
-                if col > maxCol { maxCol = col }
-            }
-        }
-
-        guard minRow <= maxRow, minCol <= maxCol else { return nil }
-        return PDFQRBounds(minRow: minRow, maxRow: maxRow, minCol: minCol, maxCol: maxCol)
-    }
-
-    private nonisolated static func pdfQRSymbolRect(
-        moduleCount: Int,
-        bounds: PDFQRBounds?,
-        margin: CGFloat,
-        moduleSize: CGFloat
-    ) -> CGRect {
-        if let bounds {
-            return CGRect(
-                x: (margin + CGFloat(bounds.minCol)) * moduleSize,
-                y: (margin + CGFloat(bounds.minRow)) * moduleSize,
-                width: CGFloat(bounds.width) * moduleSize,
-                height: CGFloat(bounds.height) * moduleSize
-            )
-        }
-        return CGRect(
-            x: margin * moduleSize,
-            y: margin * moduleSize,
-            width: CGFloat(moduleCount) * moduleSize,
-            height: CGFloat(moduleCount) * moduleSize
-        )
-    }
-
-    private nonisolated static func pdfFinderOrigins(in bounds: PDFQRBounds?) -> [(col: Int, row: Int)] {
-        guard let bounds, bounds.isValidQR else { return [] }
-        return [
-            (bounds.minCol, bounds.minRow),
-            (bounds.maxCol - 6, bounds.minRow),
-            (bounds.minCol, bounds.maxRow - 6)
-        ]
-    }
-
-    private nonisolated static func isInPDFFinderPattern(col: Int, row: Int, bounds: PDFQRBounds?) -> Bool {
-        guard let bounds, bounds.isValidQR else { return false }
-        let inTop = row >= bounds.minRow && row < bounds.minRow + 7
-        let inBottom = row > bounds.maxRow - 7 && row <= bounds.maxRow
-        let inLeft = col >= bounds.minCol && col < bounds.minCol + 7
-        let inRight = col > bounds.maxCol - 7 && col <= bounds.maxCol
-        return (inTop && inLeft) || (inTop && inRight) || (inBottom && inLeft)
-    }
-
-    private nonisolated static func shouldDrawPDFDataModule(
-        col: Int,
-        row: Int,
-        matrix: [[Bool]],
-        bounds: PDFQRBounds?,
-        margin: CGFloat,
-        moduleSize: CGFloat,
-        clearanceRect: CGRect?
-    ) -> Bool {
-        guard matrix[row][col],
-              !isInPDFFinderPattern(col: col, row: row, bounds: bounds) else {
-            return false
-        }
-        if let clearanceRect {
-            let moduleRect = CGRect(
-                x: (margin + CGFloat(col)) * moduleSize,
-                y: (margin + CGFloat(row)) * moduleSize,
-                width: moduleSize,
-                height: moduleSize
-            )
-            if moduleRect.intersects(clearanceRect) {
-                return false
-            }
-        }
-        return true
-    }
-
-    private nonisolated static func pdfGradientEndpoints(
-        for direction: QRGradientDirection,
-        in rect: CGRect
-    ) -> (start: CGPoint, end: CGPoint) {
-        switch direction {
-        case .diagonal:
-            return (CGPoint(x: rect.minX, y: rect.minY), CGPoint(x: rect.maxX, y: rect.maxY))
-        case .horizontal:
-            return (CGPoint(x: rect.minX, y: rect.midY), CGPoint(x: rect.maxX, y: rect.midY))
-        case .vertical:
-            return (CGPoint(x: rect.midX, y: rect.minY), CGPoint(x: rect.midX, y: rect.maxY))
-        }
-    }
-
-    private nonisolated static func pdfAspectFitRect(for imageSize: CGSize, in boundingRect: CGRect) -> CGRect {
-        guard imageSize.width > 0, imageSize.height > 0 else { return boundingRect }
-        let scale = min(boundingRect.width / imageSize.width, boundingRect.height / imageSize.height)
-        let width = imageSize.width * scale
-        let height = imageSize.height * scale
-        return CGRect(
-            x: boundingRect.midX - width / 2,
-            y: boundingRect.midY - height / 2,
-            width: width,
-            height: height
-        )
-    }
-
-    private nonisolated static func pdfCenterMarkLayout(
-        in qrRect: CGRect,
-        moduleSize: CGFloat,
-        backingShape: QRCenterBackingShape,
-        clampedScale: CGFloat,
-        isSymbol: Bool
-    ) -> PDFCenterMarkLayout {
-        let qrDimension = min(qrRect.width, qrRect.height)
-        let badgeSize = qrDimension * clampedScale
-        let badgeRect = CGRect(
-            x: qrRect.midX - badgeSize / 2,
-            y: qrRect.midY - badgeSize / 2,
-            width: badgeSize,
-            height: badgeSize
-        )
-
-        let contentInsetFraction: CGFloat
-        let cornerRadius: CGFloat
-        switch backingShape {
-        case .none:
-            contentInsetFraction = isSymbol ? 0.12 : 0.08
-            cornerRadius = 0
-        case .circle:
-            contentInsetFraction = isSymbol ? 0.19 : 0.16
-            cornerRadius = badgeSize / 2
-        case .roundedSquare:
-            contentInsetFraction = isSymbol ? 0.16 : 0.10
-            cornerRadius = badgeSize * 0.22
-        }
-
-        let contentInset = badgeSize * contentInsetFraction
-        let contentRect = badgeRect.insetBy(dx: contentInset, dy: contentInset)
-        let clearancePadding = moduleSize * 0.15
-        let clearanceRect = contentRect.insetBy(dx: -clearancePadding, dy: -clearancePadding)
-
-        return PDFCenterMarkLayout(
-            badgeRect: badgeRect,
-            contentRect: contentRect,
-            clearanceRect: clearanceRect,
-            cornerRadius: cornerRadius,
-            backingShape: backingShape,
-            isSymbol: isSymbol
-        )
-    }
-
-    private nonisolated static func pdfCenterBadgePath(for layout: PDFCenterMarkLayout) -> CGPath {
-        switch layout.backingShape {
-        case .none:
-            return CGPath(rect: .zero, transform: nil)
-        case .circle:
-            return CGPath(ellipseIn: layout.badgeRect, transform: nil)
-        case .roundedSquare:
-            return CGPath(
-                roundedRect: layout.badgeRect,
-                cornerWidth: layout.cornerRadius,
-                cornerHeight: layout.cornerRadius,
-                transform: nil
-            )
-        }
-    }
-
-    private nonisolated static func pdfCenterContentClipPath(for layout: PDFCenterMarkLayout) -> CGPath? {
-        guard !layout.isSymbol else { return nil }
-        let cornerRadius: CGFloat?
-        switch layout.backingShape {
-        case .none:
-            cornerRadius = nil
-        case .circle:
-            cornerRadius = layout.contentRect.width * 0.16
-        case .roundedSquare:
-            cornerRadius = layout.cornerRadius * 0.5
-        }
-        guard let cornerRadius else { return nil }
-        return CGPath(
-            roundedRect: layout.contentRect,
-            cornerWidth: cornerRadius,
-            cornerHeight: cornerRadius,
-            transform: nil
-        )
-    }
-
     // MARK: - True Vector CGPath Construction
 
     private nonisolated static func buildPDFQRPath(
         matrix: [[Bool]],
         moduleCount: Int,
-        bounds: PDFQRBounds?,
+        bounds: QRBounds?,
         margin: CGFloat,
         moduleSize: CGFloat,
         style: QRStyleOptions,
         geometry: PDFGeometryCalibration,
-        clearanceRect: CGRect?
+        centerLayout: CenterMarkLayout?
     ) -> CGPath {
         let path = CGMutablePath()
 
         // 1. Finder Patterns (3 standard 7x7 corners)
-        for origin in pdfFinderOrigins(in: bounds) {
+        for origin in finderOrigins(in: bounds) {
             addPDFFinderPattern(
                 to: path,
                 originCol: origin.col,
@@ -877,14 +644,14 @@ extension QRCodeService {
         let sharpSeamBleed = moduleSize * 0.02
         for row in 0..<moduleCount {
             for col in 0..<moduleCount {
-                guard shouldDrawPDFDataModule(
+                guard shouldDrawDataModule(
                     col: col,
                     row: row,
                     matrix: matrix,
                     bounds: bounds,
                     margin: margin,
                     moduleSize: moduleSize,
-                    clearanceRect: clearanceRect
+                    centerLayout: centerLayout
                 ) else {
                     continue
                 }
@@ -895,24 +662,24 @@ extension QRCodeService {
                 switch style.moduleStyle {
                 case .sharp:
                     let hasRightNeighbor = (col + 1 < moduleCount)
-                        && shouldDrawPDFDataModule(
+                        && shouldDrawDataModule(
                             col: col + 1,
                             row: row,
                             matrix: matrix,
                             bounds: bounds,
                             margin: margin,
                             moduleSize: moduleSize,
-                            clearanceRect: clearanceRect
+                            centerLayout: centerLayout
                         )
                     let hasBottomNeighbor = (row + 1 < moduleCount)
-                        && shouldDrawPDFDataModule(
+                        && shouldDrawDataModule(
                             col: col,
                             row: row + 1,
                             matrix: matrix,
                             bounds: bounds,
                             margin: margin,
                             moduleSize: moduleSize,
-                            clearanceRect: clearanceRect
+                            centerLayout: centerLayout
                         )
                     let rect = CGRect(
                         x: px,

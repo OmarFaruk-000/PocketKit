@@ -555,16 +555,12 @@ extension QRCodeService {
                 moduleSize: moduleSize,
                 backingShape: style.centerBackingShape,
                 clampedScale: geometry.clampedCenterScale,
-                isSymbol: $0.isSymbol
+                isSymbol: $0.isSymbol,
+                fitMode: style.centerImageFitMode
             )
         }
-        let moduleClearanceRect: CGRect? = if let centerLayout, centerLayout.backingShape == .none {
-            centerLayout.clearanceRect
-        } else {
-            nil
-        }
 
-        // Build unified vector path (3 finder eyes + all non-finder data modules)
+        // Build unified vector path (3 finder eyes + grid-aligned non-excluded data modules)
         let qrPath = buildQRPath(
             matrix: matrix,
             moduleCount: moduleCount,
@@ -573,13 +569,28 @@ extension QRCodeService {
             moduleSize: moduleSize,
             style: style,
             geometry: geometry,
-            clearanceRect: moduleClearanceRect
+            centerLayout: centerLayout
         )
 
         // Translate the QR square downward when the caption band sits at the top
         ctx.saveGState()
         if let qrOffsetY = caption?.qrOffsetY, qrOffsetY > 0 {
             ctx.translateBy(x: 0, y: qrOffsetY)
+        }
+
+        // Draw opaque backing shape behind the grid-aligned QR path so remaining modules are never sliced
+        if !style.isTransparentBackground, let layout = centerLayout, layout.backingShape != .none {
+            let badgePath = centerBadgePath(for: layout)
+            if backgroundRGBA.a < 0.999 {
+                ctx.saveGState()
+                ctx.setBlendMode(.clear)
+                ctx.addPath(badgePath)
+                ctx.fillPath()
+                ctx.restoreGState()
+            }
+            ctx.setFillColor(bgCGColor)
+            ctx.addPath(badgePath)
+            ctx.fillPath()
         }
 
         if style.useGradient {
@@ -607,40 +618,12 @@ extension QRCodeService {
             ctx.fillPath()
         }
 
-        // Composite center mark (SF Symbol or custom image) with backing shape
+        // Composite center mark (SF Symbol or custom image) with zero-distortion Fit / Fill + shape clipping
         if let centerMark, let layout = centerLayout {
-            switch layout.backingShape {
-            case .none:
-                // Modules intersecting `layout.clearanceRect` were already omitted from `qrPath`.
-                break
-
-            case .circle, .roundedSquare:
-                let badgePath = centerBadgePath(for: layout)
-                if style.isTransparentBackground {
-                    // Knock out QR modules strictly inside the backing shape with true alpha transparency
-                    ctx.saveGState()
-                    ctx.setBlendMode(.clear)
-                    ctx.addPath(badgePath)
-                    ctx.fillPath()
-                    ctx.restoreGState()
-                } else {
-                    if backgroundRGBA.a < 0.999 {
-                        ctx.saveGState()
-                        ctx.setBlendMode(.clear)
-                        ctx.addPath(badgePath)
-                        ctx.fillPath()
-                        ctx.restoreGState()
-                    }
-                    ctx.setFillColor(bgCGColor)
-                    ctx.addPath(badgePath)
-                    ctx.fillPath()
-                }
-            }
-
             let markCGImage = centerMark.cgImage
-            let drawRect = aspectFitRect(
+            let drawRect = centerImageDrawRect(
                 for: CGSize(width: markCGImage.width, height: markCGImage.height),
-                in: layout.contentRect
+                in: layout
             )
 
             ctx.saveGState()
@@ -667,7 +650,7 @@ extension QRCodeService {
 
     // MARK: - Shared Geometry Helpers
 
-    struct QRBounds {
+    struct QRBounds: Sendable {
         let minRow: Int
         let maxRow: Int
         let minCol: Int
@@ -739,6 +722,72 @@ extension QRCodeService {
         return (inTop && inLeft) || (inTop && inRight) || (inBottom && inLeft)
     }
 
+    nonisolated static func isPoint(
+        _ point: CGPoint,
+        insideRoundedRect rect: CGRect,
+        cornerRadius: CGFloat
+    ) -> Bool {
+        guard rect.contains(point) else { return false }
+        let r = min(cornerRadius, min(rect.width, rect.height) / 2)
+        guard r > 0 else { return true }
+        let clampedX = min(max(point.x, rect.minX + r), rect.maxX - r)
+        let clampedY = min(max(point.y, rect.minY + r), rect.maxY - r)
+        let dx = point.x - clampedX
+        let dy = point.y - clampedY
+        return (dx * dx + dy * dy) <= (r * r)
+    }
+
+    /// Grid-aligned module exclusion shared 1:1 across PNG, SVG, and Vector PDF.
+    /// Excludes whole QR modules whose centers fall inside the backing shape (and any
+    /// module intersecting the inner content region) so ragged half-cut modules never
+    /// poke out around the backing edge while preserving Vision scan reliability.
+    nonisolated static func shouldExcludeModuleForCenterMark(
+        col: Int,
+        row: Int,
+        margin: CGFloat,
+        moduleSize: CGFloat,
+        layout: CenterMarkLayout
+    ) -> Bool {
+        let moduleRect = CGRect(
+            x: (margin + CGFloat(col)) * moduleSize,
+            y: (margin + CGFloat(row)) * moduleSize,
+            width: moduleSize,
+            height: moduleSize
+        )
+        let moduleCenter = CGPoint(x: moduleRect.midX, y: moduleRect.midY)
+
+        switch layout.backingShape {
+        case .none:
+            return moduleRect.intersects(layout.clearanceRect)
+
+        case .circle:
+            let center = CGPoint(x: layout.badgeRect.midX, y: layout.badgeRect.midY)
+            let badgeRadius = layout.badgeRect.width / 2
+            let dx = moduleCenter.x - center.x
+            let dy = moduleCenter.y - center.y
+            if (dx * dx + dy * dy) <= (badgeRadius * badgeRadius) {
+                return true
+            }
+            let effectiveFitMode: QRCenterImageFitMode = layout.isSymbol ? .fit : layout.fitMode
+            if effectiveFitMode == .fill {
+                let contentRadius = layout.contentRect.width / 2
+                let nearestX = min(max(center.x, moduleRect.minX), moduleRect.maxX)
+                let nearestY = min(max(center.y, moduleRect.minY), moduleRect.maxY)
+                let ndx = nearestX - center.x
+                let ndy = nearestY - center.y
+                return (ndx * ndx + ndy * ndy) < (contentRadius * contentRadius)
+            } else {
+                return moduleRect.intersects(layout.contentRect)
+            }
+
+        case .roundedSquare:
+            if isPoint(moduleCenter, insideRoundedRect: layout.badgeRect, cornerRadius: layout.cornerRadius) {
+                return true
+            }
+            return moduleRect.intersects(layout.contentRect)
+        }
+    }
+
     nonisolated static func shouldDrawDataModule(
         col: Int,
         row: Int,
@@ -746,13 +795,24 @@ extension QRCodeService {
         bounds: QRBounds?,
         margin: CGFloat,
         moduleSize: CGFloat,
-        clearanceRect: CGRect?
+        clearanceRect: CGRect? = nil,
+        centerLayout: CenterMarkLayout? = nil
     ) -> Bool {
         guard matrix[row][col],
               !isInFinderPattern(col: col, row: row, bounds: bounds) else {
             return false
         }
-        if let clearanceRect {
+        if let centerLayout {
+            if shouldExcludeModuleForCenterMark(
+                col: col,
+                row: row,
+                margin: margin,
+                moduleSize: moduleSize,
+                layout: centerLayout
+            ) {
+                return false
+            }
+        } else if let clearanceRect {
             let moduleRect = CGRect(
                 x: (margin + CGFloat(col)) * moduleSize,
                 y: (margin + CGFloat(row)) * moduleSize,
@@ -780,7 +840,7 @@ extension QRCodeService {
         }
     }
 
-    private nonisolated static func aspectFitRect(for imageSize: CGSize, in boundingRect: CGRect) -> CGRect {
+    nonisolated static func aspectFitRect(for imageSize: CGSize, in boundingRect: CGRect) -> CGRect {
         guard imageSize.width > 0, imageSize.height > 0 else { return boundingRect }
         let scale = min(boundingRect.width / imageSize.width, boundingRect.height / imageSize.height)
         let width = imageSize.width * scale
@@ -793,6 +853,32 @@ extension QRCodeService {
         )
     }
 
+    nonisolated static func aspectFillRect(for imageSize: CGSize, in boundingRect: CGRect) -> CGRect {
+        guard imageSize.width > 0, imageSize.height > 0 else { return boundingRect }
+        let scale = max(boundingRect.width / imageSize.width, boundingRect.height / imageSize.height)
+        let width = imageSize.width * scale
+        let height = imageSize.height * scale
+        return CGRect(
+            x: boundingRect.midX - width / 2,
+            y: boundingRect.midY - height / 2,
+            width: width,
+            height: height
+        )
+    }
+
+    nonisolated static func centerImageDrawRect(
+        for imageSize: CGSize,
+        in layout: CenterMarkLayout
+    ) -> CGRect {
+        let effectiveFitMode: QRCenterImageFitMode = layout.isSymbol ? .fit : layout.fitMode
+        switch effectiveFitMode {
+        case .fit:
+            return aspectFitRect(for: imageSize, in: layout.contentRect)
+        case .fill:
+            return aspectFillRect(for: imageSize, in: layout.contentRect)
+        }
+    }
+
     // MARK: - CGPath Construction (Explicit CW/CCW Winding for Non-Zero Fill)
 
     private nonisolated static func buildQRPath(
@@ -803,7 +889,7 @@ extension QRCodeService {
         moduleSize: CGFloat,
         style: QRStyleOptions,
         geometry: PDFGeometryCalibration,
-        clearanceRect: CGRect?
+        centerLayout: CenterMarkLayout?
     ) -> CGPath {
         let path = CGMutablePath()
 
@@ -820,7 +906,7 @@ extension QRCodeService {
             )
         }
 
-        // 2. Data Modules (excluding finder pattern regions and `.none` center clearance)
+        // 2. Data Modules (excluding finder pattern regions and grid-aligned center clearance)
         for row in 0..<moduleCount {
             for col in 0..<moduleCount {
                 guard shouldDrawDataModule(
@@ -830,7 +916,7 @@ extension QRCodeService {
                     bounds: bounds,
                     margin: margin,
                     moduleSize: moduleSize,
-                    clearanceRect: clearanceRect
+                    centerLayout: centerLayout
                 ) else {
                     continue
                 }
@@ -1002,23 +1088,25 @@ extension QRCodeService {
         path.closeSubpath()
     }
 
-    struct CenterMarkLayout {
+    struct CenterMarkLayout: Sendable {
         let badgeRect: CGRect
         let contentRect: CGRect
         let clearanceRect: CGRect
         let cornerRadius: CGFloat
         let backingShape: QRCenterBackingShape
         let isSymbol: Bool
+        let fitMode: QRCenterImageFitMode
     }
 
-    /// Single source of truth for center mark sizing, backing shape, and module
-    /// clearance shared 1:1 by both CoreGraphics PNG and SVG pipelines.
+    /// Single source of truth for center mark sizing, backing shape, fit mode, and module
+    /// clearance shared 1:1 across CoreGraphics PNG, SVG, and Vector PDF pipelines.
     nonisolated static func centerMarkLayout(
         in qrRect: CGRect,
         moduleSize: CGFloat,
         backingShape: QRCenterBackingShape,
         clampedScale: CGFloat,
-        isSymbol: Bool
+        isSymbol: Bool,
+        fitMode: QRCenterImageFitMode = .fit
     ) -> CenterMarkLayout {
         let qrDimension = min(qrRect.width, qrRect.height)
         let badgeSize = qrDimension * clampedScale
@@ -1029,6 +1117,7 @@ extension QRCodeService {
             height: badgeSize
         )
 
+        let effectiveFitMode: QRCenterImageFitMode = isSymbol ? .fit : fitMode
         let contentInsetFraction: CGFloat
         let cornerRadius: CGFloat
         switch backingShape {
@@ -1036,7 +1125,11 @@ extension QRCodeService {
             contentInsetFraction = isSymbol ? 0.12 : 0.08
             cornerRadius = 0
         case .circle:
-            contentInsetFraction = isSymbol ? 0.19 : 0.16
+            if isSymbol {
+                contentInsetFraction = 0.19
+            } else {
+                contentInsetFraction = effectiveFitMode == .fill ? 0.12 : 0.16
+            }
             cornerRadius = badgeSize / 2
         case .roundedSquare:
             contentInsetFraction = isSymbol ? 0.16 : 0.10
@@ -1054,11 +1147,12 @@ extension QRCodeService {
             clearanceRect: clearanceRect,
             cornerRadius: cornerRadius,
             backingShape: backingShape,
-            isSymbol: isSymbol
+            isSymbol: isSymbol,
+            fitMode: effectiveFitMode
         )
     }
 
-    private nonisolated static func centerBadgePath(for layout: CenterMarkLayout) -> CGPath {
+    nonisolated static func centerBadgePath(for layout: CenterMarkLayout) -> CGPath {
         switch layout.backingShape {
         case .none:
             return CGPath(rect: .zero, transform: nil)
@@ -1075,26 +1169,117 @@ extension QRCodeService {
     }
 
     nonisolated static func centerContentClipCornerRadius(for layout: CenterMarkLayout) -> CGFloat? {
-        guard !layout.isSymbol else { return nil }
+        guard !layout.isSymbol, layout.fitMode == .fill else { return nil }
         switch layout.backingShape {
         case .none:
-            return nil
+            return 0
         case .circle:
-            return layout.contentRect.width * 0.16
+            return layout.contentRect.width / 2
         case .roundedSquare:
-            return layout.cornerRadius * 0.5
+            let contentInset = (layout.badgeRect.width - layout.contentRect.width) / 2
+            return max(0, layout.cornerRadius - contentInset)
         }
     }
 
-    private nonisolated static func centerContentClipPath(for layout: CenterMarkLayout) -> CGPath? {
-        guard let cornerRadius = centerContentClipCornerRadius(for: layout) else {
+    nonisolated static func centerContentClipPath(for layout: CenterMarkLayout) -> CGPath? {
+        guard !layout.isSymbol, layout.fitMode == .fill else {
             return nil
         }
-        return CGPath(
-            roundedRect: layout.contentRect,
-            cornerWidth: cornerRadius,
-            cornerHeight: cornerRadius,
-            transform: nil
-        )
+        switch layout.backingShape {
+        case .none:
+            return CGPath(rect: layout.contentRect, transform: nil)
+        case .circle:
+            return CGPath(ellipseIn: layout.contentRect, transform: nil)
+        case .roundedSquare:
+            let contentInset = (layout.badgeRect.width - layout.contentRect.width) / 2
+            let innerRadius = min(max(0, layout.cornerRadius - contentInset), min(layout.contentRect.width, layout.contentRect.height) / 2)
+            if innerRadius > 0.001 {
+                return CGPath(
+                    roundedRect: layout.contentRect,
+                    cornerWidth: innerRadius,
+                    cornerHeight: innerRadius,
+                    transform: nil
+                )
+            }
+            return CGPath(rect: layout.contentRect, transform: nil)
+        }
+    }
+
+    /// Pre-renders a custom center image into a crisp high-resolution transparent PNG-ready
+    /// square `CGImage` matching the exact PNG/PDF aspect-fit or shape-clipped aspect-fill geometry.
+    /// Guarantees 1:1 visual parity across Preview, Quick Look, Safari, Chrome, and Figma SVGs.
+    nonisolated static func renderCenterMarkImageForSVG(
+        centerMark: RenderCenterMark,
+        layout: CenterMarkLayout
+    ) -> CGImage? {
+        let sourceImage = centerMark.cgImage
+        guard !centerMark.isSymbol else {
+            return sourceImage
+        }
+        guard sourceImage.width > 0, sourceImage.height > 0 else {
+            return nil
+        }
+
+        let targetPixels = max(384, min(1024, Int((layout.contentRect.width * 2).rounded())))
+        let canvasSize = CGFloat(targetPixels)
+        let localContentRect = CGRect(x: 0, y: 0, width: canvasSize, height: canvasSize)
+        let scaleFactor = layout.contentRect.width > 0 ? (canvasSize / layout.contentRect.width) : 1
+
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: nil,
+            width: targetPixels,
+            height: targetPixels,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return sourceImage
+        }
+
+        ctx.setShouldAntialias(true)
+        ctx.setAllowsAntialiasing(true)
+        ctx.interpolationQuality = .high
+
+        let imageSize = CGSize(width: sourceImage.width, height: sourceImage.height)
+        let drawRect: CGRect
+        switch layout.fitMode {
+        case .fit:
+            drawRect = aspectFitRect(for: imageSize, in: localContentRect)
+        case .fill:
+            drawRect = aspectFillRect(for: imageSize, in: localContentRect)
+        }
+
+        ctx.saveGState()
+        if layout.fitMode == .fill {
+            let localClipPath: CGPath
+            switch layout.backingShape {
+            case .circle:
+                localClipPath = CGPath(ellipseIn: localContentRect, transform: nil)
+            case .roundedSquare:
+                let contentInset = (layout.badgeRect.width - layout.contentRect.width) / 2
+                let innerRadius = min(max(0, layout.cornerRadius - contentInset) * scaleFactor, canvasSize / 2)
+                if innerRadius > 0.001 {
+                    localClipPath = CGPath(
+                        roundedRect: localContentRect,
+                        cornerWidth: innerRadius,
+                        cornerHeight: innerRadius,
+                        transform: nil
+                    )
+                } else {
+                    localClipPath = CGPath(rect: localContentRect, transform: nil)
+                }
+            case .none:
+                localClipPath = CGPath(rect: localContentRect, transform: nil)
+            }
+            ctx.addPath(localClipPath)
+            ctx.clip()
+        }
+
+        ctx.draw(sourceImage, in: drawRect)
+        ctx.restoreGState()
+
+        return ctx.makeImage()
     }
 }
