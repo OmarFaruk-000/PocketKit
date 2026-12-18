@@ -6,8 +6,68 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+// MARK: - Focused Scene Menu Bar Command Target
+
+/// Stable scene-level reference target published via `.focusedSceneValue` while
+/// `QRCodeStudioView` is active. Keeping object identity (`===`) constant across
+/// view updates prevents macOS `Edit` menu re-diffing and flickering while open.
+@Observable
+@MainActor
+final class QRStudioCommandTarget: Equatable {
+    var viewModel: QRCodeViewModel?
+
+    nonisolated static func == (lhs: QRStudioCommandTarget, rhs: QRStudioCommandTarget) -> Bool {
+        lhs === rhs
+    }
+
+    var canExportOrPrint: Bool {
+        guard let viewModel else { return false }
+        return viewModel.qrImage != nil && viewModel.isPayloadValid
+    }
+
+    func savePNG() {
+        guard let viewModel else { return }
+        Task { @MainActor in
+            let success = await viewModel.exportPNG()
+            viewModel.postFeedback(
+                success ? "Saved as PNG" : "Save cancelled or failed",
+                isError: !success
+            )
+        }
+    }
+
+    func printQRCode() {
+        viewModel?.printQRCode()
+    }
+
+    func copyQRImage() {
+        guard let viewModel else { return }
+        let success = viewModel.copyToClipboard()
+        viewModel.postFeedback(
+            success ? "Copied to clipboard" : "Failed to copy",
+            isError: !success
+        )
+    }
+
+    func pasteAndDecodeQRImage() {
+        viewModel?.pasteAndDecodeQRImage()
+    }
+}
+
+private struct QRStudioCommandTargetKey: FocusedValueKey {
+    typealias Value = QRStudioCommandTarget
+}
+
+extension FocusedValues {
+    var qrStudioCommandTarget: QRStudioCommandTarget? {
+        get { self[QRStudioCommandTargetKey.self] }
+        set { self[QRStudioCommandTargetKey.self] = newValue }
+    }
+}
+
 struct QRCodeStudioView: View {
     @State var viewModel = QRCodeViewModel()
+    @State private var commandTarget = QRStudioCommandTarget()
     @State private var exportSize: CGFloat = 1024
     @State private var selectedInspectorTab: InspectorTab = .style
     @State var showFeedback: Bool = false
@@ -38,7 +98,12 @@ struct QRCodeStudioView: View {
             }
         }
         .frame(minWidth: 680, minHeight: 540)
+        .focusedSceneValue(\.qrStudioCommandTarget, commandTarget)
+        .onAppear {
+            commandTarget.viewModel = viewModel
+        }
         .onDisappear {
+            commandTarget.viewModel = nil
             feedbackDismissTask?.cancel()
             feedbackDismissTask = nil
         }

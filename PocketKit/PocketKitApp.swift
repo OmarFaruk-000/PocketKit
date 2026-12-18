@@ -19,6 +19,7 @@ struct PocketKitApp: App {
                 AboutPocketKitCommandButton()
             }
             SidebarCommands()
+            QRStudioCommands()
             CommandMenu("Tools") {
                 Button("QR Code Studio") {
                     NotificationCenter.default.post(name: Notification.Name("NavigateToTool"), object: nil, userInfo: ["tool": ToolSection.qrCode])
@@ -51,5 +52,47 @@ struct PocketKitApp: App {
             MenuBarQuickAccessView()
         }
         .menuBarExtraStyle(.window)
+    }
+}
+
+private struct QRStudioCommands: Commands {
+    @FocusedValue(\.qrStudioCommandTarget) private var target
+
+    private var canExportOrPrint: Bool {
+        target?.canExportOrPrint ?? false
+    }
+
+    var body: some Commands {
+        CommandGroup(after: .saveItem) {
+            Button("Save QR as PNG...") {
+                target?.savePNG()
+            }
+            .keyboardShortcut("s", modifiers: .command)
+            .disabled(!canExportOrPrint)
+        }
+
+        CommandGroup(replacing: .printItem) {
+            Button("Print QR Code...") {
+                target?.printQRCode()
+            }
+            .keyboardShortcut("p", modifiers: .command)
+            .disabled(!canExportOrPrint)
+        }
+
+        CommandGroup(after: .pasteboard) {
+            Divider()
+
+            Button("Copy QR Image") {
+                target?.copyQRImage()
+            }
+            .keyboardShortcut("c", modifiers: [.command, .shift])
+            .disabled(!canExportOrPrint)
+
+            Button("Paste & Decode QR Image") {
+                target?.pasteAndDecodeQRImage()
+            }
+            .keyboardShortcut("v", modifiers: [.command, .shift])
+            .disabled(target == nil)
+        }
     }
 }

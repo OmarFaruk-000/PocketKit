@@ -73,7 +73,7 @@ extension QRCodeStudioView {
                             )
                     }
 
-                    Image(nsImage: qrImage)
+                    let qrPreviewImage = Image(nsImage: qrImage)
                         .interpolation(useCrispNearestInterpolation ? .none : .high)
                         .resizable()
                         .aspectRatio(contentMode: .fit)
@@ -81,6 +81,20 @@ extension QRCodeStudioView {
                         .clipShape(RoundedRectangle(cornerRadius: viewModel.isTransparentBackground ? 8 : 0))
                         .accessibilityLabel("QR Code preview")
                         .accessibilityValue("QR Code generated with \(viewModel.selectedType.rawValue) type")
+
+                    if let draggableItem = viewModel.shareableQRPNG {
+                        qrPreviewImage
+                            .draggable(draggableItem) {
+                                dragThumbnailPreview(
+                                    image: qrImage,
+                                    aspectRatio: imageAspectRatio,
+                                    useCrispNearestInterpolation: useCrispNearestInterpolation
+                                )
+                            }
+                            .help("Drag QR image to Finder, Notes, Messages, or Figma")
+                    } else {
+                        qrPreviewImage
+                    }
 
                     if viewModel.isGenerating {
                         ProgressView()
@@ -151,6 +165,24 @@ extension QRCodeStudioView {
                 actionButtonsRow(spacing: 6, controlSize: .small)
             }
         }
+    }
+
+    private func dragThumbnailPreview(
+        image: NSImage,
+        aspectRatio: CGFloat,
+        useCrispNearestInterpolation: Bool
+    ) -> some View {
+        let maxSide: CGFloat = 128
+        let thumbWidth: CGFloat = aspectRatio >= 1.0 ? maxSide : maxSide * aspectRatio
+        let thumbHeight: CGFloat = aspectRatio >= 1.0 ? maxSide / aspectRatio : maxSide
+
+        return Image(nsImage: image)
+            .interpolation(useCrispNearestInterpolation ? .none : .high)
+            .resizable()
+            .aspectRatio(contentMode: .fit)
+            .frame(width: thumbWidth, height: thumbHeight)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .shadow(color: Color.black.opacity(0.22), radius: 6, x: 0, y: 2)
     }
 
     private func metadataPillsRow(spacing: CGFloat, horizontalPadding: CGFloat) -> some View {
@@ -324,6 +356,14 @@ private struct QRActionBarView: View {
                         }
                     }
                 }
+
+                Divider()
+
+                Button {
+                    viewModel.printQRCode()
+                } label: {
+                    Label("Print...", systemImage: "printer")
+                }
             } label: {
                 Label("Export", systemImage: "square.and.arrow.down")
                     .labelStyle(.titleAndIcon)
@@ -494,8 +534,18 @@ private struct QRPreviewDropCard<Content: View>: View {
             HStack(spacing: 6) {
                 Spacer(minLength: 0)
 
-                Button {
-                    viewModel.openAndImportQRImage()
+                Menu {
+                    Button {
+                        viewModel.openAndImportQRImage()
+                    } label: {
+                        Label("Open Image...", systemImage: "folder")
+                    }
+
+                    Button {
+                        viewModel.pasteAndDecodeQRImage()
+                    } label: {
+                        Label("Paste QR Image", systemImage: "doc.on.clipboard")
+                    }
                 } label: {
                     Label("Import", systemImage: "qrcode.viewfinder")
                         .labelStyle(.titleAndIcon)
