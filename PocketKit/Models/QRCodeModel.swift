@@ -329,3 +329,39 @@ struct QRPreset: Identifiable, Sendable {
         QRPreset(name: "Royal Indigo", foreground: Color(red: 0.2, green: 0.1, blue: 0.5), background: Color(red: 0.95, green: 0.92, blue: 1.0))
     ]
 }
+
+/// Reverse-parsed QR payload mapped directly onto PocketKit's active QR modes and fields.
+enum QRDecodedImportPayload: Equatable, Sendable {
+    case urlOrText(String)
+    case wifi(
+        ssid: String,
+        password: String,
+        encryption: String,
+        isHidden: Bool
+    )
+    case contact(
+        name: String,
+        organization: String,
+        title: String,
+        phone: String,
+        email: String,
+        website: String,
+        address: String
+    )
+
+    nonisolated var qrType: QRType {
+        switch self {
+        case .urlOrText: return .urlText
+        case .wifi: return .wifi
+        case .contact: return .vcard
+        }
+    }
+
+    nonisolated var importConfirmationMessage: String {
+        switch self {
+        case .urlOrText: return "Imported URL / Text QR"
+        case .wifi: return "Imported Wi-Fi QR"
+        case .contact: return "Imported Contact QR"
+        }
+    }
+}

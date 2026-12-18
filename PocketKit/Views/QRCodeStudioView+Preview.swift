@@ -10,6 +10,7 @@
 
 import SwiftUI
 import AppKit
+import UniformTypeIdentifiers
 
 extension QRCodeStudioView {
     /// Computes a balanced square QR preview dimension that scales smoothly from
@@ -19,13 +20,13 @@ extension QRCodeStudioView {
         availableHeight: CGFloat,
         isCompactHeight: Bool
     ) -> CGFloat {
-        let reservedVertical: CGFloat = isCompactHeight ? 390 : 424
+        let reservedVertical: CGFloat = isCompactHeight ? 408 : 442
         let maxByHeight = max(136, availableHeight - reservedVertical)
         let maxByWidth = max(136, min(availableWidth, rightCardMaxWidth) - 88)
         return min(300, min(maxByHeight, maxByWidth))
     }
 
-    // Live QR Preview Card: QR image, WCAG contrast badge, metadata pills, and export actions
+    // Live QR Preview Card: Import button, QR image, WCAG contrast badge, metadata pills, export actions, and drop target
     func previewCard(
         columnWidth: CGFloat,
         availableHeight: CGFloat,
@@ -44,7 +45,16 @@ extension QRCodeStudioView {
             && !viewModel.hasActiveCenterMark
             && !viewModel.hasActiveCaption
 
-        return VStack(alignment: .center, spacing: innerSpacing) {
+        return QRPreviewDropCard(
+            viewModel: viewModel,
+            cardPadding: cardPadding,
+            innerSpacing: innerSpacing,
+            isCompactHeight: isCompactHeight,
+            adaptiveCardBackground: adaptiveCardBackground,
+            adaptiveBorderColor: adaptiveBorderColor,
+            rightCardMaxWidth: rightCardMaxWidth,
+            onFeedback: showFeedback
+        ) {
             if let qrImage = viewModel.qrImage {
                 let imageAspectRatio: CGFloat = qrImage.size.height > 0
                     ? qrImage.size.width / qrImage.size.height
@@ -106,7 +116,7 @@ extension QRCodeStudioView {
                 .accessibilityLabel("QR scan verification status")
                 .accessibilityValue(viewModel.scanStatusDisplayText)
 
-                // Compact Metadata Pills (EC, resolution, payload bytes)
+                // Compact Metadata Pills (EC, resolution, interactive raw payload bytes)
                 ViewThatFits(in: .horizontal) {
                     metadataPillsRow(spacing: 8, horizontalPadding: 8)
                     metadataPillsRow(spacing: 6, horizontalPadding: 6)
@@ -141,15 +151,6 @@ extension QRCodeStudioView {
                 actionButtonsRow(spacing: 6, controlSize: .small)
             }
         }
-        .padding(cardPadding)
-        .frame(maxWidth: .infinity)
-        .background(adaptiveCardBackground)
-        .cornerRadius(12)
-        .overlay(
-            RoundedRectangle(cornerRadius: 12)
-                .strokeBorder(adaptiveBorderColor, lineWidth: 1)
-        )
-        .frame(maxWidth: rightCardMaxWidth)
     }
 
     private func metadataPillsRow(spacing: CGFloat, horizontalPadding: CGFloat) -> some View {
@@ -164,9 +165,11 @@ extension QRCodeStudioView {
                 horizontalPadding: horizontalPadding
             )
 
-            metadataPill(
-                "\(viewModel.payload.utf8.count) bytes",
-                horizontalPadding: horizontalPadding
+            QRRawPayloadPillButton(
+                viewModel: viewModel,
+                horizontalPadding: horizontalPadding,
+                adaptiveCardBackground: adaptiveCardBackground,
+                adaptiveBorderColor: adaptiveBorderColor
             )
         }
     }
@@ -467,5 +470,314 @@ private struct TransparencyCheckerboardView: View {
             context.fill(darkPath, with: .color(darkTile))
         }
         .accessibilityHidden(true)
+    }
+}
+
+// MARK: - Preview Drop Target Container & Top-Trailing Import Control
+
+private struct QRPreviewDropCard<Content: View>: View {
+    let viewModel: QRCodeViewModel
+    let cardPadding: CGFloat
+    let innerSpacing: CGFloat
+    let isCompactHeight: Bool
+    let adaptiveCardBackground: Color
+    let adaptiveBorderColor: Color
+    let rightCardMaxWidth: CGFloat
+    let onFeedback: (String, Bool) -> Void
+    @ViewBuilder let content: () -> Content
+
+    @State private var isDropTargeted: Bool = false
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        VStack(alignment: .center, spacing: innerSpacing) {
+            HStack(spacing: 6) {
+                Spacer(minLength: 0)
+
+                Button {
+                    viewModel.openAndImportQRImage()
+                } label: {
+                    Label("Import", systemImage: "qrcode.viewfinder")
+                        .labelStyle(.titleAndIcon)
+                }
+                .controlSize(.small)
+                .fixedSize(horizontal: true, vertical: false)
+                .help("Import & Decode QR Image (or Drop Image Here)")
+                .accessibilityLabel("Import and decode QR code image")
+            }
+            .padding(.bottom, isCompactHeight ? -4 : -2)
+
+            content()
+        }
+        .padding(cardPadding)
+        .frame(maxWidth: .infinity)
+        .background(adaptiveCardBackground)
+        .cornerRadius(12)
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(adaptiveBorderColor, lineWidth: 1)
+        )
+        .overlay {
+            if isDropTargeted {
+                dropTargetOverlay
+            }
+        }
+        .animation(.easeInOut(duration: 0.16), value: isDropTargeted)
+        .onDrop(of: [.fileURL, .image], isTargeted: $isDropTargeted) { providers in
+            handleDrop(providers: providers)
+        }
+        .onChange(of: viewModel.latestFeedback) { _, banner in
+            guard let banner else { return }
+            onFeedback(banner.message, banner.isError)
+        }
+        .frame(maxWidth: rightCardMaxWidth)
+    }
+
+    private var dropTargetOverlay: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 12)
+                .fill(Color.accentColor.opacity(colorScheme == .light ? 0.08 : 0.14))
+
+            RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(
+                    Color.accentColor,
+                    style: StrokeStyle(lineWidth: 2, dash: [7, 5])
+                )
+                .padding(2)
+
+            HStack(spacing: 7) {
+                Image(systemName: "qrcode.viewfinder")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.accentColor)
+
+                Text("Drop QR Image to Decode")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .background(.regularMaterial, in: Capsule())
+            .overlay(
+                Capsule()
+                    .strokeBorder(Color.accentColor.opacity(0.45), lineWidth: 1)
+            )
+            .shadow(color: Color.black.opacity(0.16), radius: 8, x: 0, y: 3)
+        }
+        .allowsHitTesting(false)
+        .transition(.opacity)
+    }
+
+    private func handleDrop(providers: [NSItemProvider]) -> Bool {
+        guard let provider = providers.first(where: {
+            $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
+            || $0.hasItemConformingToTypeIdentifier(UTType.image.identifier)
+        }) else {
+            viewModel.reportNoQRCodeFound()
+            return false
+        }
+
+        let targetViewModel = viewModel
+
+        if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+            _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                Task { @MainActor in
+                    if let url {
+                        targetViewModel.importQRImage(from: url)
+                    } else {
+                        targetViewModel.reportNoQRCodeFound()
+                    }
+                }
+            }
+            return true
+        }
+
+        let imageTypeID = provider.registeredTypeIdentifiers.first {
+            UTType($0)?.conforms(to: .image) == true
+        } ?? UTType.image.identifier
+
+        provider.loadDataRepresentation(forTypeIdentifier: imageTypeID) { data, _ in
+            Task { @MainActor in
+                if let data {
+                    targetViewModel.importQRImageData(data)
+                } else {
+                    targetViewModel.reportNoQRCodeFound()
+                }
+            }
+        }
+        return true
+    }
+}
+
+// MARK: - Interactive Raw Payload Pill & Inspector Popover
+
+private struct QRRawPayloadPillButton: View {
+    let viewModel: QRCodeViewModel
+    let horizontalPadding: CGFloat
+    let adaptiveCardBackground: Color
+    let adaptiveBorderColor: Color
+
+    @State private var showRawPayloadPopover: Bool = false
+    @State private var isHovering: Bool = false
+
+    private var rawPayload: String {
+        viewModel.rawEncodedPayload
+    }
+
+    private var byteCount: Int {
+        rawPayload.utf8.count
+    }
+
+    var body: some View {
+        Button {
+            showRawPayloadPopover.toggle()
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "curlybraces")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(isHovering ? Color.accentColor : .secondary)
+
+                Text("\(byteCount) bytes")
+                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            .padding(.horizontal, horizontalPadding)
+            .padding(.vertical, 4)
+            .background(isHovering ? Color.accentColor.opacity(0.10) : adaptiveCardBackground)
+            .cornerRadius(6)
+            .overlay(
+                RoundedRectangle(cornerRadius: 6)
+                    .strokeBorder(
+                        isHovering ? Color.accentColor.opacity(0.55) : adaptiveBorderColor,
+                        lineWidth: 1
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 6))
+        }
+        .buttonStyle(.plain)
+        .disabled(rawPayload.isEmpty)
+        .onHover { hovering in
+            isHovering = hovering && !rawPayload.isEmpty
+        }
+        .help("Inspect Raw Payload")
+        .accessibilityLabel("Inspect raw QR payload, \(byteCount) bytes")
+        .popover(isPresented: $showRawPayloadPopover, arrowEdge: .bottom) {
+            QRRawPayloadPopoverView(viewModel: viewModel)
+        }
+    }
+}
+
+private struct QRRawPayloadPopoverView: View {
+    let viewModel: QRCodeViewModel
+
+    @State private var copiedRecently: Bool = false
+    @State private var copyResetTask: Task<Void, Never>?
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var rawPayload: String {
+        viewModel.rawEncodedPayload
+    }
+
+    private var byteCount: Int {
+        rawPayload.utf8.count
+    }
+
+    private var modeBadgeLabel: String {
+        switch viewModel.selectedType {
+        case .urlText: return "URL / Text"
+        case .wifi: return "Wi-Fi"
+        case .vcard: return "vCard"
+        }
+    }
+
+    private var containerBorderColor: Color {
+        colorScheme == .light ? Color.black.opacity(0.20) : Color.white.opacity(0.18)
+    }
+
+    private var pillBackgroundColor: Color {
+        colorScheme == .light ? Color.black.opacity(0.05) : Color.white.opacity(0.08)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            // Header: title + active mode & byte count pill
+            HStack(spacing: 8) {
+                HStack(spacing: 5) {
+                    Image(systemName: "curlybraces")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+
+                    Text("Raw Payload")
+                        .font(.headline)
+                }
+
+                Spacer(minLength: 8)
+
+                Text("\(modeBadgeLabel) • \(byteCount) bytes")
+                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(pillBackgroundColor)
+                    .clipShape(Capsule())
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(containerBorderColor, lineWidth: 0.75)
+                    )
+            }
+
+            Divider()
+
+            // Body: scrollable selectable monospace payload container
+            ScrollView(.vertical, showsIndicators: true) {
+                Text(rawPayload)
+                    .font(.system(.caption, design: .monospaced))
+                    .foregroundStyle(.primary)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(10)
+            }
+            .frame(minHeight: 72, maxHeight: 190)
+            .background(Color(nsColor: .textBackgroundColor))
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                    .strokeBorder(containerBorderColor, lineWidth: 1)
+            )
+
+            // Footer: Copy Raw Payload action
+            HStack {
+                Spacer(minLength: 0)
+
+                Button {
+                    if viewModel.copyRawPayload() {
+                        copyResetTask?.cancel()
+                        copiedRecently = true
+                        copyResetTask = Task { @MainActor in
+                            try? await Task.sleep(for: .seconds(1.5))
+                            guard !Task.isCancelled else { return }
+                            copiedRecently = false
+                            copyResetTask = nil
+                        }
+                    }
+                } label: {
+                    Label(
+                        copiedRecently ? "Copied" : "Copy Raw Payload",
+                        systemImage: copiedRecently ? "checkmark" : "doc.on.doc"
+                    )
+                    .labelStyle(.titleAndIcon)
+                }
+                .controlSize(.small)
+                .disabled(rawPayload.isEmpty)
+                .accessibilityLabel("Copy raw QR payload to clipboard")
+            }
+        }
+        .padding(14)
+        .frame(width: 340, alignment: .leading)
+        .onDisappear {
+            copyResetTask?.cancel()
+            copyResetTask = nil
+        }
     }
 }

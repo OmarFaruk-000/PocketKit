@@ -22,6 +22,18 @@ enum QRPDFExportOutcome: Equatable, Sendable {
     case failed(String)
 }
 
+struct QRFeedbackBanner: Equatable, Sendable {
+    let id: UUID
+    let message: String
+    let isError: Bool
+
+    nonisolated init(id: UUID = UUID(), message: String, isError: Bool = false) {
+        self.id = id
+        self.message = message
+        self.isError = isError
+    }
+}
+
 /// Lightweight `Sendable` `Transferable` payload backing native macOS `ShareLink`
 /// so AirDrop, Notes, Add to Photos, Freeform, and Mail reliably receive a crisp PNG.
 struct ShareableQRPNG: Transferable, Sendable {
@@ -683,9 +695,12 @@ final class QRCodeViewModel {
     private(set) var qrImage: NSImage?
     private(set) var pngData: Data?
     private(set) var svgData: String?
+    private(set) var latestFeedback: QRFeedbackBanner?
 
     private var generationCounter: UInt64 = 0
     private var verificationTask: Task<Void, Never>?
+    private var importTask: Task<Void, Never>?
+    private var isSuppressingGeneration: Bool = false
 
     private var isPayloadValid: Bool {
         switch selectedType {
@@ -740,11 +755,20 @@ final class QRCodeViewModel {
         }
     }
 
+    /// Exact live encoded payload string for the active mode, or empty string
+    /// when the active mode's form inputs are empty or incomplete.
+    var rawEncodedPayload: String {
+        guard isPayloadValid else { return "" }
+        return payload
+    }
+
     init() {
         generateQRCode()
     }
 
     func generateQRCode() {
+        guard !isSuppressingGeneration else { return }
+
         // Increment counter immediately to invalidate previous tasks
         let currentGeneration = generationCounter + 1
         generationCounter = currentGeneration
@@ -894,6 +918,145 @@ final class QRCodeViewModel {
         guard let qrImage else { return false }
         PasteboardHelper.copy(image: qrImage)
         return true
+    }
+
+    /// Copies the active mode's raw encoded QR payload to the general pasteboard
+    /// and publishes a high-contrast confirmation toast.
+    @discardableResult
+    @MainActor
+    func copyRawPayload() -> Bool {
+        let raw = rawEncodedPayload
+        guard !raw.isEmpty else { return false }
+        PasteboardHelper.copy(text: raw)
+        postFeedback("Copied Raw Payload", isError: false)
+        return true
+    }
+
+    // MARK: - Import & Decode QR Image
+
+    /// Opens a native image picker to import and decode a QR code image.
+    @MainActor
+    func openAndImportQRImage() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.png, .jpeg, .heic, .tiff, .gif, .webP, .bmp, .image]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.title = "Import QR Code Image"
+        panel.prompt = "Import"
+
+        panel.begin { [weak self] response in
+            guard response == .OK, let url = panel.url else { return }
+            self?.importQRImage(from: url)
+        }
+    }
+
+    /// Decodes a QR image from a file URL asynchronously off the main actor, then
+    /// switches mode and populates matching fields on the MainActor.
+    @MainActor
+    func importQRImage(from url: URL) {
+        importTask?.cancel()
+        let targetURL = url
+        importTask = Task { @MainActor [weak self] in
+            let decodedPayload = await Task.detached(priority: .userInitiated) {
+                let didAccess = targetURL.startAccessingSecurityScopedResource()
+                defer {
+                    if didAccess {
+                        targetURL.stopAccessingSecurityScopedResource()
+                    }
+                }
+                return QRCodeService.decodeQRPayload(from: targetURL)
+            }.value
+
+            guard !Task.isCancelled, let self else { return }
+            self.handleDecodedImportResult(decodedPayload)
+            self.importTask = nil
+        }
+    }
+
+    /// Decodes a QR payload from an in-memory `NSImage` asynchronously off the main actor,
+    /// then switches mode and populates matching fields on the MainActor.
+    @MainActor
+    func importQRImage(_ image: NSImage) {
+        importTask?.cancel()
+        guard let cgImage = QRCodeService.extractCGImageForDecoding(from: image) else {
+            postFeedback("No QR code found in image", isError: true)
+            return
+        }
+        importTask = Task { @MainActor [weak self] in
+            let decodedPayload = await Task.detached(priority: .userInitiated) {
+                QRCodeService.decodeQRPayload(from: cgImage)
+            }.value
+
+            guard !Task.isCancelled, let self else { return }
+            self.handleDecodedImportResult(decodedPayload)
+            self.importTask = nil
+        }
+    }
+
+    /// Decodes a QR payload from raw dropped image bytes asynchronously off the main actor.
+    @MainActor
+    func importQRImageData(_ data: Data) {
+        importTask?.cancel()
+        let imageData = data
+        importTask = Task { @MainActor [weak self] in
+            let decodedPayload = await Task.detached(priority: .userInitiated) {
+                QRCodeService.decodeQRPayload(from: imageData)
+            }.value
+
+            guard !Task.isCancelled, let self else { return }
+            self.handleDecodedImportResult(decodedPayload)
+            self.importTask = nil
+        }
+    }
+
+    @MainActor
+    private func handleDecodedImportResult(_ decodedPayload: String?) {
+        guard let raw = decodedPayload,
+              !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            postFeedback("No QR code found in image", isError: true)
+            return
+        }
+
+        let parsed = QRCodeService.parseRawPayload(raw)
+        applyDecodedPayload(parsed)
+        postFeedback(parsed.importConfirmationMessage, isError: false)
+    }
+
+    @MainActor
+    private func applyDecodedPayload(_ parsed: QRDecodedImportPayload) {
+        isSuppressingGeneration = true
+        switch parsed {
+        case .urlOrText(let text):
+            selectedType = .urlText
+            inputText = text
+        case .wifi(let ssid, let password, let encryption, let isHidden):
+            selectedType = .wifi
+            wifiSSID = ssid
+            wifiPassword = password
+            wifiEncryption = encryption
+            wifiIsHidden = isHidden
+        case .contact(let name, let organization, let title, let phone, let email, let website, let address):
+            selectedType = .vcard
+            contactName = name
+            contactOrganization = organization
+            contactTitle = title
+            contactPhone = phone
+            contactEmail = email
+            contactWebsite = website
+            contactAddress = address
+        }
+        isSuppressingGeneration = false
+        generateQRCode()
+    }
+
+    @MainActor
+    func reportNoQRCodeFound() {
+        postFeedback("No QR code found in image", isError: true)
+    }
+
+    @MainActor
+    private func postFeedback(_ message: String, isError: Bool = false) {
+        latestFeedback = QRFeedbackBanner(message: message, isError: isError)
     }
 
     @MainActor
