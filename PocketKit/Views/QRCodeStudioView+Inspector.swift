@@ -30,22 +30,9 @@ extension QRCodeStudioView {
         var body: some View {
             VStack(alignment: .leading, spacing: isCompactHeight ? 10 : 12) {
                 // Inspector Header + Native Liquid Glass Tab Switcher
-                HStack(alignment: .center, spacing: 8) {
-                    Text("Studio Inspector")
-                        .font(.headline)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-
-                    Spacer(minLength: 4)
-
-                    LiquidGlassSegmentedControl(
-                        selection: $selectedTab,
-                        items: InspectorTab.allCases,
-                        controlSize: .regular,
-                        label: { $0.rawValue }
-                    )
-                    .fixedSize(horizontal: true, vertical: false)
-                    .accessibilityLabel("Studio Inspector Tab")
+                ViewThatFits(in: .horizontal) {
+                    inspectorHeaderRow(tabControlSize: .regular)
+                    inspectorHeaderRow(tabControlSize: .small)
                 }
 
                 Divider()
@@ -70,32 +57,32 @@ extension QRCodeStudioView {
             )
         }
 
+        private func inspectorHeaderRow(tabControlSize: ControlSize) -> some View {
+            HStack(alignment: .center, spacing: 8) {
+                Text("Inspector")
+                    .font(.headline)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+
+                Spacer(minLength: 4)
+
+                LiquidGlassSegmentedControl(
+                    selection: $selectedTab,
+                    items: InspectorTab.allCases,
+                    controlSize: tabControlSize,
+                    label: { $0.rawValue }
+                )
+                .fixedSize(horizontal: true, vertical: false)
+                .accessibilityLabel("Studio Inspector Tab")
+            }
+        }
+
         private var styleTabContent: some View {
             VStack(alignment: .leading, spacing: isCompactHeight ? 10 : 12) {
-                // Foreground / Swap / Background Controls
-                HStack(spacing: 6) {
-                    ColorPicker("Foreground", selection: $viewModel.foregroundColor)
-                        .lineLimit(1)
-                        .accessibilityLabel("QR code foreground color")
-
-                    Spacer(minLength: 4)
-
-                    Button("Swap") {
-                        viewModel.swapColors()
-                    }
-                    .controlSize(.small)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .disabled(viewModel.isTransparentBackground)
-                    .accessibilityLabel("Swap foreground and background colors")
-
-                    Spacer(minLength: 4)
-
-                    ColorPicker("Background", selection: $viewModel.backgroundColor)
-                        .lineLimit(1)
-                        .disabled(viewModel.isTransparentBackground)
-                        .opacity(viewModel.isTransparentBackground ? 0.45 : 1.0)
-                        .help(viewModel.isTransparentBackground ? "Disabled while Transparent Background is enabled" : "")
-                        .accessibilityLabel("QR code background color")
+                // Foreground / Swap / Background Controls (prevent truncation at 960x600 with sidebar open)
+                ViewThatFits(in: .horizontal) {
+                    colorControlsRow(compact: false)
+                    colorControlsRow(compact: true)
                 }
 
                 // 4 Color Presets (Compact 2x2 Grid)
@@ -187,11 +174,11 @@ extension QRCodeStudioView {
                     )
                 }
 
-                // Compact 2-Column Shape Selectors (Modules & Eyes)
+                // Compact 2-Column / Stacked Inline Shape Selectors (Modules & Eyes)
                 ViewThatFits(in: .horizontal) {
-                    shapeSelectorsRow(layout: .tabsRegular)
-                    shapeSelectorsRow(layout: .tabsSmall)
-                    shapeSelectorsRow(layout: .menu)
+                    shapeSelectorsRow(layout: .twoColumnRegular)
+                    shapeSelectorsRow(layout: .stackedInlineRegular)
+                    shapeSelectorsRow(layout: .stackedInlineSmall)
                 }
 
                 // Quiet Zone (Margin) & Error Correction (Compact 2-Column Row)
@@ -229,114 +216,152 @@ extension QRCodeStudioView {
             }
         }
 
+        private func colorControlsRow(compact: Bool) -> some View {
+            HStack(spacing: compact ? 3 : 4) {
+                ColorPicker("Foreground", selection: $viewModel.foregroundColor)
+                    .font(compact ? .caption : .subheadline)
+                    .controlSize(.small)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .accessibilityLabel("QR code foreground color")
+
+                Spacer(minLength: 2)
+
+                Button("Swap") {
+                    viewModel.swapColors()
+                }
+                .controlSize(.small)
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(viewModel.isTransparentBackground)
+                .accessibilityLabel("Swap foreground and background colors")
+
+                Spacer(minLength: 2)
+
+                ColorPicker("Background", selection: $viewModel.backgroundColor)
+                    .font(compact ? .caption : .subheadline)
+                    .controlSize(.small)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(viewModel.isTransparentBackground)
+                    .opacity(viewModel.isTransparentBackground ? 0.45 : 1.0)
+                    .help(viewModel.isTransparentBackground ? "Disabled while Transparent Background is enabled" : "")
+                    .accessibilityLabel("QR code background color")
+            }
+        }
+
         private var transparentBackgroundToggle: some View {
-            Toggle("Transparent Background", isOn: $viewModel.isTransparentBackground)
-                .toggleStyle(.checkbox)
+            Toggle("Transparent BG", isOn: $viewModel.isTransparentBackground)
+                .toggleStyle(.switch)
                 .controlSize(.small)
                 .font(.caption)
                 .fixedSize(horizontal: true, vertical: false)
+                .help("Render QR code with a transparent background")
                 .accessibilityLabel("Transparent background")
         }
 
         private var foregroundGradientToggle: some View {
-            Toggle("Foreground Gradient", isOn: $viewModel.useGradient)
-                .toggleStyle(.checkbox)
+            Toggle("Gradient", isOn: $viewModel.useGradient)
+                .toggleStyle(.switch)
                 .controlSize(.small)
                 .font(.caption)
                 .fixedSize(horizontal: true, vertical: false)
+                .help("Apply a linear gradient to the QR code foreground")
                 .accessibilityLabel("Foreground gradient")
         }
 
         private enum ShapeSelectorLayout {
-            case tabsRegular
-            case tabsSmall
-            case menu
+            case twoColumnRegular
+            case stackedInlineRegular
+            case stackedInlineSmall
         }
 
         @ViewBuilder
         private func shapeSelectorsRow(layout: ShapeSelectorLayout) -> some View {
-            HStack(alignment: .top, spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Modules")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                        .lineLimit(1)
+            switch layout {
+            case .twoColumnRegular:
+                HStack(alignment: .top, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Modules")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
 
-                    switch layout {
-                    case .tabsRegular:
                         LiquidGlassSegmentedControl(
                             selection: $viewModel.moduleStyle,
                             items: QRModuleStyle.allCases,
                             controlSize: .regular,
                             label: { $0.label }
                         )
+                        .frame(minWidth: 216)
                         .fixedSize(horizontal: true, vertical: false)
-                        .accessibilityLabel("Module style")
-
-                    case .tabsSmall:
-                        LiquidGlassSegmentedControl(
-                            selection: $viewModel.moduleStyle,
-                            items: QRModuleStyle.allCases,
-                            controlSize: .small,
-                            label: { $0.label }
-                        )
-                        .fixedSize(horizontal: true, vertical: false)
-                        .accessibilityLabel("Module style")
-
-                    case .menu:
-                        Picker("Modules", selection: $viewModel.moduleStyle) {
-                            ForEach(QRModuleStyle.allCases) { style in
-                                Text(style.label).tag(style)
-                            }
-                        }
-                        .pickerStyle(.menu)
-                        .labelsHidden()
-                        .controlSize(.small)
                         .accessibilityLabel("Module style")
                     }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Eyes")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                        .lineLimit(1)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Eyes")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
 
-                    switch layout {
-                    case .tabsRegular:
                         LiquidGlassSegmentedControl(
                             selection: $viewModel.finderEyeStyle,
                             items: QRFinderEyeStyle.allCases,
                             controlSize: .regular,
                             label: { $0.label }
                         )
+                        .frame(minWidth: 216)
                         .fixedSize(horizontal: true, vertical: false)
                         .accessibilityLabel("Finder eye style")
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
 
-                    case .tabsSmall:
+            case .stackedInlineRegular, .stackedInlineSmall:
+                let controlSize: ControlSize = (layout == .stackedInlineRegular) ? .regular : .small
+                let segmentMinWidth: CGFloat = (layout == .stackedInlineRegular) ? 216 : 188
+
+                VStack(alignment: .leading, spacing: isCompactHeight ? 7 : 8) {
+                    HStack(alignment: .center, spacing: 8) {
+                        Text("Modules")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+
+                        Spacer(minLength: 6)
+
+                        LiquidGlassSegmentedControl(
+                            selection: $viewModel.moduleStyle,
+                            items: QRModuleStyle.allCases,
+                            controlSize: controlSize,
+                            label: { $0.label }
+                        )
+                        .frame(minWidth: segmentMinWidth)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .accessibilityLabel("Module style")
+                    }
+
+                    HStack(alignment: .center, spacing: 8) {
+                        Text("Eyes")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+
+                        Spacer(minLength: 6)
+
                         LiquidGlassSegmentedControl(
                             selection: $viewModel.finderEyeStyle,
                             items: QRFinderEyeStyle.allCases,
-                            controlSize: .small,
+                            controlSize: controlSize,
                             label: { $0.label }
                         )
+                        .frame(minWidth: segmentMinWidth)
                         .fixedSize(horizontal: true, vertical: false)
-                        .accessibilityLabel("Finder eye style")
-
-                    case .menu:
-                        Picker("Eyes", selection: $viewModel.finderEyeStyle) {
-                            ForEach(QRFinderEyeStyle.allCases) { style in
-                                Text(style.label).tag(style)
-                            }
-                        }
-                        .pickerStyle(.menu)
-                        .labelsHidden()
-                        .controlSize(.small)
                         .accessibilityLabel("Finder eye style")
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
 
@@ -417,43 +442,94 @@ extension QRCodeStudioView {
         @ViewBuilder
         private var centerImagePickerSection: some View {
             if let logoImage = viewModel.logoImage {
-                HStack(alignment: .center, spacing: 12) {
-                    Image(nsImage: logoImage)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 44, height: 44)
-                        .padding(4)
-                        .background(Color(nsColor: .textBackgroundColor))
-                        .cornerRadius(8)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8)
-                                .strokeBorder(adaptiveBorderColor, lineWidth: 1)
-                        )
-                        .accessibilityLabel("Selected logo preview")
+                VStack(alignment: .leading, spacing: isCompactHeight ? 8 : 10) {
+                    HStack(alignment: .center, spacing: 12) {
+                        Image(nsImage: logoImage)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: 44, height: 44)
+                            .padding(4)
+                            .background(Color(nsColor: .textBackgroundColor))
+                            .cornerRadius(8)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8)
+                                    .strokeBorder(adaptiveBorderColor, lineWidth: 1)
+                            )
+                            .accessibilityLabel("Selected logo preview")
 
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 6) {
-                            Text("Logo")
-                                .font(.subheadline.weight(.medium))
-                            Text("Selected")
-                                .font(.caption)
-                                .foregroundColor(.secondary)
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 6) {
+                                Text("Logo")
+                                    .font(.subheadline.weight(.medium))
+                                Text("Selected")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                            }
+
+                            HStack(spacing: 8) {
+                                Button("Choose Logo...") { viewModel.selectLogo() }
+                                    .controlSize(.small)
+                                    .fixedSize(horizontal: true, vertical: false)
+                                    .accessibilityLabel("Change logo image")
+
+                                Button("Remove") { viewModel.removeLogo() }
+                                    .controlSize(.small)
+                                    .fixedSize(horizontal: true, vertical: false)
+                                    .accessibilityLabel("Remove logo")
+                            }
                         }
 
-                        HStack(spacing: 8) {
-                            Button("Choose Logo...") { viewModel.selectLogo() }
-                                .controlSize(.small)
-                                .fixedSize(horizontal: true, vertical: false)
-                                .accessibilityLabel("Change logo image")
+                        Spacer(minLength: 0)
+                    }
 
-                            Button("Remove") { viewModel.removeLogo() }
-                                .controlSize(.small)
-                                .fixedSize(horizontal: true, vertical: false)
-                                .accessibilityLabel("Remove logo")
+                    // Image Fit Selector: Fit | Fill (shown only when a custom image is loaded)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .center, spacing: 10) {
+                            Text("Image Fit")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                                .lineLimit(1)
+
+                            Spacer(minLength: 4)
+
+                            imageFitModeControl
+                        }
+
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Image Fit")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                                .lineLimit(1)
+
+                            imageFitModeControl
                         }
                     }
 
-                    Spacer(minLength: 0)
+                    // Non-blocking inline aspect guide for non-square custom images
+                    if viewModel.isCenterImageNonSquare, let ratio = viewModel.centerImageAspectLabel {
+                        HStack(alignment: .top, spacing: 7) {
+                            Image(systemName: "info.circle")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                                .padding(.top, 1)
+
+                            Text(nonSquareGuideMessage(for: ratio))
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 7)
+                        .background(
+                            RoundedRectangle(cornerRadius: 7)
+                                .fill(colorScheme == .light ? Color.black.opacity(0.04) : Color.white.opacity(0.06))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 7)
+                                .strokeBorder(adaptiveBorderColor.opacity(0.55), lineWidth: 0.75)
+                        )
+                    }
                 }
             } else {
                 HStack(alignment: .center, spacing: 12) {
@@ -485,6 +561,27 @@ extension QRCodeStudioView {
                         .fixedSize(horizontal: true, vertical: false)
                         .accessibilityLabel("Choose logo image")
                 }
+            }
+        }
+
+        private var imageFitModeControl: some View {
+            LiquidGlassSegmentedControl(
+                selection: $viewModel.centerImageFitMode,
+                items: QRCenterImageFitMode.allCases,
+                controlSize: .regular,
+                label: { $0.displayTitle }
+            )
+            .frame(minWidth: 140)
+            .fixedSize(horizontal: true, vertical: false)
+            .accessibilityLabel("Center image fit mode")
+        }
+
+        private func nonSquareGuideMessage(for ratio: String) -> String {
+            switch viewModel.centerImageFitMode {
+            case .fit:
+                return "Non-square image (\(ratio)) — scaled cleanly with Aspect Fit. Switch to Fill to crop."
+            case .fill:
+                return "Non-square image (\(ratio)) — center-cropped cleanly with Fill, zero stretching."
             }
         }
 
@@ -541,11 +638,15 @@ extension QRCodeStudioView {
 
                 // Auto-Boost Error Correction Toggle + Status Caption
                 VStack(alignment: .leading, spacing: 3) {
-                    Toggle("Auto-Boost EC (High 30%)", isOn: $viewModel.autoBoostErrorCorrectionForCenterMark)
-                        .toggleStyle(.checkbox)
-                        .controlSize(.small)
-                        .font(.caption)
-                        .accessibilityLabel("Auto-boost error correction to high")
+                    Toggle(isOn: $viewModel.autoBoostErrorCorrectionForCenterMark) {
+                        Text("Auto-Boost EC (High 30%)")
+                            .font(.caption)
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .accessibilityLabel("Auto-boost error correction to high")
 
                     Text(autoBoostStatusCaption)
                         .font(.caption2)
@@ -562,6 +663,7 @@ extension QRCodeStudioView {
                 controlSize: .regular,
                 label: { $0.label }
             )
+            .frame(minWidth: 204)
             .fixedSize(horizontal: true, vertical: false)
             .accessibilityLabel("Center mark backing shape")
         }
@@ -677,6 +779,30 @@ extension QRCodeStudioView {
                             .accessibilityLabel("Caption font weight")
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+
+                    // Optional Custom Caption Color Switch + Inline ColorPicker
+                    HStack(alignment: .center, spacing: 10) {
+                        Toggle("Custom Color", isOn: $viewModel.useCustomCaptionColor)
+                            .toggleStyle(.switch)
+                            .controlSize(.small)
+                            .font(.caption)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .accessibilityLabel("Use custom caption color")
+
+                        Spacer(minLength: 4)
+
+                        if viewModel.useCustomCaptionColor {
+                            ColorPicker("Caption Color", selection: $viewModel.captionColor)
+                                .labelsHidden()
+                                .controlSize(.small)
+                                .accessibilityLabel("Caption text color")
+                        } else {
+                            Text("Matches Foreground")
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
+                                .lineLimit(1)
+                        }
                     }
 
                     // Proportional Size Slider (Small to Large)

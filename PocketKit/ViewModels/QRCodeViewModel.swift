@@ -16,6 +16,50 @@ enum QRScanVerificationState: Equatable, Sendable {
     case failed
 }
 
+enum QRPDFExportOutcome: Equatable, Sendable {
+    case saved(QRPDFColorSpace)
+    case cancelled
+    case failed(String)
+}
+
+struct QRFeedbackBanner: Equatable, Sendable {
+    let id: UUID
+    let message: String
+    let isError: Bool
+
+    nonisolated init(id: UUID = UUID(), message: String, isError: Bool = false) {
+        self.id = id
+        self.message = message
+        self.isError = isError
+    }
+}
+
+/// Lightweight `Sendable` `Transferable` payload backing native macOS `ShareLink`
+/// so AirDrop, Notes, Add to Photos, Freeform, and Mail reliably receive a crisp PNG.
+struct ShareableQRPNG: Transferable, Sendable {
+    let pngData: Data
+    let suggestedFilename: String
+
+    nonisolated init(pngData: Data, suggestedFilename: String = "PocketKit-QR.png") {
+        self.pngData = pngData
+        self.suggestedFilename = suggestedFilename
+    }
+
+    nonisolated static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(exportedContentType: .png) { item in
+            let directory = FileManager.default.temporaryDirectory
+                .appendingPathComponent("PocketKitShare", isDirectory: true)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let fileURL = directory.appendingPathComponent(item.suggestedFilename, isDirectory: false)
+            try item.pngData.write(to: fileURL, options: .atomic)
+            return SentTransferredFile(fileURL)
+        }
+        DataRepresentation(exportedContentType: .png) { item in
+            item.pngData
+        }
+    }
+}
+
 @Observable
 final class QRCodeViewModel {
     static let maxCaptionLength: Int = QRStyleOptions.maxCaptionLength
@@ -26,6 +70,7 @@ final class QRCodeViewModel {
         var customImage: NSImage? = nil
         var backingShape: QRCenterBackingShape = .roundedSquare
         var scale: Double = QRStyleOptions.defaultCenterScale
+        var imageFitMode: QRCenterImageFitMode = .fit
     }
 
     private struct CaptionConfiguration {
@@ -34,6 +79,8 @@ final class QRCodeViewModel {
         var fontStyle: QRCaptionFontStyle = .sfPro
         var weight: QRCaptionWeight = .semibold
         var size: Double = QRStyleOptions.defaultCaptionSize
+        var useCustomColor: Bool = false
+        var color: Color = QRStyleOptions.defaultCaptionColor
     }
 
     var selectedType: QRType = .urlText {
@@ -113,7 +160,7 @@ final class QRCodeViewModel {
 
     /// Per-mode isolated center mark configuration so each QR mode (`URL / Text`,
     /// `Wi-Fi`, `Contact`) independently remembers its own mark type, symbol,
-    /// custom image, backing shape, and scale.
+    /// custom image, fit mode, backing shape, and scale.
     private var centerMarkByMode: [QRType: CenterMarkConfiguration] = [:]
 
     private static func defaultSymbolPreset(for mode: QRType) -> QRCenterSymbolPreset {
@@ -173,6 +220,17 @@ final class QRCodeViewModel {
         }
     }
 
+    var centerImageFitMode: QRCenterImageFitMode {
+        get { centerMarkConfig(for: selectedType).imageFitMode }
+        set {
+            var config = centerMarkConfig(for: selectedType)
+            guard config.imageFitMode != newValue else { return }
+            config.imageFitMode = newValue
+            centerMarkByMode[selectedType] = config
+            generateQRCode()
+        }
+    }
+
     /// Active SF Symbol name rendered on the QR code when the active mode uses `.symbol`.
     var activeCenterSymbolName: String? {
         centerMarkType == .symbol ? centerSymbolPreset.symbolName : nil
@@ -181,6 +239,79 @@ final class QRCodeViewModel {
     /// Active custom logo rendered on the QR code when the active mode uses `.image`.
     var activeCenterImage: NSImage? {
         centerMarkType == .image ? centerMarkConfig(for: selectedType).customImage : nil
+    }
+
+    private static func aspectRatioDimensions(for image: NSImage) -> CGSize? {
+        if let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+           cgImage.width > 0, cgImage.height > 0 {
+            return CGSize(width: cgImage.width, height: cgImage.height)
+        }
+        if let rep = image.representations.first(where: { $0.pixelsWide > 0 && $0.pixelsHigh > 0 }) {
+            return CGSize(width: rep.pixelsWide, height: rep.pixelsHigh)
+        }
+        if image.size.width > 0, image.size.height > 0 {
+            return image.size
+        }
+        return nil
+    }
+
+    /// True when the active mode has a custom center image whose aspect ratio
+    /// deviates from 1:1 by more than 8% (`abs((width / height) - 1.0) > 0.08`).
+    var isCenterImageNonSquare: Bool {
+        guard let image = activeCenterImage,
+              let size = Self.aspectRatioDimensions(for: image),
+              size.height > 0 else {
+            return false
+        }
+        let ratio = Double(size.width / size.height)
+        return abs(ratio - 1.0) > 0.08
+    }
+
+    /// Concise human-readable ratio for non-square custom center images
+    /// (snapping cleanly to familiar labels like `"16:9"`, `"4:3"`, `"3:2"`, `"2:1"`,
+    /// or simplified `"W:1"` / `"1:H"` when outside the 5% snap tolerance).
+    var centerImageAspectLabel: String? {
+        guard isCenterImageNonSquare,
+              let image = activeCenterImage,
+              let size = Self.aspectRatioDimensions(for: image),
+              size.height > 0 else {
+            return nil
+        }
+
+        let ratio = Double(size.width / size.height)
+        let knownRatios: [(label: String, value: Double)] = [
+            ("16:9", 16.0 / 9.0),
+            ("9:16", 9.0 / 16.0),
+            ("4:3", 4.0 / 3.0),
+            ("3:4", 3.0 / 4.0),
+            ("3:2", 3.0 / 2.0),
+            ("2:3", 2.0 / 3.0),
+            ("2:1", 2.0),
+            ("1:2", 0.5)
+        ]
+
+        if let closest = knownRatios.min(by: {
+            abs(ratio - $0.value) / $0.value < abs(ratio - $1.value) / $1.value
+        }) {
+            let relativeError = abs(ratio - closest.value) / closest.value
+            if relativeError <= 0.05 {
+                return closest.label
+            }
+        }
+
+        func formatRatioComponent(_ value: Double) -> String {
+            let rounded = (value * 10).rounded() / 10
+            if rounded.truncatingRemainder(dividingBy: 1) == 0 {
+                return String(Int(rounded))
+            }
+            return String(format: "%.1f", rounded)
+        }
+
+        if ratio >= 1.0 {
+            return "\(formatRatioComponent(ratio)):1"
+        } else {
+            return "1:\(formatRatioComponent(1.0 / ratio))"
+        }
     }
 
     /// True when the active mode has a rendered center mark (an SF Symbol or a chosen image).
@@ -277,6 +408,28 @@ final class QRCodeViewModel {
         }
     }
 
+    var useCustomCaptionColor: Bool {
+        get { captionConfig(for: selectedType).useCustomColor }
+        set {
+            var config = captionConfig(for: selectedType)
+            guard config.useCustomColor != newValue else { return }
+            config.useCustomColor = newValue
+            captionByMode[selectedType] = config
+            generateQRCode()
+        }
+    }
+
+    var captionColor: Color {
+        get { captionConfig(for: selectedType).color }
+        set {
+            var config = captionConfig(for: selectedType)
+            guard config.color != newValue else { return }
+            config.color = newValue
+            captionByMode[selectedType] = config
+            generateQRCode()
+        }
+    }
+
     /// True when the active mode has a non-empty caption after trimming whitespace.
     var hasActiveCaption: Bool {
         !captionText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -297,11 +450,14 @@ final class QRCodeViewModel {
             centerBackingShape: centerBackingShape,
             centerScale: centerScale,
             centerSymbolName: activeCenterSymbolName,
+            centerImageFitMode: centerImageFitMode,
             captionText: captionText,
             captionPosition: captionPosition,
             captionFontStyle: captionFontStyle,
             captionWeight: captionWeight,
-            captionSize: captionSize
+            captionSize: captionSize,
+            useCustomCaptionColor: useCustomCaptionColor,
+            captionColor: captionColor
         )
     }
 
@@ -539,9 +695,12 @@ final class QRCodeViewModel {
     private(set) var qrImage: NSImage?
     private(set) var pngData: Data?
     private(set) var svgData: String?
+    private(set) var latestFeedback: QRFeedbackBanner?
 
     private var generationCounter: UInt64 = 0
     private var verificationTask: Task<Void, Never>?
+    private var importTask: Task<Void, Never>?
+    private var isSuppressingGeneration: Bool = false
 
     private var isPayloadValid: Bool {
         switch selectedType {
@@ -596,11 +755,20 @@ final class QRCodeViewModel {
         }
     }
 
+    /// Exact live encoded payload string for the active mode, or empty string
+    /// when the active mode's form inputs are empty or incomplete.
+    var rawEncodedPayload: String {
+        guard isPayloadValid else { return "" }
+        return payload
+    }
+
     init() {
         generateQRCode()
     }
 
     func generateQRCode() {
+        guard !isSuppressingGeneration else { return }
+
         // Increment counter immediately to invalidate previous tasks
         let currentGeneration = generationCounter + 1
         generationCounter = currentGeneration
@@ -633,45 +801,48 @@ final class QRCodeViewModel {
         isGenerating = true
 
         let payload = self.payload
-        let correctionLevel = self.correctionLevel
-        let foregroundColor = self.foregroundColor
-        let backgroundColor = self.backgroundColor
-        let dimension = self.outputDimension
-        let margin = self.margin
-        let logo = self.activeCenterImage
         let styleOptions = self.styleOptions
-        let autoBoostErrorCorrection = self.autoBoostErrorCorrectionForCenterMark
         let isDarkForeground = self.isDarkForegroundForTestBackdrop
 
-        Task.detached(priority: .userInitiated) { [weak self] in
-            let result = await QRCodeService.shared.generate(
-                payload: payload,
-                correctionLevel: correctionLevel,
-                foregroundColor: foregroundColor,
-                backgroundColor: backgroundColor,
-                dimension: dimension,
-                margin: margin,
-                logo: logo,
-                style: styleOptions,
-                autoBoostErrorCorrection: autoBoostErrorCorrection
+        guard let job = QRCodeService.shared.prepareRenderJob(
+            payload: payload,
+            correctionLevel: self.correctionLevel,
+            foregroundColor: self.foregroundColor,
+            backgroundColor: self.backgroundColor,
+            dimension: self.outputDimension,
+            margin: self.margin,
+            logo: self.activeCenterImage,
+            style: styleOptions,
+            autoBoostErrorCorrection: self.autoBoostErrorCorrectionForCenterMark
+        ) else {
+            qrImage = nil
+            pngData = nil
+            svgData = nil
+            isGenerating = false
+            scanVerificationState = .idle
+            return
+        }
+
+        let isTransparentBackground = styleOptions.isTransparentBackground
+
+        Task { @MainActor [weak self] in
+            let output = await Task.detached(priority: .userInitiated) {
+                QRCodeService.render(job: job)
+            }.value
+
+            guard let self, self.generationCounter == currentGeneration else { return }
+            self.qrImage = output.cgImage.map { NSImage(cgImage: $0, size: output.imageSize) }
+            self.pngData = output.pngData
+            self.svgData = output.svgString
+            self.isGenerating = false
+
+            self.scheduleScanVerification(
+                cgImage: output.cgImage,
+                expectedPayload: payload,
+                isTransparentBackground: isTransparentBackground,
+                isDarkForeground: isDarkForeground,
+                generation: currentGeneration
             )
-
-            await MainActor.run {
-                guard let self, self.generationCounter == currentGeneration else { return }
-                self.qrImage = result.image
-                self.pngData = result.data
-                self.svgData = result.svgString
-                self.isGenerating = false
-
-                let renderedCGImage = result.image?.cgImage(forProposedRect: nil, context: nil, hints: nil)
-                self.scheduleScanVerification(
-                    cgImage: renderedCGImage,
-                    expectedPayload: payload,
-                    isTransparentBackground: styleOptions.isTransparentBackground,
-                    isDarkForeground: isDarkForeground,
-                    generation: currentGeneration
-                )
-            }
         }
     }
 
@@ -692,7 +863,7 @@ final class QRCodeViewModel {
 
         scanVerificationState = .verifying
 
-        verificationTask = Task { [weak self] in
+        verificationTask = Task { @MainActor [weak self] in
             // Short debounce so rapid slider or color-picker edits cancel cleanly at 60fps
             do {
                 try await Task.sleep(nanoseconds: 100_000_000)
@@ -711,10 +882,8 @@ final class QRCodeViewModel {
             }.value
 
             guard !Task.isCancelled else { return }
-            await MainActor.run {
-                guard let self, self.generationCounter == generation else { return }
-                self.scanVerificationState = result.isVerified ? .verified : .failed
-            }
+            guard let self, self.generationCounter == generation else { return }
+            self.scanVerificationState = result.isVerified ? .verified : .failed
         }
     }
 
@@ -751,6 +920,145 @@ final class QRCodeViewModel {
         return true
     }
 
+    /// Copies the active mode's raw encoded QR payload to the general pasteboard
+    /// and publishes a high-contrast confirmation toast.
+    @discardableResult
+    @MainActor
+    func copyRawPayload() -> Bool {
+        let raw = rawEncodedPayload
+        guard !raw.isEmpty else { return false }
+        PasteboardHelper.copy(text: raw)
+        postFeedback("Copied Raw Payload", isError: false)
+        return true
+    }
+
+    // MARK: - Import & Decode QR Image
+
+    /// Opens a native image picker to import and decode a QR code image.
+    @MainActor
+    func openAndImportQRImage() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.png, .jpeg, .heic, .tiff, .gif, .webP, .bmp, .image]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.title = "Import QR Code Image"
+        panel.prompt = "Import"
+
+        panel.begin { [weak self] response in
+            guard response == .OK, let url = panel.url else { return }
+            self?.importQRImage(from: url)
+        }
+    }
+
+    /// Decodes a QR image from a file URL asynchronously off the main actor, then
+    /// switches mode and populates matching fields on the MainActor.
+    @MainActor
+    func importQRImage(from url: URL) {
+        importTask?.cancel()
+        let targetURL = url
+        importTask = Task { @MainActor [weak self] in
+            let decodedPayload = await Task.detached(priority: .userInitiated) {
+                let didAccess = targetURL.startAccessingSecurityScopedResource()
+                defer {
+                    if didAccess {
+                        targetURL.stopAccessingSecurityScopedResource()
+                    }
+                }
+                return QRCodeService.decodeQRPayload(from: targetURL)
+            }.value
+
+            guard !Task.isCancelled, let self else { return }
+            self.handleDecodedImportResult(decodedPayload)
+            self.importTask = nil
+        }
+    }
+
+    /// Decodes a QR payload from an in-memory `NSImage` asynchronously off the main actor,
+    /// then switches mode and populates matching fields on the MainActor.
+    @MainActor
+    func importQRImage(_ image: NSImage) {
+        importTask?.cancel()
+        guard let cgImage = QRCodeService.extractCGImageForDecoding(from: image) else {
+            postFeedback("No QR code found in image", isError: true)
+            return
+        }
+        importTask = Task { @MainActor [weak self] in
+            let decodedPayload = await Task.detached(priority: .userInitiated) {
+                QRCodeService.decodeQRPayload(from: cgImage)
+            }.value
+
+            guard !Task.isCancelled, let self else { return }
+            self.handleDecodedImportResult(decodedPayload)
+            self.importTask = nil
+        }
+    }
+
+    /// Decodes a QR payload from raw dropped image bytes asynchronously off the main actor.
+    @MainActor
+    func importQRImageData(_ data: Data) {
+        importTask?.cancel()
+        let imageData = data
+        importTask = Task { @MainActor [weak self] in
+            let decodedPayload = await Task.detached(priority: .userInitiated) {
+                QRCodeService.decodeQRPayload(from: imageData)
+            }.value
+
+            guard !Task.isCancelled, let self else { return }
+            self.handleDecodedImportResult(decodedPayload)
+            self.importTask = nil
+        }
+    }
+
+    @MainActor
+    private func handleDecodedImportResult(_ decodedPayload: String?) {
+        guard let raw = decodedPayload,
+              !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            postFeedback("No QR code found in image", isError: true)
+            return
+        }
+
+        let parsed = QRCodeService.parseRawPayload(raw)
+        applyDecodedPayload(parsed)
+        postFeedback(parsed.importConfirmationMessage, isError: false)
+    }
+
+    @MainActor
+    private func applyDecodedPayload(_ parsed: QRDecodedImportPayload) {
+        isSuppressingGeneration = true
+        switch parsed {
+        case .urlOrText(let text):
+            selectedType = .urlText
+            inputText = text
+        case .wifi(let ssid, let password, let encryption, let isHidden):
+            selectedType = .wifi
+            wifiSSID = ssid
+            wifiPassword = password
+            wifiEncryption = encryption
+            wifiIsHidden = isHidden
+        case .contact(let name, let organization, let title, let phone, let email, let website, let address):
+            selectedType = .vcard
+            contactName = name
+            contactOrganization = organization
+            contactTitle = title
+            contactPhone = phone
+            contactEmail = email
+            contactWebsite = website
+            contactAddress = address
+        }
+        isSuppressingGeneration = false
+        generateQRCode()
+    }
+
+    @MainActor
+    func reportNoQRCodeFound() {
+        postFeedback("No QR code found in image", isError: true)
+    }
+
+    @MainActor
+    private func postFeedback(_ message: String, isError: Bool = false) {
+        latestFeedback = QRFeedbackBanner(message: message, isError: isError)
+    }
+
     @MainActor
     func exportPNG() async -> Bool {
         guard let qrImage else { return false }
@@ -782,6 +1090,99 @@ final class QRCodeViewModel {
                 let success = self.saveImage(qrImage, to: url)
                 continuation.resume(returning: success)
             }
+        }
+    }
+
+    @MainActor
+    func savePDF(colorSpace: QRPDFColorSpace) async -> QRPDFExportOutcome {
+        guard isPayloadValid, qrImage != nil else {
+            return .failed("No valid QR code to export")
+        }
+
+        guard let job = QRCodeService.shared.preparePDFRenderJob(
+            payload: payload,
+            correctionLevel: correctionLevel,
+            foregroundColor: foregroundColor,
+            backgroundColor: backgroundColor,
+            margin: margin,
+            logo: activeCenterImage,
+            style: styleOptions,
+            autoBoostErrorCorrection: autoBoostErrorCorrectionForCenterMark,
+            colorSpace: colorSpace
+        ) else {
+            return .failed("Failed to prepare Vector PDF")
+        }
+
+        let pdfData = await Task.detached(priority: .userInitiated) {
+            QRCodeService.renderPDF(job: job)
+        }.value
+
+        guard let pdfData else {
+            return .failed("Failed to generate Vector PDF")
+        }
+
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.pdf]
+        panel.canCreateDirectories = true
+        panel.isExtensionHidden = false
+        panel.title = "Save QR Code as Vector PDF (\(colorSpace.shortName))"
+        panel.nameFieldStringValue = colorSpace.defaultFileName
+
+        return await withCheckedContinuation { continuation in
+            panel.begin { response in
+                guard response == .OK, let url = panel.url else {
+                    continuation.resume(returning: .cancelled)
+                    return
+                }
+                do {
+                    try pdfData.write(to: url, options: .atomic)
+                    continuation.resume(returning: .saved(colorSpace))
+                } catch {
+                    continuation.resume(returning: .failed("Failed to save Vector PDF"))
+                }
+            }
+        }
+    }
+
+    /// Lightweight `Transferable` PNG representation for native SwiftUI `ShareLink`.
+    var shareableQRPNG: ShareableQRPNG? {
+        if let pngData {
+            return ShareableQRPNG(pngData: pngData)
+        }
+        if let qrImage,
+           let tiffData = qrImage.tiffRepresentation,
+           let bitmap = NSBitmapImageRep(data: tiffData),
+           let encoded = bitmap.representation(using: .png, properties: [:]) {
+            return ShareableQRPNG(pngData: encoded)
+        }
+        return nil
+    }
+
+    /// Writes the currently rendered high-resolution QR PNG to a sandbox-safe
+    /// temporary file so macOS Share Sheet works 100% offline with AirDrop,
+    /// Notes, Photos, Freeform, and Mail.
+    @MainActor
+    func prepareShareablePNGURL() -> URL? {
+        let dataToWrite: Data?
+        if let pngData {
+            dataToWrite = pngData
+        } else if let qrImage,
+                  let tiffData = qrImage.tiffRepresentation,
+                  let bitmap = NSBitmapImageRep(data: tiffData) {
+            dataToWrite = bitmap.representation(using: .png, properties: [:])
+        } else {
+            dataToWrite = nil
+        }
+
+        guard let data = dataToWrite else { return nil }
+
+        let tempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PocketKit-QR.png", isDirectory: false)
+        do {
+            try data.write(to: tempURL, options: .atomic)
+            return tempURL
+        } catch {
+            return nil
         }
     }
 

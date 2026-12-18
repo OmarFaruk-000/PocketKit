@@ -282,9 +282,13 @@ private struct DynamicInputCard: View {
                     }
                     .pickerStyle(.menu)
                     .accessibilityLabel("WiFi encryption type")
-                    Toggle("Hidden Network", isOn: $viewModel.wifiIsHidden)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .accessibilityLabel("Hidden network")
+                    Toggle(isOn: $viewModel.wifiIsHidden) {
+                        Text("Hidden Network")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .accessibilityLabel("Hidden network")
                 }
                 .textFieldStyle(.roundedBorder)
                 .padding(.horizontal, 14)

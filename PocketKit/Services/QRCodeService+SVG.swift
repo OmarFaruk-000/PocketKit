@@ -24,21 +24,74 @@ extension QRCodeService {
         captionLayout: CaptionLayout?,
         style: QRStyleOptions
     ) -> String {
+        let foregroundRGBA = PDFRGBAColor(color: foregroundColor, fallback: .black)
+        let backgroundRGBA = PDFRGBAColor(color: backgroundColor, fallback: .white)
+        let gradientEndRGBA = PDFRGBAColor(color: style.gradientEndColor, fallback: .black)
+        let captionRGBA = style.useCustomCaptionColor
+            ? PDFRGBAColor(color: style.captionColor, fallback: .black)
+            : foregroundRGBA
+
+        let renderCenterMark = centerMark.map {
+            RenderCenterMark(cgImage: $0.cgImage, isSymbol: $0.isSymbol)
+        }
+        let captionSpec = captionLayout.map { layout in
+            PDFCaptionSpec(
+                text: layout.text,
+                fontStyle: layout.fontStyle,
+                weight: layout.weight,
+                fittedFontSize: layout.fittedFontSize,
+                bandHeight: layout.bandHeight,
+                textCenterY: layout.textCenterY,
+                qrOffsetY: layout.qrOffsetY
+            )
+        }
+        let geometry = PDFGeometryCalibration(
+            dotModuleDiameterFraction: Self.dotModuleDiameterFraction,
+            circleFinderOuterRadiusModules: Self.circleFinderOuterRadiusModules,
+            circleFinderRingWidthModules: Self.circleFinderRingWidthModules,
+            circleFinderPupilDiameterModules: Self.circleFinderPupilDiameterModules,
+            clampedCenterScale: CGFloat(QRStyleOptions.clampedCenterScale(style.centerScale))
+        )
+
+        return Self.generateSVGCore(
+            matrix: matrix,
+            foregroundRGBA: foregroundRGBA,
+            backgroundRGBA: backgroundRGBA,
+            gradientEndRGBA: gradientEndRGBA,
+            captionRGBA: captionRGBA,
+            dimension: dimension,
+            margin: margin,
+            centerMark: renderCenterMark,
+            caption: captionSpec,
+            style: style,
+            geometry: geometry
+        )
+    }
+
+    nonisolated static func generateSVGCore(
+        matrix: [[Bool]],
+        foregroundRGBA: PDFRGBAColor,
+        backgroundRGBA: PDFRGBAColor,
+        gradientEndRGBA: PDFRGBAColor,
+        captionRGBA: PDFRGBAColor,
+        dimension: CGFloat,
+        margin: CGFloat,
+        centerMark: RenderCenterMark?,
+        caption: PDFCaptionSpec?,
+        style: QRStyleOptions,
+        geometry: PDFGeometryCalibration
+    ) -> String {
         let moduleCount = matrix.count
         let totalModules = CGFloat(moduleCount) + margin * 2
         guard totalModules > 0 else { return "" }
 
         let moduleSize = dimension / totalModules
-        let totalHeight = dimension + (captionLayout?.bandHeight ?? 0)
+        let totalHeight = dimension + (caption?.bandHeight ?? 0)
 
-        let fgColor = NSColor(foregroundColor).usingColorSpace(.sRGB) ?? .black
-        let bgColor = NSColor(backgroundColor).usingColorSpace(.sRGB) ?? .white
-        let gradientEndColor = NSColor(style.gradientEndColor).usingColorSpace(.sRGB) ?? fgColor
-
-        let fgHex = hexString(for: fgColor)
-        let bgHex = hexString(for: bgColor)
-        let gradientEndHex = hexString(for: gradientEndColor)
-        let bgOpacityAttr = bgColor.alphaComponent < 0.999 ? " fill-opacity=\"\(svgNum(bgColor.alphaComponent))\"" : ""
+        let fgHex = hexString(for: foregroundRGBA)
+        let bgHex = hexString(for: backgroundRGBA)
+        let gradientEndHex = hexString(for: gradientEndRGBA)
+        let bgOpacityAttr = backgroundRGBA.a < 0.999 ? " fill-opacity=\"\(svgNum(backgroundRGBA.a))\"" : ""
 
         let bounds = qrBounds(in: matrix)
         let qrRect = qrSymbolRect(
@@ -53,26 +106,30 @@ extension QRCodeService {
                 in: qrRect,
                 moduleSize: moduleSize,
                 backingShape: style.centerBackingShape,
-                scale: style.centerScale,
-                isSymbol: $0.isSymbol
+                clampedScale: geometry.clampedCenterScale,
+                isSymbol: $0.isSymbol,
+                fitMode: style.centerImageFitMode
             )
         }
-        let centerMarkBase64: String? = centerMark.flatMap {
-            let encoded = cgImageToBase64($0.cgImage)
-            return encoded.isEmpty ? nil : encoded
-        }
-        let hasValidCenterMark = centerMarkBase64 != nil && centerLayout != nil
-        let moduleClearanceRect: CGRect? = if hasValidCenterMark, let centerLayout, centerLayout.backingShape == .none {
-            centerLayout.clearanceRect
+        // Pre-render custom center images into a high-res transparent PNG matching PNG/PDF 1:1
+        // so Preview, Quick Look, Safari, Chrome, and Figma render Fit/Fill identically without
+        // `preserveAspectRatio="slice"` or clip-path viewer quirks.
+        let centerMarkBase64: String? = if let centerMark, let centerLayout,
+                                           let preparedImage = renderCenterMarkImageForSVG(centerMark: centerMark, layout: centerLayout) {
+            {
+                let encoded = cgImageToBase64(preparedImage)
+                return encoded.isEmpty ? nil : encoded
+            }()
         } else {
             nil
         }
-        let needsCutoutMask: Bool = if hasValidCenterMark, let centerLayout, style.isTransparentBackground {
-            centerLayout.backingShape != .none
+        let hasValidCenterMark = centerMarkBase64 != nil && centerLayout != nil
+        let activeCenterLayout: CenterMarkLayout? = hasValidCenterMark ? centerLayout : nil
+        let needsCutoutMask: Bool = if let activeCenterLayout, style.isTransparentBackground {
+            activeCenterLayout.backingShape != .none
         } else {
             false
         }
-        let clipCornerRadius: CGFloat? = (hasValidCenterMark ? centerLayout.flatMap(centerContentClipCornerRadius(for:)) : nil)
 
         var svg = """
         <?xml version="1.0" encoding="UTF-8"?>
@@ -80,15 +137,15 @@ extension QRCodeService {
 
         """
 
-        // Emit <defs> for gradient, transparent-BG badge cutout mask, and custom-image clip path
-        let needsDefs = style.useGradient || needsCutoutMask || clipCornerRadius != nil
+        // Emit <defs> for gradient and transparent-BG cutout mask
+        let needsDefs = style.useGradient || needsCutoutMask
         if needsDefs {
             svg += "  <defs>\n"
 
             if style.useGradient {
                 let (startPoint, endPoint) = gradientEndpoints(for: style.gradientDirection, in: qrRect)
-                let startOpacityAttr = fgColor.alphaComponent < 0.999 ? " stop-opacity=\"\(svgNum(fgColor.alphaComponent))\"" : ""
-                let endOpacityAttr = gradientEndColor.alphaComponent < 0.999 ? " stop-opacity=\"\(svgNum(gradientEndColor.alphaComponent))\"" : ""
+                let startOpacityAttr = foregroundRGBA.a < 0.999 ? " stop-opacity=\"\(svgNum(foregroundRGBA.a))\"" : ""
+                let endOpacityAttr = gradientEndRGBA.a < 0.999 ? " stop-opacity=\"\(svgNum(gradientEndRGBA.a))\"" : ""
                 svg += """
                     <linearGradient id="qr-fg-gradient" gradientUnits="userSpaceOnUse" x1="\(svgNum(startPoint.x))" y1="\(svgNum(startPoint.y))" x2="\(svgNum(endPoint.x))" y2="\(svgNum(endPoint.y))">
                       <stop offset="0%" stop-color="\(fgHex)"\(startOpacityAttr)/>
@@ -98,27 +155,22 @@ extension QRCodeService {
                 """
             }
 
-            if needsCutoutMask, let layout = centerLayout {
+            if needsCutoutMask, let layout = activeCenterLayout {
+                // Scoped strictly to `contentRect` (which intersects zero remaining grid-excluded modules)
+                // so the transparent center stays cleanly knocked out without slicing any surrounding module.
                 svg += "    <mask id=\"qr-logo-cutout\">\n"
                 svg += "      <rect width=\"\(dimension)\" height=\"\(dimension)\" fill=\"#FFFFFF\"/>\n"
                 switch layout.backingShape {
                 case .circle:
-                    svg += "      <circle cx=\"\(svgNum(layout.badgeRect.midX))\" cy=\"\(svgNum(layout.badgeRect.midY))\" r=\"\(svgNum(layout.badgeRect.width / 2))\" fill=\"#000000\"/>\n"
+                    svg += "      <circle cx=\"\(svgNum(layout.contentRect.midX))\" cy=\"\(svgNum(layout.contentRect.midY))\" r=\"\(svgNum(layout.contentRect.width / 2))\" fill=\"#000000\"/>\n"
                 case .roundedSquare:
-                    svg += "      <rect x=\"\(svgNum(layout.badgeRect.origin.x))\" y=\"\(svgNum(layout.badgeRect.origin.y))\" width=\"\(svgNum(layout.badgeRect.width))\" height=\"\(svgNum(layout.badgeRect.height))\" rx=\"\(svgNum(layout.cornerRadius))\" fill=\"#000000\"/>\n"
+                    let contentInset = (layout.badgeRect.width - layout.contentRect.width) / 2
+                    let innerRadius = max(0, layout.cornerRadius - contentInset)
+                    svg += "      <rect x=\"\(svgNum(layout.contentRect.origin.x))\" y=\"\(svgNum(layout.contentRect.origin.y))\" width=\"\(svgNum(layout.contentRect.width))\" height=\"\(svgNum(layout.contentRect.height))\" rx=\"\(svgNum(innerRadius))\" fill=\"#000000\"/>\n"
                 case .none:
                     break
                 }
                 svg += "    </mask>\n"
-            }
-
-            if let clipCornerRadius, let layout = centerLayout {
-                svg += """
-                    <clipPath id="qr-logo-clip">
-                      <rect x="\(svgNum(layout.contentRect.origin.x))" y="\(svgNum(layout.contentRect.origin.y))" width="\(svgNum(layout.contentRect.width))" height="\(svgNum(layout.contentRect.height))" rx="\(svgNum(clipCornerRadius))"/>
-                    </clipPath>
-
-                """
             }
 
             svg += "  </defs>\n"
@@ -129,7 +181,7 @@ extension QRCodeService {
             svg += "  <rect width=\"\(dimension)\" height=\"\(totalHeight)\" fill=\"\(bgHex)\"\(bgOpacityAttr)/>\n"
         }
 
-        // Build unified SVG path matching CoreGraphics geometry 1:1
+        // Build unified SVG path matching CoreGraphics PNG & Vector PDF geometry 1:1
         var pathData = ""
 
         // 1. Finder Patterns (3 standard 7x7 corners)
@@ -140,11 +192,12 @@ extension QRCodeService {
                 originRow: origin.row,
                 margin: margin,
                 moduleSize: moduleSize,
-                eyeStyle: style.finderEyeStyle
+                eyeStyle: style.finderEyeStyle,
+                geometry: geometry
             )
         }
 
-        // 2. Data Modules (excluding finder pattern regions and `.none` center clearance)
+        // 2. Data Modules (excluding finder pattern regions and grid-aligned center clearance)
         let sharpSeamBleed = moduleSize * 0.02
         for row in 0..<moduleCount {
             for col in 0..<moduleCount {
@@ -155,7 +208,7 @@ extension QRCodeService {
                     bounds: bounds,
                     margin: margin,
                     moduleSize: moduleSize,
-                    clearanceRect: moduleClearanceRect
+                    centerLayout: activeCenterLayout
                 ) else {
                     continue
                 }
@@ -173,7 +226,7 @@ extension QRCodeService {
                             bounds: bounds,
                             margin: margin,
                             moduleSize: moduleSize,
-                            clearanceRect: moduleClearanceRect
+                            centerLayout: activeCenterLayout
                         )
                     let hasBottomNeighbor = (row + 1 < moduleCount)
                         && shouldDrawDataModule(
@@ -183,7 +236,7 @@ extension QRCodeService {
                             bounds: bounds,
                             margin: margin,
                             moduleSize: moduleSize,
-                            clearanceRect: moduleClearanceRect
+                            centerLayout: activeCenterLayout
                         )
                     let w = moduleSize + (hasRightNeighbor ? sharpSeamBleed : 0)
                     let h = moduleSize + (hasBottomNeighbor ? sharpSeamBleed : 0)
@@ -205,7 +258,7 @@ extension QRCodeService {
                         to: &pathData,
                         cx: px + 0.5 * moduleSize,
                         cy: py + 0.5 * moduleSize,
-                        radius: moduleSize * (Self.dotModuleDiameterFraction / 2),
+                        radius: moduleSize * (geometry.dotModuleDiameterFraction / 2),
                         clockwise: true
                     )
                 }
@@ -213,45 +266,47 @@ extension QRCodeService {
         }
 
         let fillValue = style.useGradient ? "url(#qr-fg-gradient)" : fgHex
-        let fillOpacityAttr = (!style.useGradient && fgColor.alphaComponent < 0.999)
-            ? " fill-opacity=\"\(svgNum(fgColor.alphaComponent))\""
+        let fillOpacityAttr = (!style.useGradient && foregroundRGBA.a < 0.999)
+            ? " fill-opacity=\"\(svgNum(foregroundRGBA.a))\""
             : ""
         let maskAttr = needsCutoutMask
             ? " mask=\"url(#qr-logo-cutout)\""
             : ""
 
-        if let qrOffsetY = captionLayout?.qrOffsetY, qrOffsetY > 0 {
+        if let qrOffsetY = caption?.qrOffsetY, qrOffsetY > 0 {
             svg += "  <g transform=\"translate(0, \(svgNum(qrOffsetY)))\">\n"
         } else {
             svg += "  <g>\n"
         }
+
+        // Native SVG backing shape placed behind the grid-aligned QR path so remaining modules are never sliced
+        if !style.isTransparentBackground, let layout = activeCenterLayout {
+            switch layout.backingShape {
+            case .circle:
+                svg += "    <circle cx=\"\(svgNum(layout.badgeRect.midX))\" cy=\"\(svgNum(layout.badgeRect.midY))\" r=\"\(svgNum(layout.badgeRect.width / 2))\" fill=\"\(bgHex)\"\(bgOpacityAttr)/>\n"
+            case .roundedSquare:
+                svg += "    <rect x=\"\(svgNum(layout.badgeRect.origin.x))\" y=\"\(svgNum(layout.badgeRect.origin.y))\" width=\"\(svgNum(layout.badgeRect.width))\" height=\"\(svgNum(layout.badgeRect.height))\" rx=\"\(svgNum(layout.cornerRadius))\" fill=\"\(bgHex)\"\(bgOpacityAttr)/>\n"
+            case .none:
+                break
+            }
+        }
+
         svg += "    <path d=\"\(pathData)\" fill=\"\(fillValue)\"\(fillOpacityAttr)\(maskAttr)/>\n"
 
-        // Center mark (SF Symbol or custom image) — same geometry & backing as PNG
-        if let base64 = centerMarkBase64, let layout = centerLayout {
-            if !style.isTransparentBackground {
-                switch layout.backingShape {
-                case .circle:
-                    svg += "    <circle cx=\"\(svgNum(layout.badgeRect.midX))\" cy=\"\(svgNum(layout.badgeRect.midY))\" r=\"\(svgNum(layout.badgeRect.width / 2))\" fill=\"\(bgHex)\"\(bgOpacityAttr)/>\n"
-                case .roundedSquare:
-                    svg += "    <rect x=\"\(svgNum(layout.badgeRect.origin.x))\" y=\"\(svgNum(layout.badgeRect.origin.y))\" width=\"\(svgNum(layout.badgeRect.width))\" height=\"\(svgNum(layout.badgeRect.height))\" rx=\"\(svgNum(layout.cornerRadius))\" fill=\"\(bgHex)\"\(bgOpacityAttr)/>\n"
-                case .none:
-                    break
-                }
-            }
-
-            let clipAttr = clipCornerRadius != nil ? " clip-path=\"url(#qr-logo-clip)\"" : ""
-            svg += "    <image href=\"data:image/png;base64,\(base64)\" x=\"\(svgNum(layout.contentRect.origin.x))\" y=\"\(svgNum(layout.contentRect.origin.y))\" width=\"\(svgNum(layout.contentRect.width))\" height=\"\(svgNum(layout.contentRect.height))\" preserveAspectRatio=\"xMidYMid meet\"\(clipAttr)/>\n"
+        // Center mark (SF Symbol or pre-rendered Fit/Fill transparent PNG) — exact 1:1 parity with PNG & PDF
+        if let base64 = centerMarkBase64, let layout = activeCenterLayout {
+            svg += "    <image href=\"data:image/png;base64,\(base64)\" x=\"\(svgNum(layout.contentRect.origin.x))\" y=\"\(svgNum(layout.contentRect.origin.y))\" width=\"\(svgNum(layout.contentRect.width))\" height=\"\(svgNum(layout.contentRect.height))\" preserveAspectRatio=\"xMidYMid meet\"/>\n"
         }
 
         svg += "  </g>\n"
 
-        if let captionLayout {
-            let escapedText = Self.escapeXMLString(captionLayout.text)
-            let captionOpacityAttr = fgColor.alphaComponent < 0.999
-                ? " fill-opacity=\"\(svgNum(fgColor.alphaComponent))\""
+        if let caption {
+            let escapedText = escapeXMLString(caption.text)
+            let captionHex = hexString(for: captionRGBA)
+            let captionOpacityAttr = captionRGBA.a < 0.999
+                ? " fill-opacity=\"\(svgNum(captionRGBA.a))\""
                 : ""
-            svg += "  <text x=\"\(svgNum(dimension / 2))\" y=\"\(svgNum(captionLayout.textCenterY))\" text-anchor=\"middle\" dominant-baseline=\"central\" fill=\"\(fgHex)\"\(captionOpacityAttr) font-family='\(captionLayout.fontStyle.svgFontFamily)' font-size=\"\(svgNum(captionLayout.fittedFontSize))\" font-weight=\"\(captionLayout.weight.svgFontWeight)\">\(escapedText)</text>\n"
+            svg += "  <text x=\"\(svgNum(dimension / 2))\" y=\"\(svgNum(caption.textCenterY))\" text-anchor=\"middle\" dominant-baseline=\"central\" fill=\"\(captionHex)\"\(captionOpacityAttr) font-family='\(caption.fontStyle.svgFontFamily)' font-size=\"\(svgNum(caption.fittedFontSize))\" font-weight=\"\(caption.weight.svgFontWeight)\">\(escapedText)</text>\n"
         }
 
         svg += "</svg>"
@@ -259,13 +314,14 @@ extension QRCodeService {
         return svg
     }
 
-    private func appendSVGFinderPattern(
+    private nonisolated static func appendSVGFinderPattern(
         to pathData: inout String,
         originCol: Int,
         originRow: Int,
         margin: CGFloat,
         moduleSize: CGFloat,
-        eyeStyle: QRFinderEyeStyle
+        eyeStyle: QRFinderEyeStyle,
+        geometry: PDFGeometryCalibration
     ) {
         let baseX = (margin + CGFloat(originCol)) * moduleSize
         let baseY = (margin + CGFloat(originRow)) * moduleSize
@@ -284,16 +340,16 @@ extension QRCodeService {
         case .circle:
             let cx = baseX + 3.5 * moduleSize
             let cy = baseY + 3.5 * moduleSize
-            let outerRadius = Self.circleFinderOuterRadiusModules * moduleSize
-            let innerRadius = (Self.circleFinderOuterRadiusModules - Self.circleFinderRingWidthModules) * moduleSize
-            let pupilRadius = (Self.circleFinderPupilDiameterModules / 2) * moduleSize
+            let outerRadius = geometry.circleFinderOuterRadiusModules * moduleSize
+            let innerRadius = (geometry.circleFinderOuterRadiusModules - geometry.circleFinderRingWidthModules) * moduleSize
+            let pupilRadius = (geometry.circleFinderPupilDiameterModules / 2) * moduleSize
             appendSVGCircle(to: &pathData, cx: cx, cy: cy, radius: outerRadius, clockwise: true)
             appendSVGCircle(to: &pathData, cx: cx, cy: cy, radius: innerRadius, clockwise: false)
             appendSVGCircle(to: &pathData, cx: cx, cy: cy, radius: pupilRadius, clockwise: true)
         }
     }
 
-    private func appendSVGRect(
+    private nonisolated static func appendSVGRect(
         to pathData: inout String,
         x: CGFloat,
         y: CGFloat,
@@ -312,7 +368,7 @@ extension QRCodeService {
         }
     }
 
-    private func appendSVGRoundedRect(
+    private nonisolated static func appendSVGRoundedRect(
         to pathData: inout String,
         x: CGFloat,
         y: CGFloat,
@@ -344,7 +400,7 @@ extension QRCodeService {
         }
     }
 
-    private func appendSVGCircle(
+    private nonisolated static func appendSVGCircle(
         to pathData: inout String,
         cx: CGFloat,
         cy: CGFloat,
@@ -359,7 +415,7 @@ extension QRCodeService {
         pathData += "M\(startX),\(cyStr)a\(rs),\(rs) 0 1 \(sweep) \(ds),0a\(rs),\(rs) 0 1 \(sweep) -\(ds),0z "
     }
 
-    private func svgNum(_ value: CGFloat) -> String {
+    private nonisolated static func svgNum(_ value: CGFloat) -> String {
         let rounded = (value * 100).rounded() / 100
         if rounded == 0 {
             return "0"
@@ -377,16 +433,15 @@ extension QRCodeService {
         return str
     }
 
-    private func hexString(for color: NSColor) -> String {
-        let r = min(255, max(0, Int((color.redComponent * 255).rounded())))
-        let g = min(255, max(0, Int((color.greenComponent * 255).rounded())))
-        let b = min(255, max(0, Int((color.blueComponent * 255).rounded())))
+    private nonisolated static func hexString(for color: PDFRGBAColor) -> String {
+        let r = min(255, max(0, Int((color.r * 255).rounded())))
+        let g = min(255, max(0, Int((color.g * 255).rounded())))
+        let b = min(255, max(0, Int((color.b * 255).rounded())))
         return String(format: "#%02X%02X%02X", r, g, b)
     }
 
-    private func cgImageToBase64(_ cgImage: CGImage) -> String {
-        let bitmap = NSBitmapImageRep(cgImage: cgImage)
-        guard let pngData = bitmap.representation(using: .png, properties: [:]) else {
+    private nonisolated static func cgImageToBase64(_ cgImage: CGImage) -> String {
+        guard let pngData = encodePNGData(from: cgImage) else {
             return ""
         }
         return pngData.base64EncodedString()
@@ -394,7 +449,7 @@ extension QRCodeService {
 
     /// XML 1.0 character entity escaping for SVG `<text>` content.
     /// Order matters — ampersand first.
-    static func escapeXMLString(_ string: String) -> String {
+    nonisolated static func escapeXMLString(_ string: String) -> String {
         string
             .replacingOccurrences(of: "&", with: "&amp;")
             .replacingOccurrences(of: "<", with: "&lt;")
