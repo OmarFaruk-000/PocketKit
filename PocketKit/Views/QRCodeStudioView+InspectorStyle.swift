@@ -123,7 +123,10 @@ extension QRCodeStudioView.StudioInspectorCard {
                 .cornerRadius(6)
                 .overlay(
                     RoundedRectangle(cornerRadius: 6)
-                        .strokeBorder(adaptiveBorderColor.opacity(0.65), lineWidth: 1)
+                        .strokeBorder(
+                            colorScheme == .light ? Color.black.opacity(0.22) : adaptiveBorderColor.opacity(0.65),
+                            lineWidth: 1
+                        )
                 )
             }
 

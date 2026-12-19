@@ -12,6 +12,19 @@ import SwiftUI
 // MARK: - Privacy-First Offline QR History Popover
 
 struct QRHistoryPopoverView: View {
+    /// Normalizes whitespace/newlines and clamps long history titles so single-entry
+    /// deletion alerts remain crisp and compact (1–2 lines).
+    nonisolated static func truncatedAlertTitle(_ title: String, maxLength: Int = 50) -> String {
+        let collapsed = title
+            .split(whereSeparator: { $0.isWhitespace || $0.isNewline })
+            .joined(separator: " ")
+        guard maxLength > 0 else { return "" }
+        guard collapsed.count > maxLength else { return collapsed }
+        let clamped = String(collapsed.prefix(maxLength))
+            .trimmingCharacters(in: .whitespaces)
+        return "\(clamped)…"
+    }
+
     let viewModel: QRCodeViewModel
     let onRequestClearAll: () -> Void
     let onRequestDelete: (QRHistoryEntry) -> Void

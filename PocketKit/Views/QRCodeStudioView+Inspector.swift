@@ -49,7 +49,7 @@ extension QRCodeStudioView {
         }
 
         var adaptiveBorderColor: Color {
-            colorScheme == .light ? Color.black.opacity(0.24) : Color.white.opacity(0.20)
+            colorScheme == .light ? Color.black.opacity(0.28) : Color.white.opacity(0.20)
         }
 
         var adaptiveCardBackground: Color {

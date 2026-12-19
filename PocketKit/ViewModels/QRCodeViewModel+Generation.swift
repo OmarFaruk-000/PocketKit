@@ -22,8 +22,7 @@ extension QRCodeViewModel {
         case .wifi:
             return !wifiSSID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         case .vcard:
-            return [contactName, contactPhone, contactEmail]
-                .contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            return currentContactPayload.hasAnyContent
         }
     }
 
@@ -34,34 +33,107 @@ extension QRCodeViewModel {
         case .wifi:
             let ssid = wifiSSID.trimmingCharacters(in: .whitespacesAndNewlines)
             let escapedSSID = QRCodeService.escapeWifiString(ssid)
-            if wifiEncryption == "None" {
+            let security = wifiSecurityType
+            if security == .none {
                 return "WIFI:T:nopass;S:\(escapedSSID);H:\(wifiIsHidden ? "true" : "false");;"
             }
-            let encryption = wifiEncryption == "WPA/WPA2" ? "WPA" : wifiEncryption
+            if security == .wpa2EAP {
+                var tokens: [String] = [
+                    "T:\(security.wireToken)",
+                    "S:\(escapedSSID)"
+                ]
+                if !wifiPassword.isEmpty {
+                    tokens.append("P:\(QRCodeService.escapeWifiString(wifiPassword))")
+                }
+                tokens.append("E:\(wifiEAPMethod.rawValue)")
+                if wifiEAPMethod.supportsPhase2, let phase2Token = wifiEAPPhase2Method.wireToken {
+                    tokens.append("PH2:\(phase2Token)")
+                }
+                let identity = wifiEAPIdentity.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !identity.isEmpty {
+                    tokens.append("I:\(QRCodeService.escapeWifiString(identity))")
+                }
+                let anonymousIdentity = wifiEAPAnonymousIdentity.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !anonymousIdentity.isEmpty {
+                    tokens.append("A:\(QRCodeService.escapeWifiString(anonymousIdentity))")
+                }
+                tokens.append("H:\(wifiIsHidden ? "true" : "false")")
+                return "WIFI:\(tokens.joined(separator: ";"));;"
+            }
             let escapedPassword = QRCodeService.escapeWifiString(wifiPassword)
-            return "WIFI:T:\(encryption);S:\(escapedSSID);P:\(escapedPassword);H:\(wifiIsHidden ? "true" : "false");;"
+            return "WIFI:T:\(security.wireToken);S:\(escapedSSID);P:\(escapedPassword);H:\(wifiIsHidden ? "true" : "false");;"
         case .vcard:
             var lines = ["BEGIN:VCARD", "VERSION:3.0"]
-            let name = contactName.trimmingCharacters(in: .whitespacesAndNewlines)
+            let first = contactFirstName.trimmingCharacters(in: .whitespacesAndNewlines)
+            let last = contactLastName.trimmingCharacters(in: .whitespacesAndNewlines)
             let org = contactOrganization.trimmingCharacters(in: .whitespacesAndNewlines)
+            let dept = contactDepartment.trimmingCharacters(in: .whitespacesAndNewlines)
             let title = contactTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-            let phone = contactPhone.trimmingCharacters(in: .whitespacesAndNewlines)
+            let mobilePhone = contactPhone.trimmingCharacters(in: .whitespacesAndNewlines)
+            let workPhone = contactWorkPhone.trimmingCharacters(in: .whitespacesAndNewlines)
+            let homePhone = contactHomePhone.trimmingCharacters(in: .whitespacesAndNewlines)
             let email = contactEmail.trimmingCharacters(in: .whitespacesAndNewlines)
             let website = contactWebsite.trimmingCharacters(in: .whitespacesAndNewlines)
-            let address = contactAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+            let street = contactStreet.trimmingCharacters(in: .whitespacesAndNewlines)
+            let city = contactCity.trimmingCharacters(in: .whitespacesAndNewlines)
+            let state = contactState.trimmingCharacters(in: .whitespacesAndNewlines)
+            let postal = contactPostalCode.trimmingCharacters(in: .whitespacesAndNewlines)
+            let country = contactCountry.trimmingCharacters(in: .whitespacesAndNewlines)
+            let nickname = contactNickname.trimmingCharacters(in: .whitespacesAndNewlines)
+            let linkedIn = contactLinkedIn.trimmingCharacters(in: .whitespacesAndNewlines)
+            let gitHub = contactGitHub.trimmingCharacters(in: .whitespacesAndNewlines)
+            let notes = contactNotes.trimmingCharacters(in: .whitespacesAndNewlines)
 
-            if !name.isEmpty {
-                lines.append("\(QRCodeService.structuredNameLine(forFullName: name))")
-                lines.append("FN:\(QRCodeService.escapeVCardString(name))")
+            if !first.isEmpty || !last.isEmpty {
+                lines.append("N:\(QRCodeService.escapeVCardString(last));\(QRCodeService.escapeVCardString(first));;;")
+                let fullName = [first, last].filter { !$0.isEmpty }.joined(separator: " ")
+                lines.append("FN:\(QRCodeService.escapeVCardString(fullName))")
             }
-            if !org.isEmpty { lines.append("ORG:\(QRCodeService.escapeVCardString(org))") }
-            if !title.isEmpty { lines.append("TITLE:\(QRCodeService.escapeVCardString(title))") }
-            if !phone.isEmpty { lines.append("TEL:\(QRCodeService.escapeVCardString(phone))") }
-            if !email.isEmpty { lines.append("EMAIL:\(QRCodeService.escapeVCardString(email))") }
-            if !website.isEmpty { lines.append("URL:\(QRCodeService.escapeVCardString(website))") }
-            if !address.isEmpty {
+            if !org.isEmpty && !dept.isEmpty {
+                lines.append("ORG:\(QRCodeService.escapeVCardString(org));\(QRCodeService.escapeVCardString(dept))")
+            } else if !org.isEmpty {
+                lines.append("ORG:\(QRCodeService.escapeVCardString(org))")
+            } else if !dept.isEmpty {
+                lines.append("ORG:;\(QRCodeService.escapeVCardString(dept))")
+            }
+            if !title.isEmpty {
+                lines.append("TITLE:\(QRCodeService.escapeVCardString(title))")
+            }
+            if !mobilePhone.isEmpty {
+                lines.append("TEL;TYPE=CELL:\(QRCodeService.escapeVCardString(mobilePhone))")
+            }
+            if !workPhone.isEmpty {
+                lines.append("TEL;TYPE=WORK:\(QRCodeService.escapeVCardString(workPhone))")
+            }
+            if !homePhone.isEmpty {
+                lines.append("TEL;TYPE=HOME:\(QRCodeService.escapeVCardString(homePhone))")
+            }
+            if !email.isEmpty {
+                lines.append("EMAIL;TYPE=INTERNET:\(QRCodeService.escapeVCardString(email))")
+            }
+            if !website.isEmpty {
+                lines.append("URL:\(QRCodeService.escapeVCardString(website))")
+            }
+            if ![street, city, state, postal, country].allSatisfy(\.isEmpty) {
                 // ADR: POBox;Extended;Street;Locality;Region;PostalCode;Country
-                lines.append("ADR:;;\(QRCodeService.escapeVCardString(address));;;;")
+                lines.append(
+                    "ADR;TYPE=WORK:;;\(QRCodeService.escapeVCardString(street));\(QRCodeService.escapeVCardString(city));\(QRCodeService.escapeVCardString(state));\(QRCodeService.escapeVCardString(postal));\(QRCodeService.escapeVCardString(country))"
+                )
+            }
+            if !nickname.isEmpty {
+                lines.append("NICKNAME:\(QRCodeService.escapeVCardString(nickname))")
+            }
+            if contactIncludeBirthday {
+                lines.append("BDAY:\(QRCodeService.formatVCardBirthday(contactBirthday))")
+            }
+            if !linkedIn.isEmpty {
+                lines.append("X-SOCIALPROFILE;type=linkedin:\(QRCodeService.escapeVCardString(linkedIn))")
+            }
+            if !gitHub.isEmpty {
+                lines.append("X-SOCIALPROFILE;type=github:\(QRCodeService.escapeVCardString(gitHub))")
+            }
+            if !notes.isEmpty {
+                lines.append("NOTE:\(QRCodeService.escapeVCardString(notes))")
             }
             lines.append("END:VCARD")
             return lines.joined(separator: "\r\n")

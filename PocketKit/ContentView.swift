@@ -62,6 +62,7 @@ struct ContentView: View {
         }
         .navigationSplitViewStyle(.balanced)
         .frame(minWidth: 960, minHeight: 600)
+        .dismissTextFocusOnOutsideClick()
         .onAppear {
             // One-time cleanup of legacy persisted disclosure defaults from
             // earlier @AppStorage versions (no-op if keys are absent).

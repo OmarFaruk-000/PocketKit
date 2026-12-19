@@ -94,7 +94,7 @@ struct QRCodeStudioView: View {
     @State var feedbackIsError: Bool = false
     @State var feedbackDismissTask: Task<Void, Never>?
 
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorScheme) var colorScheme
     @Environment(\.undoManager) private var undoManager
 
     enum InspectorTab: String, CaseIterable, Identifiable {
@@ -301,11 +301,15 @@ struct QRCodeStudioView: View {
     // MARK: - Computed Properties for Adaptive Colors
 
     var adaptiveBorderColor: Color {
-        colorScheme == .light ? Color.black.opacity(0.24) : Color.white.opacity(0.20)
+        colorScheme == .light ? Color.black.opacity(0.28) : Color.white.opacity(0.20)
     }
 
     var adaptiveCardBackground: Color {
         colorScheme == .light ? Color(nsColor: .controlBackgroundColor) : Color.white.opacity(0.05)
+    }
+
+    var qrPreviewHairlineBorderColor: Color {
+        colorScheme == .light ? Color.black.opacity(0.18) : Color.white.opacity(0.16)
     }
 }
 
@@ -315,10 +319,12 @@ private struct DynamicInputCard: View {
     @Bindable var viewModel: QRCodeViewModel
     let fillsAvailableHeight: Bool
 
+    @State private var showMorePhonesAndAddress: Bool = false
+    @State private var showPersonalSocialNotes: Bool = false
     @Environment(\.colorScheme) private var colorScheme
 
     private var adaptiveBorderColor: Color {
-        colorScheme == .light ? Color.black.opacity(0.24) : Color.white.opacity(0.20)
+        colorScheme == .light ? Color.black.opacity(0.28) : Color.white.opacity(0.20)
     }
 
     private var adaptiveCardBackground: Color {
@@ -326,26 +332,35 @@ private struct DynamicInputCard: View {
     }
 
     private var adaptiveSubtleSurfaceBackground: Color {
-        colorScheme == .light ? Color.black.opacity(0.03) : Color.white.opacity(0.04)
+        colorScheme == .light ? Color.black.opacity(0.035) : Color.white.opacity(0.04)
     }
 
     private var adaptiveSubtleSurfaceBorder: Color {
-        colorScheme == .light ? Color.black.opacity(0.10) : Color.white.opacity(0.10)
+        colorScheme == .light ? Color.black.opacity(0.18) : Color.white.opacity(0.10)
     }
 
     private var wifiCompatibilitySummary: String {
-        switch viewModel.wifiEncryption {
-        case "WPA3":
-            return "iOS 13+ & Android 10+ Camera Ready"
-        case "WEP":
+        switch viewModel.wifiSecurityType {
+        case .wpa3:
+            return "Android 10+ Camera Ready (SAE); iOS Camera support varies"
+        case .wpa2EAP:
+            return "ZXing Enterprise format — requires a compatible scanner app; built-in cameras may need manual sign-in"
+        case .wep:
             return "Legacy router compatibility"
-        default:
+        case .wpa, .none:
             return "iOS 11+ & Android 10+ Camera Ready"
         }
     }
 
     private var wifiCompatibilitySymbol: String {
-        viewModel.wifiEncryption == "WEP" ? "exclamationmark.triangle" : "camera.viewfinder"
+        switch viewModel.wifiSecurityType {
+        case .wep:
+            return "exclamationmark.triangle"
+        case .wpa2EAP:
+            return "info.circle"
+        case .wpa, .wpa3, .none:
+            return "camera.viewfinder"
+        }
     }
 
     var body: some View {
@@ -435,16 +450,25 @@ private struct DynamicInputCard: View {
 
             case .vcard:
                 if fillsAvailableHeight {
-                    ScrollView(.vertical, showsIndicators: true) {
-                        contactFormFields
+                    VStack(alignment: .leading, spacing: 10) {
+                        ScrollView(.vertical, showsIndicators: true) {
+                            contactFormFields
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 3)
+                        }
+                        .scrollBounceBehavior(.basedOnSize)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+
+                        contactFooterRow
                             .padding(.horizontal, 14)
-                            .padding(.vertical, 3)
                     }
-                    .scrollBounceBehavior(.basedOnSize)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 } else {
-                    contactFormFields
-                        .padding(.horizontal, 14)
+                    VStack(alignment: .leading, spacing: 10) {
+                        contactFormFields
+                        contactFooterRow
+                    }
+                    .padding(.horizontal, 14)
                 }
             }
         }
@@ -467,7 +491,7 @@ private struct DynamicInputCard: View {
             HStack(alignment: .firstTextBaseline, spacing: 7) {
                 Image(systemName: wifiCompatibilitySymbol)
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(viewModel.wifiEncryption == "WEP" ? .orange : .secondary)
+                    .foregroundStyle(viewModel.wifiSecurityType == .wep ? .orange : .secondary)
                     .frame(width: 14, alignment: .center)
 
                 Text(wifiCompatibilitySummary)
@@ -516,8 +540,10 @@ private struct DynamicInputCard: View {
         VStack(spacing: 10) {
             TextField("Network Name (SSID)", text: $viewModel.wifiSSID)
                 .accessibilityLabel("WiFi network name")
+
             SecureField("Password", text: $viewModel.wifiPassword)
                 .accessibilityLabel("WiFi password")
+
             Picker("Security", selection: $viewModel.wifiEncryption) {
                 ForEach(QRType.wifi.encryptionOptions, id: \.self) { option in
                     Text(option).tag(option)
@@ -525,6 +551,42 @@ private struct DynamicInputCard: View {
             }
             .pickerStyle(.menu)
             .accessibilityLabel("WiFi encryption type")
+
+            if viewModel.wifiSecurityType.isEnterpriseEAP {
+                VStack(alignment: .leading, spacing: 8) {
+                    TextField("Identity (Username)", text: $viewModel.wifiEAPIdentity)
+                        .accessibilityLabel("EAP identity username")
+
+                    Picker("EAP Method", selection: $viewModel.wifiEAPMethod) {
+                        ForEach(QRWiFiEAPMethod.allCases) { method in
+                            Text(method.label).tag(method)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .accessibilityLabel("EAP method")
+
+                    if viewModel.wifiEAPMethod.supportsPhase2 {
+                        Picker("Phase 2 Method", selection: $viewModel.wifiEAPPhase2Method) {
+                            ForEach(QRWiFiPhase2Method.allCases) { method in
+                                Text(method.label).tag(method)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .accessibilityLabel("EAP Phase 2 method")
+                    }
+
+                    TextField("Anonymous Identity (Optional)", text: $viewModel.wifiEAPAnonymousIdentity)
+                        .accessibilityLabel("EAP anonymous identity")
+                }
+                .padding(10)
+                .background(adaptiveSubtleSurfaceBackground)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(adaptiveSubtleSurfaceBorder, lineWidth: 1)
+                )
+            }
+
             Toggle(isOn: $viewModel.wifiIsHidden) {
                 Text("Hidden Network")
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -536,24 +598,264 @@ private struct DynamicInputCard: View {
         .textFieldStyle(.roundedBorder)
     }
 
+    private var contactFooterRow: some View {
+        HStack {
+            Button("Clear") {
+                viewModel.clearContactFields()
+            }
+            .disabled(!viewModel.hasContactFormInput)
+            .accessibilityLabel("Clear contact fields")
+            Spacer()
+        }
+    }
+
     private var contactFormFields: some View {
-        VStack(spacing: 8) {
-            TextField("Full Name", text: $viewModel.contactName)
-                .accessibilityLabel("Contact full name")
+        VStack(alignment: .leading, spacing: 8) {
+            // Primary Fields (Always Visible)
+            HStack(spacing: 8) {
+                TextField("First Name", text: $viewModel.contactFirstName)
+                    .accessibilityLabel("Contact first name")
+                TextField("Last Name", text: $viewModel.contactLastName)
+                    .accessibilityLabel("Contact last name")
+            }
+
             TextField("Organization", text: $viewModel.contactOrganization)
                 .accessibilityLabel("Contact organization")
-            TextField("Title", text: $viewModel.contactTitle)
-                .accessibilityLabel("Contact title")
-            TextField("Phone", text: $viewModel.contactPhone)
-                .accessibilityLabel("Contact phone")
+
+            TextField("Job Title", text: $viewModel.contactTitle)
+                .accessibilityLabel("Contact job title")
+
+            TextField("Mobile Phone", text: $viewModel.contactPhone)
+                .accessibilityLabel("Contact mobile phone")
+
             TextField("Email", text: $viewModel.contactEmail)
                 .accessibilityLabel("Contact email")
+
             TextField("Website", text: $viewModel.contactWebsite)
                 .accessibilityLabel("Contact website")
-            TextField("Address", text: $viewModel.contactAddress)
-                .accessibilityLabel("Contact address")
+
+            // Collapsible Section 1: More Phones & Address
+            contactDisclosureSection(
+                title: "More Phones & Address",
+                filledCount: viewModel.contactMorePhonesAndAddressFilledCount,
+                isExpanded: $showMorePhonesAndAddress
+            ) {
+                VStack(alignment: .leading, spacing: 8) {
+                    TextField("Work Phone", text: $viewModel.contactWorkPhone)
+                        .accessibilityLabel("Contact work phone")
+
+                    TextField("Home Phone", text: $viewModel.contactHomePhone)
+                        .accessibilityLabel("Contact home phone")
+
+                    TextField("Department", text: $viewModel.contactDepartment)
+                        .accessibilityLabel("Contact department")
+
+                    TextField("Street", text: $viewModel.contactStreet)
+                        .accessibilityLabel("Contact street address")
+
+                    let subdivisionLabel = AddressRegionCatalog.subdivisionLabel(for: viewModel.contactCountry)
+                    let availableSubdivisions = AddressRegionCatalog.subdivisions(for: viewModel.contactCountry)
+                    let postalCodeLabel = AddressRegionCatalog.postalCodeLabel(for: viewModel.contactCountry)
+
+                    HStack(spacing: 8) {
+                        TextField("City", text: $viewModel.contactCity)
+                            .accessibilityLabel("Contact city")
+
+                        if let subdivisions = availableSubdivisions {
+                            StateRegionPickerView(
+                                selectedRegion: $viewModel.contactState,
+                                label: subdivisionLabel,
+                                subdivisions: subdivisions
+                            )
+                        } else {
+                            TextField(subdivisionLabel, text: $viewModel.contactState)
+                                .accessibilityLabel("Contact \(subdivisionLabel.lowercased())")
+                        }
+                    }
+
+                    HStack(spacing: 8) {
+                        TextField(postalCodeLabel, text: $viewModel.contactPostalCode)
+                            .accessibilityLabel("Contact \(postalCodeLabel.lowercased())")
+
+                        CountryPickerView(
+                            selectedCountry: Binding(
+                                get: { viewModel.contactCountry },
+                                set: { newCountry in
+                                    viewModel.selectContactCountry(newCountry)
+                                }
+                            )
+                        )
+                    }
+                }
+                .padding(.top, 8)
+            }
+            .padding(.top, 2)
+
+            // Collapsible Section 2: Personal, Social & Notes
+            contactDisclosureSection(
+                title: "Personal, Social & Notes",
+                filledCount: viewModel.contactPersonalSocialNotesFilledCount,
+                isExpanded: $showPersonalSocialNotes
+            ) {
+                VStack(alignment: .leading, spacing: 8) {
+                    TextField("Nickname", text: $viewModel.contactNickname)
+                        .accessibilityLabel("Contact nickname")
+
+                    HStack(alignment: .center, spacing: 8) {
+                        Toggle(isOn: $viewModel.contactIncludeBirthday) {
+                            Text("Birthday")
+                                .font(.subheadline)
+                                .foregroundStyle(.primary)
+                        }
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .accessibilityLabel("Include birthday")
+
+                        Spacer(minLength: 8)
+
+                        if viewModel.contactIncludeBirthday {
+                            DatePicker(
+                                "Birthday",
+                                selection: $viewModel.contactBirthday,
+                                displayedComponents: .date
+                            )
+                            .labelsHidden()
+                            .datePickerStyle(.field)
+                            .controlSize(.small)
+                            .accessibilityLabel("Contact birthday date")
+                        }
+                    }
+
+                    TextField("LinkedIn", text: $viewModel.contactLinkedIn)
+                        .accessibilityLabel("Contact LinkedIn profile")
+
+                    TextField("GitHub", text: $viewModel.contactGitHub)
+                        .accessibilityLabel("Contact GitHub profile")
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Notes")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+
+                        TextEditor(text: $viewModel.contactNotes)
+                            .font(.body)
+                            .textFieldStyle(.plain)
+                            .frame(minHeight: 64, maxHeight: 92)
+                            .padding(6)
+                            .background(Color(nsColor: .textBackgroundColor))
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .strokeBorder(
+                                        colorScheme == .light ? adaptiveBorderColor : adaptiveBorderColor.opacity(0.85),
+                                        lineWidth: 1
+                                    )
+                            )
+                            .accessibilityLabel("Contact notes")
+                    }
+                }
+                .padding(.top, 8)
+            }
         }
         .textFieldStyle(.roundedBorder)
+    }
+
+    private func contactDisclosureSection<Content: View>(
+        title: String,
+        filledCount: Int,
+        isExpanded: Binding<Bool>,
+        @ViewBuilder content: @escaping () -> Content
+    ) -> some View {
+        ContactDisclosureSection(
+            title: title,
+            filledCount: filledCount,
+            isExpanded: isExpanded,
+            surfaceBackground: adaptiveSubtleSurfaceBackground,
+            surfaceBorder: adaptiveSubtleSurfaceBorder,
+            content: content
+        )
+    }
+}
+
+// MARK: - Full-Width Clickable Contact Disclosure Section
+
+private struct ContactDisclosureSection<Content: View>: View {
+    let title: String
+    let filledCount: Int
+    @Binding var isExpanded: Bool
+    let surfaceBackground: Color
+    let surfaceBorder: Color
+    @ViewBuilder let content: () -> Content
+
+    @State private var isHeaderHovered: Bool = false
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var headerHoverBackground: Color {
+        guard isHeaderHovered else { return Color.clear }
+        return Color.primary.opacity(colorScheme == .light ? 0.055 : 0.07)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    isExpanded.toggle()
+                }
+            } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                        .frame(width: 14, height: 14, alignment: .center)
+
+                    Text(title)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+
+                    Spacer(minLength: 4)
+
+                    if !isExpanded && filledCount > 0 {
+                        Text("\(filledCount)")
+                            .font(.system(size: 10, weight: .medium, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1.5)
+                            .background(surfaceBorder.opacity(0.65))
+                            .clipShape(Capsule())
+                    }
+                }
+                .padding(.vertical, 6)
+                .padding(.horizontal, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(headerHoverBackground)
+                )
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onHover { hovering in
+                isHeaderHovered = hovering
+            }
+            .accessibilityLabel(isExpanded ? "Collapse \(title)" : "Expand \(title)")
+            .accessibilityValue(filledCount > 0 ? "\(filledCount) filled" : "Empty")
+
+            if isExpanded {
+                content()
+                    .padding(.horizontal, 6)
+                    .padding(.bottom, 6)
+            }
+        }
+        .padding(.horizontal, 4)
+        .padding(.vertical, 4)
+        .background(surfaceBackground)
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(surfaceBorder, lineWidth: 1)
+        )
     }
 }
 
@@ -566,7 +868,7 @@ private struct ExportResolutionCard: View {
     @Environment(\.colorScheme) private var colorScheme
 
     private var adaptiveBorderColor: Color {
-        colorScheme == .light ? Color.black.opacity(0.24) : Color.white.opacity(0.20)
+        colorScheme == .light ? Color.black.opacity(0.28) : Color.white.opacity(0.20)
     }
 
     private var adaptiveCardBackground: Color {

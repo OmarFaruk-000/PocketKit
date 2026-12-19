@@ -20,7 +20,8 @@ extension QRCodeViewModel {
     }
 
     /// Captures the active QR payload into a privacy-first `QRHistoryPayloadSnapshot`.
-    /// For `.wifi`, captures strictly `ssid`, `encryption`, and `isHidden` — NEVER `wifiPassword`.
+    /// For `.wifi`, captures strictly non-sensitive network metadata — NEVER `wifiPassword`
+    /// (including for `WPA2-Enterprise (EAP)` networks).
     @MainActor
     func currentHistoryPayloadSnapshot() -> QRHistoryPayloadSnapshot? {
         guard isPayloadValid else { return nil }
@@ -30,22 +31,19 @@ extension QRCodeViewModel {
             return .urlOrText(content: inputText)
 
         case .wifi:
+            let isEAP = wifiSecurityType == .wpa2EAP
             return .wifi(
                 ssid: wifiSSID.trimmingCharacters(in: .whitespacesAndNewlines),
                 encryption: wifiEncryption,
-                isHidden: wifiIsHidden
+                isHidden: wifiIsHidden,
+                eapIdentity: isEAP ? wifiEAPIdentity.trimmingCharacters(in: .whitespacesAndNewlines) : "",
+                eapMethod: isEAP ? wifiEAPMethod.rawValue : "",
+                eapPhase2Method: isEAP && wifiEAPMethod.supportsPhase2 ? wifiEAPPhase2Method.rawValue : "",
+                eapAnonymousIdentity: isEAP ? wifiEAPAnonymousIdentity.trimmingCharacters(in: .whitespacesAndNewlines) : ""
             )
 
         case .vcard:
-            return .contact(
-                name: contactName,
-                organization: contactOrganization,
-                title: contactTitle,
-                phone: contactPhone,
-                email: contactEmail,
-                website: contactWebsite,
-                address: contactAddress
-            )
+            return .contact(currentContactPayload)
         }
     }
 
@@ -166,22 +164,28 @@ extension QRCodeViewModel {
             selectedType = .urlText
             inputText = content
 
-        case .wifi(let ssid, let encryption, let isHidden):
+        case .wifi(
+            let ssid,
+            let encryption,
+            let isHidden,
+            let eapIdentity,
+            let eapMethod,
+            let eapPhase2Method,
+            let eapAnonymousIdentity
+        ):
             selectedType = .wifi
             wifiSSID = ssid
             wifiPassword = ""
             wifiEncryption = encryption
             wifiIsHidden = isHidden
+            wifiEAPIdentity = eapIdentity
+            wifiEAPMethod = QRWiFiEAPMethod.from(rawValue: eapMethod) ?? .peap
+            wifiEAPPhase2Method = QRWiFiPhase2Method.from(rawValue: eapPhase2Method)
+            wifiEAPAnonymousIdentity = eapAnonymousIdentity
 
-        case .contact(let name, let organization, let title, let phone, let email, let website, let address):
+        case .contact(let contact):
             selectedType = .vcard
-            contactName = name
-            contactOrganization = organization
-            contactTitle = title
-            contactPhone = phone
-            contactEmail = email
-            contactWebsite = website
-            contactAddress = address
+            applyContactPayload(contact)
         }
 
         captionText = entry.captionText

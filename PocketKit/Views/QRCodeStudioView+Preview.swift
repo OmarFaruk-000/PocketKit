@@ -61,15 +61,13 @@ extension QRCodeStudioView {
                 let fittedWidth: CGFloat = imageAspectRatio >= 1.0 ? imageSize : imageSize * imageAspectRatio
                 let fittedHeight: CGFloat = imageAspectRatio >= 1.0 ? imageSize / imageAspectRatio : imageSize
 
+                let qrPreviewCornerRadius: CGFloat = viewModel.isTransparentBackground ? 8 : 0
+
                 ZStack {
                     if viewModel.isTransparentBackground {
                         TransparencyCheckerboardView()
                             .frame(width: fittedWidth, height: fittedHeight)
-                            .clipShape(RoundedRectangle(cornerRadius: 8))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 8)
-                                    .strokeBorder(adaptiveBorderColor, lineWidth: 1)
-                            )
+                            .clipShape(RoundedRectangle(cornerRadius: qrPreviewCornerRadius))
                     }
 
                     let qrPreviewImage = Image(nsImage: qrImage)
@@ -77,7 +75,7 @@ extension QRCodeStudioView {
                         .resizable()
                         .aspectRatio(contentMode: .fit)
                         .frame(width: fittedWidth, height: fittedHeight)
-                        .clipShape(RoundedRectangle(cornerRadius: viewModel.isTransparentBackground ? 8 : 0))
+                        .clipShape(RoundedRectangle(cornerRadius: qrPreviewCornerRadius))
                         .accessibilityLabel("QR Code preview")
                         .accessibilityValue("QR Code generated with \(viewModel.selectedType.rawValue) type")
 
@@ -94,6 +92,13 @@ extension QRCodeStudioView {
                     } else {
                         qrPreviewImage
                     }
+
+                    // UI-only 1pt hairline border framing the QR preview container
+                    // (never baked into exported PNG, SVG, PDF, print, or clipboard images).
+                    RoundedRectangle(cornerRadius: qrPreviewCornerRadius)
+                        .strokeBorder(qrPreviewHairlineBorderColor, lineWidth: 1)
+                        .frame(width: fittedWidth, height: fittedHeight)
+                        .allowsHitTesting(false)
 
                     if viewModel.isGenerating {
                         ProgressView()
@@ -308,6 +313,7 @@ private struct QRActionBarView: View {
     let onFeedback: (String, Bool) -> Void
 
     @State private var showFormatGuide: Bool = false
+    @Environment(\.colorScheme) private var colorScheme
 
     private var hasValidQR: Bool {
         viewModel.qrImage != nil
@@ -410,7 +416,7 @@ private struct QRActionBarView: View {
             } label: {
                 Image(systemName: "info.circle")
                     .font(controlSize == .small ? .callout : .body)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(colorScheme == .light ? Color.primary.opacity(0.70) : Color.secondary)
                     .frame(width: 22, height: 22)
                     .contentShape(Rectangle())
             }
@@ -714,7 +720,7 @@ private struct QRPreviewDropCard<Content: View>: View {
                 historyEntryPendingDeletion = nil
             }
         } message: { entry in
-            Text("\"\(entry.displayTitle)\" will be permanently removed from your QR history. This action cannot be undone.")
+            Text("\"\(QRHistoryPopoverView.truncatedAlertTitle(entry.displayTitle))\" will be permanently removed from your QR history. This action cannot be undone.")
         }
     }
 
@@ -802,8 +808,19 @@ private struct QRPreviewHeaderIconButton: View {
     let action: () -> Void
 
     @State private var isHovered: Bool = false
+    @Environment(\.colorScheme) private var colorScheme
 
     private var iconForeground: Color {
+        if colorScheme == .light {
+            if !isEnabled {
+                return Color.primary.opacity(0.45)
+            }
+            if isActive {
+                return Color.accentColor
+            }
+            return Color.primary.opacity(isHovered ? 1.0 : 0.88)
+        }
+
         if !isEnabled {
             return Color.secondary.opacity(0.42)
         }
@@ -815,6 +832,13 @@ private struct QRPreviewHeaderIconButton: View {
 
     private var iconBackground: Color {
         guard isEnabled else { return Color.clear }
+        if colorScheme == .light {
+            if isActive {
+                return Color.accentColor.opacity(0.16)
+            }
+            return isHovered ? Color.black.opacity(0.09) : Color.clear
+        }
+
         if isActive {
             return Color.accentColor.opacity(0.14)
         }

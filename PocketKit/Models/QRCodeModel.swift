@@ -41,9 +41,123 @@ enum QRType: String, CaseIterable, Identifiable, Hashable, Sendable {
     var encryptionOptions: [String] {
         switch self {
         case .wifi:
-            return ["WPA/WPA2", "WPA3", "WEP", "None"]
+            return QRWiFiSecurityType.allCases.map(\.rawValue)
         default:
             return []
+        }
+    }
+}
+
+/// Global-standard Wi-Fi QR security types.
+enum QRWiFiSecurityType: String, CaseIterable, Identifiable, Hashable, Sendable, Codable {
+    case wpa = "WPA/WPA2"
+    case wpa3 = "WPA3"
+    case wpa2EAP = "WPA2-Enterprise (EAP)"
+    case wep = "WEP"
+    case none = "None"
+
+    nonisolated var id: String { rawValue }
+    nonisolated var label: String { rawValue }
+
+    /// Standard ZXing / Wi-Fi QR `T:` wire value (`SAE` for WPA3).
+    nonisolated var wireToken: String {
+        switch self {
+        case .wpa: return "WPA"
+        case .wpa3: return "SAE"
+        case .wpa2EAP: return "WPA2-EAP"
+        case .wep: return "WEP"
+        case .none: return "nopass"
+        }
+    }
+
+    nonisolated var isEnterpriseEAP: Bool {
+        self == .wpa2EAP
+    }
+
+    nonisolated var requiresPassword: Bool {
+        self != .none
+    }
+
+    /// Resolves UI labels, legacy stored values, or ZXing wire tokens
+    /// (`WPA`, `WPA2`, `SAE`, `WPA3`, `WPA2-EAP`, `WEP`, `nopass`, `None`)
+    /// into the canonical `QRWiFiSecurityType`.
+    nonisolated static func from(rawOrWireValue value: String, hasPassword: Bool = true) -> QRWiFiSecurityType {
+        let normalized = value
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .uppercased()
+        switch normalized {
+        case "", "NOPASS", "NONE":
+            return .none
+        case "WEP":
+            return .wep
+        case "WPA3", "SAE", "WPA3-PERSONAL", "WPA3-PERSONAL (SAE)":
+            return .wpa3
+        case "WPA2-EAP", "WPA-EAP", "EAP", "WPA2-ENTERPRISE", "WPA2-ENTERPRISE (EAP)":
+            return .wpa2EAP
+        case "WPA", "WPA2", "WPA/WPA2":
+            return .wpa
+        default:
+            if normalized.contains("EAP") {
+                return .wpa2EAP
+            }
+            if normalized.hasPrefix("WPA3") || normalized.contains("SAE") {
+                return .wpa3
+            }
+            if normalized.hasPrefix("WPA") {
+                return .wpa
+            }
+            return hasPassword ? .wpa : .none
+        }
+    }
+}
+
+/// EAP outer authentication methods for `WPA2-Enterprise (EAP)` Wi-Fi QR codes (`E:`).
+enum QRWiFiEAPMethod: String, CaseIterable, Identifiable, Hashable, Sendable, Codable {
+    case peap = "PEAP"
+    case ttls = "TTLS"
+    case tls = "TLS"
+    case pwd = "PWD"
+
+    nonisolated var id: String { rawValue }
+    nonisolated var label: String { rawValue }
+
+    nonisolated var supportsPhase2: Bool {
+        self == .peap || self == .ttls
+    }
+
+    nonisolated static func from(rawValue: String) -> QRWiFiEAPMethod? {
+        let normalized = rawValue.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        return Self(rawValue: normalized)
+    }
+}
+
+/// Inner Phase 2 authentication methods for `PEAP` and `TTLS` (`PH2:`).
+enum QRWiFiPhase2Method: String, CaseIterable, Identifiable, Hashable, Sendable, Codable {
+    case none = "None"
+    case mschapv2 = "MSCHAPV2"
+    case gtc = "GTC"
+
+    nonisolated var id: String { rawValue }
+    nonisolated var label: String { rawValue }
+
+    /// ZXing / Wi-Fi QR `PH2:` token (`nil` when `.none`).
+    nonisolated var wireToken: String? {
+        switch self {
+        case .none: return nil
+        case .mschapv2: return "MSCHAPV2"
+        case .gtc: return "GTC"
+        }
+    }
+
+    nonisolated static func from(rawValue: String) -> QRWiFiPhase2Method {
+        let normalized = rawValue.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        switch normalized {
+        case "MSCHAPV2", "MSCHAP-V2":
+            return .mschapv2
+        case "GTC":
+            return .gtc
+        default:
+            return .none
         }
     }
 }
@@ -330,6 +444,105 @@ struct QRPreset: Identifiable, Sendable {
     ]
 }
 
+/// Structured Contact (vCard 3.0) data shared across QR encoding, reverse-parsing,
+/// and offline History snapshots.
+struct QRContactPayload: Codable, Sendable, Equatable {
+    var firstName: String
+    var lastName: String
+    var organization: String
+    var department: String
+    var title: String
+    var mobilePhone: String
+    var workPhone: String
+    var homePhone: String
+    var email: String
+    var website: String
+    var street: String
+    var city: String
+    var state: String
+    var postalCode: String
+    var country: String
+    var nickname: String
+    /// ISO-8601 `YYYY-MM-DD` date string, or `""` when birthday is omitted.
+    var birthday: String
+    var linkedIn: String
+    var gitHub: String
+    var notes: String
+
+    nonisolated init(
+        firstName: String = "",
+        lastName: String = "",
+        organization: String = "",
+        department: String = "",
+        title: String = "",
+        mobilePhone: String = "",
+        workPhone: String = "",
+        homePhone: String = "",
+        email: String = "",
+        website: String = "",
+        street: String = "",
+        city: String = "",
+        state: String = "",
+        postalCode: String = "",
+        country: String = "",
+        nickname: String = "",
+        birthday: String = "",
+        linkedIn: String = "",
+        gitHub: String = "",
+        notes: String = ""
+    ) {
+        self.firstName = firstName
+        self.lastName = lastName
+        self.organization = organization
+        self.department = department
+        self.title = title
+        self.mobilePhone = mobilePhone
+        self.workPhone = workPhone
+        self.homePhone = homePhone
+        self.email = email
+        self.website = website
+        self.street = street
+        self.city = city
+        self.state = state
+        self.postalCode = postalCode
+        self.country = country
+        self.nickname = nickname
+        self.birthday = birthday
+        self.linkedIn = linkedIn
+        self.gitHub = gitHub
+        self.notes = notes
+    }
+
+    nonisolated var fullName: String {
+        [firstName, lastName]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+    }
+
+    nonisolated var primaryPhone: String {
+        [mobilePhone, workPhone, homePhone]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first(where: { !$0.isEmpty }) ?? ""
+    }
+
+    nonisolated var formattedAddress: String {
+        [street, city, state, postalCode, country]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: ", ")
+    }
+
+    nonisolated var hasAnyContent: Bool {
+        [
+            firstName, lastName, organization, department, title,
+            mobilePhone, workPhone, homePhone, email, website,
+            street, city, state, postalCode, country,
+            nickname, birthday, linkedIn, gitHub, notes
+        ].contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
+}
+
 /// Reverse-parsed QR payload mapped directly onto PocketKit's active QR modes and fields.
 enum QRDecodedImportPayload: Equatable, Sendable {
     case urlOrText(String)
@@ -337,17 +550,13 @@ enum QRDecodedImportPayload: Equatable, Sendable {
         ssid: String,
         password: String,
         encryption: String,
-        isHidden: Bool
+        isHidden: Bool,
+        eapIdentity: String = "",
+        eapMethod: QRWiFiEAPMethod = .peap,
+        eapPhase2Method: QRWiFiPhase2Method = .none,
+        eapAnonymousIdentity: String = ""
     )
-    case contact(
-        name: String,
-        organization: String,
-        title: String,
-        phone: String,
-        email: String,
-        website: String,
-        address: String
-    )
+    case contact(QRContactPayload)
 
     nonisolated var qrType: QRType {
         switch self {
