@@ -177,7 +177,10 @@ extension QRCodeStudioView.StudioInspectorCard {
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 7)
-                            .strokeBorder(adaptiveBorderColor.opacity(0.55), lineWidth: 0.75)
+                            .strokeBorder(
+                                colorScheme == .light ? Color.black.opacity(0.20) : adaptiveBorderColor.opacity(0.55),
+                                lineWidth: 0.75
+                            )
                     )
                 }
             }

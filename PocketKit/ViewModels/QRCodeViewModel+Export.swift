@@ -164,21 +164,28 @@ extension QRCodeViewModel {
         case .urlOrText(let text):
             selectedType = .urlText
             inputText = text
-        case .wifi(let ssid, let password, let encryption, let isHidden):
+        case .wifi(
+            let ssid,
+            let password,
+            let encryption,
+            let isHidden,
+            let eapIdentity,
+            let eapMethod,
+            let eapPhase2Method,
+            let eapAnonymousIdentity
+        ):
             selectedType = .wifi
             wifiSSID = ssid
             wifiPassword = password
             wifiEncryption = encryption
             wifiIsHidden = isHidden
-        case .contact(let name, let organization, let title, let phone, let email, let website, let address):
+            wifiEAPIdentity = eapIdentity
+            wifiEAPMethod = eapMethod
+            wifiEAPPhase2Method = eapPhase2Method
+            wifiEAPAnonymousIdentity = eapAnonymousIdentity
+        case .contact(let contact):
             selectedType = .vcard
-            contactName = name
-            contactOrganization = organization
-            contactTitle = title
-            contactPhone = phone
-            contactEmail = email
-            contactWebsite = website
-            contactAddress = address
+            applyContactPayload(contact)
         }
         isSuppressingGeneration = false
         generateQRCode()

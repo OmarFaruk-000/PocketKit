@@ -112,8 +112,8 @@ final class QRCodeStudioTests: XCTestCase {
         XCTAssertTrue(lines.contains("VERSION:3.0"))
         XCTAssertTrue(lines.contains("N:Doe;John;;;"))
         XCTAssertTrue(lines.contains("FN:John Doe"))
-        XCTAssertTrue(lines.contains("TEL:+1-555-0100"))
-        XCTAssertTrue(lines.contains("EMAIL:john@example.com"))
+        XCTAssertTrue(lines.contains("TEL;TYPE=CELL:+1-555-0100"))
+        XCTAssertTrue(lines.contains("EMAIL;TYPE=INTERNET:john@example.com"))
         XCTAssertTrue(lines.contains("URL:https://example.com"))
     }
 
@@ -149,8 +149,8 @@ final class QRCodeStudioTests: XCTestCase {
         vm.selectedType = .vcard
         vm.contactEmail = "only@example.com"
         XCTAssertFalse(vm.payload.contains("FN:"))
-        XCTAssertFalse(vm.payload.contains("TEL:"))
-        XCTAssertTrue(vm.payload.contains("EMAIL:only@example.com"))
+        XCTAssertFalse(vm.payload.contains("TEL"))
+        XCTAssertTrue(vm.payload.contains("EMAIL;TYPE=INTERNET:only@example.com"))
     }
 
     // MARK: - Contrast validation (WCAG luminance)

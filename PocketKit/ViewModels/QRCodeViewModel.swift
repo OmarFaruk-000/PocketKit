@@ -99,24 +99,68 @@ final class QRCodeViewModel {
     var wifiPassword: String = "" {
         didSet { generateQRCode() }
     }
-    var wifiEncryption: String = "WPA/WPA2" {
+    var wifiEncryption: String = QRWiFiSecurityType.wpa.rawValue {
         didSet { generateQRCode() }
     }
     var wifiIsHidden: Bool = false {
         didSet { generateQRCode() }
     }
+    var wifiEAPIdentity: String = "" {
+        didSet { generateQRCode() }
+    }
+    var wifiEAPMethod: QRWiFiEAPMethod = .peap {
+        didSet { generateQRCode() }
+    }
+    var wifiEAPPhase2Method: QRWiFiPhase2Method = .none {
+        didSet { generateQRCode() }
+    }
+    var wifiEAPAnonymousIdentity: String = "" {
+        didSet { generateQRCode() }
+    }
 
-    // vCard
-    var contactName: String = "" {
+    /// Strongly-typed Wi-Fi security standard bridged to `wifiEncryption`.
+    var wifiSecurityType: QRWiFiSecurityType {
+        get {
+            QRWiFiSecurityType.from(
+                rawOrWireValue: wifiEncryption,
+                hasPassword: !wifiPassword.isEmpty
+            )
+        }
+        set {
+            guard wifiEncryption != newValue.rawValue else { return }
+            wifiEncryption = newValue.rawValue
+        }
+    }
+
+    // Contact (vCard 3.0)
+    nonisolated static let defaultContactBirthday: Date =
+        QRCodeService.parseVCardBirthdayDate("2000-01-01") ?? Date(timeIntervalSince1970: 946_684_800)
+
+    var contactFirstName: String = "" {
+        didSet { generateQRCode() }
+    }
+    var contactLastName: String = "" {
         didSet { generateQRCode() }
     }
     var contactOrganization: String = "" {
         didSet { generateQRCode() }
     }
+    var contactDepartment: String = "" {
+        didSet { generateQRCode() }
+    }
     var contactTitle: String = "" {
         didSet { generateQRCode() }
     }
+    /// Mobile Phone (`TEL;TYPE=CELL`).
     var contactPhone: String = "" {
+        didSet { generateQRCode() }
+    }
+    /// Work Phone (`TEL;TYPE=WORK`).
+    var contactWorkPhone: String = "" {
+        didSet { generateQRCode() }
+    }
+    /// Home Phone (`TEL;TYPE=HOME`).
+    var contactHomePhone: String = "" {
         didSet { generateQRCode() }
     }
     var contactEmail: String = "" {
@@ -125,8 +169,150 @@ final class QRCodeViewModel {
     var contactWebsite: String = "" {
         didSet { generateQRCode() }
     }
-    var contactAddress: String = "" {
+    var contactStreet: String = "" {
         didSet { generateQRCode() }
+    }
+    var contactCity: String = "" {
+        didSet { generateQRCode() }
+    }
+    var contactState: String = "" {
+        didSet { generateQRCode() }
+    }
+    var contactPostalCode: String = "" {
+        didSet { generateQRCode() }
+    }
+    var contactCountry: String = "" {
+        didSet { generateQRCode() }
+    }
+    var contactNickname: String = "" {
+        didSet { generateQRCode() }
+    }
+    var contactIncludeBirthday: Bool = false {
+        didSet { generateQRCode() }
+    }
+    var contactBirthday: Date = QRCodeViewModel.defaultContactBirthday {
+        didSet {
+            if contactIncludeBirthday {
+                generateQRCode()
+            }
+        }
+    }
+    var contactLinkedIn: String = "" {
+        didSet { generateQRCode() }
+    }
+    var contactGitHub: String = "" {
+        didSet { generateQRCode() }
+    }
+    var contactNotes: String = "" {
+        didSet { generateQRCode() }
+    }
+
+    /// Combined display name bridged to `contactFirstName` and `contactLastName`
+    /// for backward compatibility with single-field callers and tests.
+    var contactName: String {
+        get {
+            [contactFirstName, contactLastName]
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+                .joined(separator: " ")
+        }
+        set {
+            let split = QRCodeService.splitFullName(newValue)
+            let wasSuppressing = isSuppressingGeneration
+            isSuppressingGeneration = true
+            contactFirstName = split.firstName
+            contactLastName = split.lastName
+            isSuppressingGeneration = wasSuppressing
+            if !wasSuppressing {
+                generateQRCode()
+            }
+        }
+    }
+
+    /// Combined address summary bridged to structured address fields
+    /// for backward compatibility with legacy single-field callers and tests.
+    var contactAddress: String {
+        get {
+            [contactStreet, contactCity, contactState, contactPostalCode, contactCountry]
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+                .joined(separator: ", ")
+        }
+        set {
+            let wasSuppressing = isSuppressingGeneration
+            isSuppressingGeneration = true
+            contactStreet = newValue
+            contactCity = ""
+            contactState = ""
+            contactPostalCode = ""
+            contactCountry = ""
+            isSuppressingGeneration = wasSuppressing
+            if !wasSuppressing {
+                generateQRCode()
+            }
+        }
+    }
+
+    /// Structured snapshot of all current Contact (vCard 3.0) fields.
+    var currentContactPayload: QRContactPayload {
+        QRContactPayload(
+            firstName: contactFirstName,
+            lastName: contactLastName,
+            organization: contactOrganization,
+            department: contactDepartment,
+            title: contactTitle,
+            mobilePhone: contactPhone,
+            workPhone: contactWorkPhone,
+            homePhone: contactHomePhone,
+            email: contactEmail,
+            website: contactWebsite,
+            street: contactStreet,
+            city: contactCity,
+            state: contactState,
+            postalCode: contactPostalCode,
+            country: contactCountry,
+            nickname: contactNickname,
+            birthday: contactIncludeBirthday ? QRCodeService.formatVCardBirthday(contactBirthday) : "",
+            linkedIn: contactLinkedIn,
+            gitHub: contactGitHub,
+            notes: contactNotes
+        )
+    }
+
+    /// Populates all Contact (vCard 3.0) fields from a `QRContactPayload` without intermediate renders.
+    func applyContactPayload(_ contact: QRContactPayload) {
+        let wasSuppressing = isSuppressingGeneration
+        isSuppressingGeneration = true
+        contactFirstName = contact.firstName
+        contactLastName = contact.lastName
+        contactOrganization = contact.organization
+        contactDepartment = contact.department
+        contactTitle = contact.title
+        contactPhone = contact.mobilePhone
+        contactWorkPhone = contact.workPhone
+        contactHomePhone = contact.homePhone
+        contactEmail = contact.email
+        contactWebsite = contact.website
+        contactStreet = contact.street
+        contactCity = contact.city
+        contactState = contact.state
+        contactPostalCode = contact.postalCode
+        contactCountry = contact.country
+        contactNickname = contact.nickname
+        if let parsedDate = QRCodeService.parseVCardBirthdayDate(contact.birthday) {
+            contactBirthday = parsedDate
+            contactIncludeBirthday = true
+        } else {
+            contactIncludeBirthday = false
+            contactBirthday = Self.defaultContactBirthday
+        }
+        contactLinkedIn = contact.linkedIn
+        contactGitHub = contact.gitHub
+        contactNotes = contact.notes
+        isSuppressingGeneration = wasSuppressing
+        if !wasSuppressing {
+            generateQRCode()
+        }
     }
 
     var foregroundColor: Color = .black {
@@ -710,15 +896,132 @@ final class QRCodeViewModel {
         case .urlText:
             inputText = "https://apple.com"
         case .wifi:
+            let wasSuppressing = isSuppressingGeneration
+            isSuppressingGeneration = true
             wifiSSID = "MyWiFi"
             wifiPassword = "password123"
-            wifiEncryption = "WPA/WPA2"
+            wifiEncryption = QRWiFiSecurityType.wpa.rawValue
             wifiIsHidden = false
+            wifiEAPIdentity = ""
+            wifiEAPMethod = .peap
+            wifiEAPPhase2Method = .none
+            wifiEAPAnonymousIdentity = ""
+            isSuppressingGeneration = wasSuppressing
+            if !wasSuppressing {
+                generateQRCode()
+            }
         case .vcard:
-            contactName = "John Doe"
-            contactPhone = "123-456-7890"
-            contactEmail = "john.doe@example.com"
-            contactWebsite = "https://example.com"
+            applyContactPayload(
+                QRContactPayload(
+                    firstName: "John",
+                    lastName: "Doe",
+                    mobilePhone: "123-456-7890",
+                    email: "john.doe@example.com",
+                    website: "https://example.com"
+                )
+            )
+        }
+    }
+
+    /// True when any Wi-Fi form field differs from its empty default state.
+    var hasWiFiFormInput: Bool {
+        !wifiSSID.isEmpty
+            || !wifiPassword.isEmpty
+            || wifiEncryption != QRWiFiSecurityType.wpa.rawValue
+            || wifiIsHidden
+            || !wifiEAPIdentity.isEmpty
+            || wifiEAPMethod != .peap
+            || wifiEAPPhase2Method != .none
+            || !wifiEAPAnonymousIdentity.isEmpty
+    }
+
+    /// Resets all Wi-Fi fields back to their clean empty defaults in a single generation pass.
+    func clearWiFiFields() {
+        let wasSuppressing = isSuppressingGeneration
+        isSuppressingGeneration = true
+        wifiSSID = ""
+        wifiPassword = ""
+        wifiEncryption = QRWiFiSecurityType.wpa.rawValue
+        wifiIsHidden = false
+        wifiEAPIdentity = ""
+        wifiEAPMethod = .peap
+        wifiEAPPhase2Method = .none
+        wifiEAPAnonymousIdentity = ""
+        isSuppressingGeneration = wasSuppressing
+        if !wasSuppressing {
+            generateQRCode()
+        }
+    }
+
+    /// True when any Contact (vCard 3.0) form field differs from its empty default state.
+    var hasContactFormInput: Bool {
+        currentContactPayload.hasAnyContent || contactIncludeBirthday
+    }
+
+    /// Count of populated fields inside Contact's "More Phones & Address" section.
+    var contactMorePhonesAndAddressFilledCount: Int {
+        [
+            contactWorkPhone,
+            contactHomePhone,
+            contactDepartment,
+            contactStreet,
+            contactCity,
+            contactState,
+            contactPostalCode,
+            contactCountry
+        ].filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count
+    }
+
+    /// Count of populated fields inside Contact's "Personal, Social & Notes" section.
+    var contactPersonalSocialNotesFilledCount: Int {
+        let textCount = [
+            contactNickname,
+            contactLinkedIn,
+            contactGitHub,
+            contactNotes
+        ].filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count
+        return textCount + (contactIncludeBirthday ? 1 : 0)
+    }
+
+    /// Resets all Contact (vCard 3.0) fields back to their clean empty defaults in a single generation pass.
+    func clearContactFields() {
+        applyContactPayload(QRContactPayload())
+    }
+
+    /// Updates `contactCountry` from the interactive Country Picker and synchronizes
+    /// `contactState` so stale subdivisions from a previous country are automatically cleared.
+    func selectContactCountry(_ newCountry: String) {
+        let previousCountry = contactCountry
+        guard previousCountry != newCountry else { return }
+
+        let wasSuppressing = isSuppressingGeneration
+        isSuppressingGeneration = true
+
+        contactCountry = newCountry
+
+        let trimmedState = contactState.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedState.isEmpty {
+            let trimmedNewCountry = newCountry.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedNewCountry.isEmpty {
+                if AddressRegionCatalog.subdivisions(for: trimmedNewCountry) != nil {
+                    if let canonical = AddressRegionCatalog.canonicalSubdivision(
+                        matching: trimmedState,
+                        for: trimmedNewCountry
+                    ) {
+                        contactState = canonical
+                    } else {
+                        contactState = ""
+                    }
+                } else if !previousCountry.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    // Switched from a previously selected country to a country without a subdivision catalog.
+                    contactState = ""
+                }
+            }
+        }
+
+        isSuppressingGeneration = wasSuppressing
+        if !wasSuppressing {
+            generateQRCode()
         }
     }
 }

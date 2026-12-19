@@ -91,7 +91,7 @@ private struct QRRawPayloadPopoverView: View {
     }
 
     private var containerBorderColor: Color {
-        colorScheme == .light ? Color.black.opacity(0.20) : Color.white.opacity(0.18)
+        colorScheme == .light ? Color.black.opacity(0.24) : Color.white.opacity(0.18)
     }
 
     private var pillBackgroundColor: Color {

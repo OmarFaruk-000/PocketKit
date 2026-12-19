@@ -14,16 +14,15 @@ import UniformTypeIdentifiers
 
 extension QRCodeStudioView {
     /// Computes a balanced square QR preview dimension that scales smoothly from
-    /// 960x600 up to fullscreen without crowding the Studio Inspector below.
+    /// 960x600 up to wide/fullscreen windows without crowding the Studio Inspector
+    /// below or clipping as the right column expands.
     private func previewImageSize(
         availableWidth: CGFloat,
-        availableHeight: CGFloat,
-        isCompactHeight: Bool
+        availableHeight: CGFloat
     ) -> CGFloat {
-        let reservedVertical: CGFloat = isCompactHeight ? 408 : 442
-        let maxByHeight = max(136, availableHeight - reservedVertical)
-        let maxByWidth = max(136, min(availableWidth, rightCardMaxWidth) - 88)
-        return min(300, min(maxByHeight, maxByWidth))
+        let maxByHeight = max(154, availableHeight - 580)
+        let maxByWidth = max(154, availableWidth - 88)
+        return min(340, min(maxByHeight, maxByWidth))
     }
 
     // Live QR Preview Card: Import button, QR image, WCAG contrast badge, metadata pills, export actions, and drop target
@@ -31,12 +30,12 @@ extension QRCodeStudioView {
         columnWidth: CGFloat,
         availableHeight: CGFloat,
         isCompactHeight: Bool,
-        fixedImageSize: CGFloat?
+        fixedImageSize: CGFloat?,
+        fillsAvailableHeight: Bool
     ) -> some View {
         let imageSize = fixedImageSize ?? previewImageSize(
             availableWidth: columnWidth,
-            availableHeight: availableHeight,
-            isCompactHeight: isCompactHeight
+            availableHeight: availableHeight
         )
         let cardPadding: CGFloat = isCompactHeight ? 12 : 16
         let innerSpacing: CGFloat = isCompactHeight ? 10 : 12
@@ -50,9 +49,9 @@ extension QRCodeStudioView {
             cardPadding: cardPadding,
             innerSpacing: innerSpacing,
             isCompactHeight: isCompactHeight,
+            fillsAvailableHeight: fillsAvailableHeight,
             adaptiveCardBackground: adaptiveCardBackground,
             adaptiveBorderColor: adaptiveBorderColor,
-            rightCardMaxWidth: rightCardMaxWidth,
             onFeedback: showFeedback
         ) {
             if let qrImage = viewModel.qrImage {
@@ -62,15 +61,13 @@ extension QRCodeStudioView {
                 let fittedWidth: CGFloat = imageAspectRatio >= 1.0 ? imageSize : imageSize * imageAspectRatio
                 let fittedHeight: CGFloat = imageAspectRatio >= 1.0 ? imageSize / imageAspectRatio : imageSize
 
+                let qrPreviewCornerRadius: CGFloat = viewModel.isTransparentBackground ? 8 : 0
+
                 ZStack {
                     if viewModel.isTransparentBackground {
                         TransparencyCheckerboardView()
                             .frame(width: fittedWidth, height: fittedHeight)
-                            .clipShape(RoundedRectangle(cornerRadius: 8))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 8)
-                                    .strokeBorder(adaptiveBorderColor, lineWidth: 1)
-                            )
+                            .clipShape(RoundedRectangle(cornerRadius: qrPreviewCornerRadius))
                     }
 
                     let qrPreviewImage = Image(nsImage: qrImage)
@@ -78,7 +75,7 @@ extension QRCodeStudioView {
                         .resizable()
                         .aspectRatio(contentMode: .fit)
                         .frame(width: fittedWidth, height: fittedHeight)
-                        .clipShape(RoundedRectangle(cornerRadius: viewModel.isTransparentBackground ? 8 : 0))
+                        .clipShape(RoundedRectangle(cornerRadius: qrPreviewCornerRadius))
                         .accessibilityLabel("QR Code preview")
                         .accessibilityValue("QR Code generated with \(viewModel.selectedType.rawValue) type")
 
@@ -95,6 +92,13 @@ extension QRCodeStudioView {
                     } else {
                         qrPreviewImage
                     }
+
+                    // UI-only 1pt hairline border framing the QR preview container
+                    // (never baked into exported PNG, SVG, PDF, print, or clipboard images).
+                    RoundedRectangle(cornerRadius: qrPreviewCornerRadius)
+                        .strokeBorder(qrPreviewHairlineBorderColor, lineWidth: 1)
+                        .frame(width: fittedWidth, height: fittedHeight)
+                        .allowsHitTesting(false)
 
                     if viewModel.isGenerating {
                         ProgressView()
@@ -309,6 +313,7 @@ private struct QRActionBarView: View {
     let onFeedback: (String, Bool) -> Void
 
     @State private var showFormatGuide: Bool = false
+    @Environment(\.colorScheme) private var colorScheme
 
     private var hasValidQR: Bool {
         viewModel.qrImage != nil
@@ -411,7 +416,7 @@ private struct QRActionBarView: View {
             } label: {
                 Image(systemName: "info.circle")
                     .font(controlSize == .small ? .callout : .body)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(colorScheme == .light ? Color.primary.opacity(0.70) : Color.secondary)
                     .frame(width: 22, height: 22)
                     .contentShape(Rectangle())
             }
@@ -534,9 +539,9 @@ private struct QRPreviewDropCard<Content: View>: View {
     let cardPadding: CGFloat
     let innerSpacing: CGFloat
     let isCompactHeight: Bool
+    let fillsAvailableHeight: Bool
     let adaptiveCardBackground: Color
     let adaptiveBorderColor: Color
-    let rightCardMaxWidth: CGFloat
     let onFeedback: (String, Bool) -> Void
     @ViewBuilder let content: () -> Content
 
@@ -653,10 +658,21 @@ private struct QRPreviewDropCard<Content: View>: View {
             }
             .padding(.bottom, isCompactHeight ? -4 : -2)
 
-            content()
+            VStack(alignment: .center, spacing: innerSpacing) {
+                content()
+            }
+            .frame(
+                maxWidth: .infinity,
+                maxHeight: fillsAvailableHeight ? .infinity : nil,
+                alignment: .center
+            )
         }
         .padding(cardPadding)
-        .frame(maxWidth: .infinity)
+        .frame(
+            maxWidth: .infinity,
+            maxHeight: fillsAvailableHeight ? .infinity : nil,
+            alignment: .top
+        )
         .background(adaptiveCardBackground)
         .cornerRadius(12)
         .overlay(
@@ -704,9 +720,8 @@ private struct QRPreviewDropCard<Content: View>: View {
                 historyEntryPendingDeletion = nil
             }
         } message: { entry in
-            Text("\"\(entry.displayTitle)\" will be permanently removed from your QR history. This action cannot be undone.")
+            Text("\"\(QRHistoryPopoverView.truncatedAlertTitle(entry.displayTitle))\" will be permanently removed from your QR history. This action cannot be undone.")
         }
-        .frame(maxWidth: rightCardMaxWidth)
     }
 
     private var dropTargetOverlay: some View {
@@ -793,8 +808,19 @@ private struct QRPreviewHeaderIconButton: View {
     let action: () -> Void
 
     @State private var isHovered: Bool = false
+    @Environment(\.colorScheme) private var colorScheme
 
     private var iconForeground: Color {
+        if colorScheme == .light {
+            if !isEnabled {
+                return Color.primary.opacity(0.45)
+            }
+            if isActive {
+                return Color.accentColor
+            }
+            return Color.primary.opacity(isHovered ? 1.0 : 0.88)
+        }
+
         if !isEnabled {
             return Color.secondary.opacity(0.42)
         }
@@ -806,6 +832,13 @@ private struct QRPreviewHeaderIconButton: View {
 
     private var iconBackground: Color {
         guard isEnabled else { return Color.clear }
+        if colorScheme == .light {
+            if isActive {
+                return Color.accentColor.opacity(0.16)
+            }
+            return isHovered ? Color.black.opacity(0.09) : Color.clear
+        }
+
         if isActive {
             return Color.accentColor.opacity(0.14)
         }

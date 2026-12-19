@@ -215,9 +215,9 @@ final class QRCodeService {
 }
 
 extension QRCodeService {
-    /// Wi-Fi QR spec (ZXing): escape `\ ; , : "` in SSID/password.
+    /// Wi-Fi QR spec (ZXing): escape `\ ; , : "` in SSID/password/EAP identity fields.
     /// Order matters — backslash first.
-    static func escapeWifiString(_ string: String) -> String {
+    nonisolated static func escapeWifiString(_ string: String) -> String {
         string
             .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: ";", with: "\\;")
@@ -227,7 +227,7 @@ extension QRCodeService {
     }
 
     /// vCard 3.0 (RFC 2426 §4): escape backslash, semicolon, comma, line breaks.
-    static func escapeVCardString(_ string: String) -> String {
+    nonisolated static func escapeVCardString(_ string: String) -> String {
         string
             .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\r\n", with: "\\n")
@@ -239,28 +239,127 @@ extension QRCodeService {
 
     /// Safe UTF-8 byte budget per error-correction level. Keeps generated
     /// modules dense-but-scannable and gives a deterministic guardrail.
-    static func byteCapacity(for level: QRCorrectionLevel, hasLogo: Bool) -> Int {
+    nonisolated static func byteCapacity(for level: QRCorrectionLevel, hasLogo: Bool) -> Int {
         if hasLogo || level == .high { return 1250 }
         return 2200
+    }
+
+    /// Splits a single full-name string into `(firstName, lastName)`.
+    /// A single word becomes `firstName`; two or more words assign the last word
+    /// as `lastName` and preceding words as `firstName`.
+    nonisolated static func splitFullName(_ fullName: String) -> (firstName: String, lastName: String) {
+        let words = fullName.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        if words.isEmpty {
+            return ("", "")
+        } else if words.count == 1 {
+            return (words[0], "")
+        } else {
+            return (words.dropLast().joined(separator: " "), words.last ?? "")
+        }
     }
 
     /// RFC 2426 §3.1.1 `N` structured name: `N:Family;Given;Additional;Prefix;Suffix`.
     /// A single word is treated as given name (`N:;Word;;;`); two or more words
     /// split first name(s) as given and last word as family.
-    static func structuredNameLine(forFullName fullName: String) -> String {
-        let words = fullName.split(whereSeparator: { $0.isWhitespace }).map(String.init)
-        let family: String
-        let given: String
-        if words.count <= 1 {
-            family = ""
-            given = words.first ?? ""
-        } else {
-            family = words.last ?? ""
-            given = words.dropLast().joined(separator: " ")
-        }
-        let familyEscaped = escapeVCardString(family)
-        let givenEscaped = escapeVCardString(given)
+    nonisolated static func structuredNameLine(forFullName fullName: String) -> String {
+        let parts = splitFullName(fullName)
+        let familyEscaped = escapeVCardString(parts.lastName)
+        let givenEscaped = escapeVCardString(parts.firstName)
         return "N:\(familyEscaped);\(givenEscaped);;;"
+    }
+
+    /// Formats a `Date` as a Gregorian ISO-8601 `YYYY-MM-DD` string for vCard `BDAY`.
+    nonisolated static func formatVCardBirthday(_ date: Date) -> String {
+        let calendar = Calendar(identifier: .gregorian)
+        let components = calendar.dateComponents([.year, .month, .day], from: date)
+        let year = components.year ?? 2000
+        let month = components.month ?? 1
+        let day = components.day ?? 1
+        return String(format: "%04d-%02d-%02d", year, month, day)
+    }
+
+    /// Normalizes vCard `BDAY` values (`YYYY-MM-DD`, `YYYYMMDD`, or ISO-8601 prefix)
+    /// into a validated Gregorian `YYYY-MM-DD` string, or `""` when invalid.
+    nonisolated static func normalizeVCardBirthday(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+
+        let dateToken: String
+        if let tIndex = trimmed.firstIndex(where: { $0 == "T" || $0 == "t" || $0 == " " }) {
+            dateToken = String(trimmed[..<tIndex])
+        } else {
+            dateToken = trimmed
+        }
+
+        let year: Int
+        let month: Int
+        let day: Int
+
+        if dateToken.contains("-") {
+            let parts = dateToken.split(separator: "-", omittingEmptySubsequences: false)
+            guard parts.count == 3,
+                  parts[0].count == 4,
+                  let y = Int(parts[0]),
+                  let m = Int(parts[1]),
+                  let d = Int(parts[2]) else {
+                return ""
+            }
+            year = y
+            month = m
+            day = d
+        } else if dateToken.count == 8, dateToken.allSatisfy(\.isASCII), dateToken.allSatisfy(\.isNumber) {
+            let yStart = dateToken.startIndex
+            let mStart = dateToken.index(yStart, offsetBy: 4)
+            let dStart = dateToken.index(mStart, offsetBy: 2)
+            guard let y = Int(dateToken[yStart..<mStart]),
+                  let m = Int(dateToken[mStart..<dStart]),
+                  let d = Int(dateToken[dStart...]) else {
+                return ""
+            }
+            year = y
+            month = m
+            day = d
+        } else {
+            return ""
+        }
+
+        guard (1...9999).contains(year), (1...12).contains(month), (1...31).contains(day) else {
+            return ""
+        }
+        let calendar = Calendar(identifier: .gregorian)
+        var components = DateComponents()
+        components.year = year
+        components.month = month
+        components.day = day
+        components.hour = 12
+        guard let date = calendar.date(from: components) else {
+            return ""
+        }
+        let verified = calendar.dateComponents([.year, .month, .day], from: date)
+        guard verified.year == year, verified.month == month, verified.day == day else {
+            return ""
+        }
+        return String(format: "%04d-%02d-%02d", year, month, day)
+    }
+
+    /// Parses a Gregorian `YYYY-MM-DD` vCard `BDAY` string back into a local-noon `Date`.
+    nonisolated static func parseVCardBirthdayDate(_ raw: String) -> Date? {
+        let normalized = normalizeVCardBirthday(raw)
+        guard !normalized.isEmpty else { return nil }
+        let parts = normalized.split(separator: "-")
+        guard parts.count == 3,
+              let year = Int(parts[0]),
+              let month = Int(parts[1]),
+              let day = Int(parts[2]) else {
+            return nil
+        }
+        let calendar = Calendar(identifier: .gregorian)
+        var components = DateComponents()
+        components.year = year
+        components.month = month
+        components.day = day
+        components.hour = 12
+        return calendar.date(from: components)
     }
 }
 
@@ -451,6 +550,10 @@ extension QRCodeService {
         var password = ""
         var rawEncryption = ""
         var rawHidden = ""
+        var rawIdentity = ""
+        var rawEAPMethod = ""
+        var rawPhase2 = ""
+        var rawAnonymousIdentity = ""
 
         var index = body.startIndex
         while index < body.endIndex {
@@ -514,6 +617,14 @@ extension QRCodeService {
                 rawEncryption = value
             case "H":
                 rawHidden = value
+            case "I":
+                rawIdentity = value
+            case "E":
+                rawEAPMethod = value
+            case "PH2":
+                rawPhase2 = value
+            case "A":
+                rawAnonymousIdentity = value
             default:
                 break
             }
@@ -523,23 +634,15 @@ extension QRCodeService {
             return nil
         }
 
-        let normalizedType = rawEncryption
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .uppercased()
-        let encryption: String
-        switch normalizedType {
-        case "", "NOPASS", "NONE":
-            encryption = "None"
-        case "WEP":
-            encryption = "WEP"
-        case "WPA3", "SAE":
-            encryption = "WPA3"
-        default:
-            if normalizedType.hasPrefix("WPA") {
-                encryption = "WPA/WPA2"
-            } else {
-                encryption = password.isEmpty ? "None" : "WPA/WPA2"
-            }
+        let security: QRWiFiSecurityType
+        if rawEncryption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           !rawEAPMethod.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            security = .wpa2EAP
+        } else {
+            security = QRWiFiSecurityType.from(
+                rawOrWireValue: rawEncryption,
+                hasPassword: !password.isEmpty
+            )
         }
 
         let normalizedHidden = rawHidden
@@ -547,10 +650,27 @@ extension QRCodeService {
             .lowercased()
         let isHidden = normalizedHidden == "true" || normalizedHidden == "1"
 
+        if security == .wpa2EAP {
+            let eapMethod = QRWiFiEAPMethod.from(rawValue: rawEAPMethod) ?? .peap
+            let eapPhase2: QRWiFiPhase2Method = eapMethod.supportsPhase2
+                ? QRWiFiPhase2Method.from(rawValue: rawPhase2)
+                : .none
+            return .wifi(
+                ssid: ssid,
+                password: password,
+                encryption: security.rawValue,
+                isHidden: isHidden,
+                eapIdentity: rawIdentity,
+                eapMethod: eapMethod,
+                eapPhase2Method: eapPhase2,
+                eapAnonymousIdentity: rawAnonymousIdentity
+            )
+        }
+
         return .wifi(
             ssid: ssid,
-            password: encryption == "None" ? "" : password,
-            encryption: encryption,
+            password: security == .none ? "" : password,
+            encryption: security.rawValue,
             isHidden: isHidden
         )
     }
@@ -570,21 +690,46 @@ extension QRCodeService {
 
         var hasEndMarker = false
         var formattedName = ""
-        var structuredNameFallback = ""
+        var structuredFirstName = ""
+        var structuredLastName = ""
+        var hasStructuredName = false
+
         var organization = ""
+        var department = ""
         var title = ""
-        var phone = ""
+
+        var mobilePhone = ""
+        var workPhone = ""
+        var homePhone = ""
+
         var email = ""
         var website = ""
-        var address = ""
+
+        var hasAddress = false
+        var street = ""
+        var city = ""
+        var state = ""
+        var postalCode = ""
+        var country = ""
+
+        var nickname = ""
+        var birthday = ""
+        var linkedIn = ""
+        var gitHub = ""
+        var notes = ""
 
         for line in unfoldedLines {
             let trimmedLine = line.trimmingCharacters(in: .whitespaces)
             if trimmedLine.isEmpty { continue }
 
-            guard let (propertyName, rawValue) = splitVCardLine(trimmedLine) else {
+            guard let parsed = splitVCardLine(trimmedLine) else {
                 continue
             }
+
+            let propertyName = parsed.property
+            let typeTokens = parsed.typeTokens
+            let parameters = parsed.parameters
+            let rawValue = parsed.value
 
             if propertyName == "END",
                rawValue.trimmingCharacters(in: .whitespaces).caseInsensitiveCompare("VCARD") == .orderedSame {
@@ -597,8 +742,9 @@ extension QRCodeService {
                 if formattedName.isEmpty {
                     formattedName = unescapeVCardSingleLine(rawValue)
                 }
+
             case "N":
-                if structuredNameFallback.isEmpty {
+                if !hasStructuredName {
                     // RFC 2426: Family;Given;Additional;Prefix;Suffix
                     let parts = splitUnescapedSemicolons(rawValue).map { unescapeVCardSingleLine($0) }
                     let family = parts.count > 0 ? parts[0] : ""
@@ -606,28 +752,58 @@ extension QRCodeService {
                     let additional = parts.count > 2 ? parts[2] : ""
                     let prefix = parts.count > 3 ? parts[3] : ""
                     let suffix = parts.count > 4 ? parts[4] : ""
-                    let ordered = [prefix, given, additional, family, suffix].filter { !$0.isEmpty }
-                    structuredNameFallback = ordered.joined(separator: " ")
+
+                    let first = [prefix, given, additional].filter { !$0.isEmpty }.joined(separator: " ")
+                    let last = [family, suffix].filter { !$0.isEmpty }.joined(separator: " ")
+                    if !first.isEmpty || !last.isEmpty {
+                        structuredFirstName = first
+                        structuredLastName = last
+                        hasStructuredName = true
+                    }
                 }
+
             case "ORG":
-                if organization.isEmpty {
-                    let parts = splitUnescapedSemicolons(rawValue)
-                        .map { unescapeVCardSingleLine($0) }
-                        .filter { !$0.isEmpty }
-                    organization = parts.joined(separator: ", ")
+                if organization.isEmpty && department.isEmpty {
+                    let parts = splitUnescapedSemicolons(rawValue).map { unescapeVCardSingleLine($0) }
+                    if let firstOrg = parts.first {
+                        organization = firstOrg
+                    }
+                    if parts.count > 1 {
+                        department = parts.dropFirst()
+                            .filter { !$0.isEmpty }
+                            .joined(separator: ", ")
+                    }
                 }
+
             case "TITLE":
                 if title.isEmpty {
                     title = unescapeVCardSingleLine(rawValue)
                 }
+
             case "TEL":
-                if phone.isEmpty {
-                    var value = unescapeVCardSingleLine(rawValue)
-                    if value.count >= 4, value.prefix(4).caseInsensitiveCompare("tel:") == .orderedSame {
-                        value = String(value.dropFirst(4)).trimmingCharacters(in: .whitespaces)
-                    }
-                    phone = value
+                var value = unescapeVCardSingleLine(rawValue)
+                if value.count >= 4, value.prefix(4).caseInsensitiveCompare("tel:") == .orderedSame {
+                    value = String(value.dropFirst(4)).trimmingCharacters(in: .whitespaces)
                 }
+                guard !value.isEmpty else { continue }
+
+                if typeTokens.contains("CELL") || typeTokens.contains("MOBILE") || typeTokens.contains("IPHONE") {
+                    if mobilePhone.isEmpty { mobilePhone = value }
+                } else if typeTokens.contains("WORK") {
+                    if workPhone.isEmpty { workPhone = value }
+                } else if typeTokens.contains("HOME") {
+                    if homePhone.isEmpty { homePhone = value }
+                } else {
+                    // Legacy plain `TEL:` or untyped number cascades cleanly without losing data
+                    if mobilePhone.isEmpty {
+                        mobilePhone = value
+                    } else if workPhone.isEmpty {
+                        workPhone = value
+                    } else if homePhone.isEmpty {
+                        homePhone = value
+                    }
+                }
+
             case "EMAIL":
                 if email.isEmpty {
                     var value = unescapeVCardSingleLine(rawValue)
@@ -636,47 +812,133 @@ extension QRCodeService {
                     }
                     email = value
                 }
+
             case "URL":
                 if website.isEmpty {
                     website = unescapeVCardSingleLine(rawValue)
                 }
+
             case "ADR":
-                if address.isEmpty {
+                if !hasAddress {
                     // ADR: POBox;Extended;Street;Locality;Region;PostalCode;Country
                     let parts = splitUnescapedSemicolons(rawValue)
                         .map { unescapeVCardSingleLine($0, newlineReplacement: ", ") }
-                        .filter { !$0.isEmpty }
-                    address = parts.joined(separator: ", ")
+                    if parts.count == 1 {
+                        // Legacy flat single-field ADR without semicolons
+                        let flat = parts[0]
+                        if !flat.isEmpty {
+                            street = flat
+                            hasAddress = true
+                        }
+                    } else {
+                        let poBox = parts.count > 0 ? parts[0] : ""
+                        let extended = parts.count > 1 ? parts[1] : ""
+                        let streetPart = parts.count > 2 ? parts[2] : ""
+                        let parsedStreet = [poBox, extended, streetPart]
+                            .filter { !$0.isEmpty }
+                            .joined(separator: ", ")
+                        let parsedCity = parts.count > 3 ? parts[3] : ""
+                        let parsedState = parts.count > 4 ? parts[4] : ""
+                        let parsedPostal = parts.count > 5 ? parts[5] : ""
+                        let parsedCountry = parts.count > 6 ? parts[6] : ""
+
+                        if ![parsedStreet, parsedCity, parsedState, parsedPostal, parsedCountry]
+                            .allSatisfy(\.isEmpty) {
+                            street = parsedStreet
+                            city = parsedCity
+                            state = parsedState
+                            postalCode = parsedPostal
+                            country = parsedCountry
+                            hasAddress = true
+                        }
+                    }
                 }
+
+            case "NICKNAME":
+                if nickname.isEmpty {
+                    nickname = unescapeVCardSingleLine(rawValue)
+                }
+
+            case "BDAY":
+                if birthday.isEmpty {
+                    birthday = normalizeVCardBirthday(unescapeVCardSingleLine(rawValue))
+                }
+
+            case "X-SOCIALPROFILE":
+                var value = unescapeVCardSingleLine(rawValue)
+                if value.isEmpty, let xUser = parameters["X-USER"] {
+                    value = unescapeVCardSingleLine(xUser)
+                }
+                guard !value.isEmpty else { continue }
+                if typeTokens.contains("LINKEDIN"), linkedIn.isEmpty {
+                    linkedIn = value
+                } else if typeTokens.contains("GITHUB"), gitHub.isEmpty {
+                    gitHub = value
+                }
+
+            case "NOTE":
+                if notes.isEmpty {
+                    notes = unescapeVCardText(rawValue, newlineReplacement: "\n")
+                }
+
             default:
                 break
             }
         }
 
-        let resolvedName = formattedName.isEmpty ? structuredNameFallback : formattedName
-        let hasAnyField = [resolvedName, organization, title, phone, email, website, address]
-            .contains { !$0.isEmpty }
-        guard hasEndMarker || hasAnyField else {
+        let resolvedFirstName: String
+        let resolvedLastName: String
+        if hasStructuredName {
+            resolvedFirstName = structuredFirstName
+            resolvedLastName = structuredLastName
+        } else if !formattedName.isEmpty {
+            let split = splitFullName(formattedName)
+            resolvedFirstName = split.firstName
+            resolvedLastName = split.lastName
+        } else {
+            resolvedFirstName = ""
+            resolvedLastName = ""
+        }
+
+        let contact = QRContactPayload(
+            firstName: resolvedFirstName,
+            lastName: resolvedLastName,
+            organization: organization,
+            department: department,
+            title: title,
+            mobilePhone: mobilePhone,
+            workPhone: workPhone,
+            homePhone: homePhone,
+            email: email,
+            website: website,
+            street: street,
+            city: city,
+            state: state,
+            postalCode: postalCode,
+            country: country,
+            nickname: nickname,
+            birthday: birthday,
+            linkedIn: linkedIn,
+            gitHub: gitHub,
+            notes: notes
+        )
+
+        guard hasEndMarker || contact.hasAnyContent else {
             return nil
         }
-        guard hasAnyField else {
+        guard contact.hasAnyContent else {
             return nil
         }
 
-        return .contact(
-            name: resolvedName,
-            organization: organization,
-            title: title,
-            phone: phone,
-            email: email,
-            website: website,
-            address: address
-        )
+        return .contact(contact)
     }
 
     /// Splits a vCard content line into its normalized uppercase property name (with any
-    /// group prefix like `item1.` and parameter list like `;TYPE=CELL` stripped) and raw value.
-    private nonisolated static func splitVCardLine(_ line: String) -> (property: String, value: String)? {
+    /// group prefix like `item1.` stripped), parsed uppercase `TYPE` parameter tokens,
+    /// parameter dictionary, and raw value.
+    private nonisolated static func splitVCardLine(
+        _ line: String
+    ) -> (property: String, typeTokens: Set<String>, parameters: [String: String], value: String)? {
         var inQuotes = false
         var colonIndex: String.Index?
 
@@ -693,17 +955,82 @@ extension QRCodeService {
         }
 
         guard let foundColon = colonIndex else { return nil }
-        let header = line[..<foundColon]
+        let header = String(line[..<foundColon])
         let value = String(line[line.index(after: foundColon)...])
 
-        let namePart = header.split(separator: ";", maxSplits: 1, omittingEmptySubsequences: false).first ?? ""
-        let ungrouped = namePart.split(separator: ".").last ?? namePart
-        let property = String(ungrouped)
+        let headerSegments = splitUnquotedSemicolons(header)
+        guard let rawNamePart = headerSegments.first else { return nil }
+
+        let ungrouped = rawNamePart.split(separator: ".").last.map(String.init) ?? rawNamePart
+        let property = ungrouped
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .uppercased()
         guard !property.isEmpty else { return nil }
 
-        return (property, value)
+        var typeTokens: Set<String> = []
+        var parameters: [String: String] = [:]
+
+        for segment in headerSegments.dropFirst() {
+            let trimmedSegment = segment.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedSegment.isEmpty else { continue }
+
+            if let equalsIndex = trimmedSegment.firstIndex(of: "=") {
+                let paramName = String(trimmedSegment[..<equalsIndex])
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                    .uppercased()
+                var paramValue = String(trimmedSegment[trimmedSegment.index(after: equalsIndex)...])
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if paramValue.count >= 2, paramValue.hasPrefix("\""), paramValue.hasSuffix("\"") {
+                    paramValue = String(paramValue.dropFirst().dropLast())
+                }
+                guard !paramName.isEmpty else { continue }
+                parameters[paramName] = paramValue
+
+                if paramName == "TYPE" {
+                    for token in paramValue.split(separator: ",") {
+                        let cleaned = token
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                            .trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+                            .uppercased()
+                        if !cleaned.isEmpty {
+                            typeTokens.insert(cleaned)
+                        }
+                    }
+                }
+            } else {
+                // vCard 2.1 bare type tokens such as `TEL;CELL:` or `TEL;WORK:`
+                for token in trimmedSegment.split(separator: ",") {
+                    let cleaned = token
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                        .uppercased()
+                    if !cleaned.isEmpty {
+                        typeTokens.insert(cleaned)
+                    }
+                }
+            }
+        }
+
+        return (property, typeTokens, parameters, value)
+    }
+
+    private nonisolated static func splitUnquotedSemicolons(_ string: String) -> [String] {
+        var parts: [String] = []
+        var current = ""
+        var inQuotes = false
+
+        for ch in string {
+            if ch == "\"" {
+                inQuotes.toggle()
+                current.append(ch)
+            } else if ch == ";" && !inQuotes {
+                parts.append(current)
+                current = ""
+            } else {
+                current.append(ch)
+            }
+        }
+        parts.append(current)
+        return parts
     }
 
     private nonisolated static func splitUnescapedSemicolons(_ string: String) -> [String] {
@@ -734,9 +1061,9 @@ extension QRCodeService {
         return parts
     }
 
-    private nonisolated static func unescapeVCardSingleLine(
+    private nonisolated static func unescapeVCardText(
         _ string: String,
-        newlineReplacement: String = " "
+        newlineReplacement: String
     ) -> String {
         var result = ""
         var index = string.startIndex
@@ -764,5 +1091,12 @@ extension QRCodeService {
             index = string.index(after: index)
         }
         return result.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private nonisolated static func unescapeVCardSingleLine(
+        _ string: String,
+        newlineReplacement: String = " "
+    ) -> String {
+        unescapeVCardText(string, newlineReplacement: newlineReplacement)
     }
 }

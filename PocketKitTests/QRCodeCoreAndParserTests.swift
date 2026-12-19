@@ -162,10 +162,11 @@ final class QRCodeCoreAndParserTests: XCTestCase {
         let specialPassword = #"P@ss;পাসওয়ার্ড,1:2\"3\\4""#
         let encryptionTypes = QRType.wifi.encryptionOptions
 
-        XCTAssertEqual(encryptionTypes, ["WPA/WPA2", "WPA3", "WEP", "None"])
+        XCTAssertEqual(encryptionTypes, ["WPA/WPA2", "WPA3", "WPA2-Enterprise (EAP)", "WEP", "None"])
 
         for encryption in encryptionTypes {
             for isHidden in [false, true] {
+                vm.clearWiFiFields()
                 vm.wifiSSID = specialSSID
                 vm.wifiPassword = specialPassword
                 vm.wifiEncryption = encryption
@@ -175,9 +176,22 @@ final class QRCodeCoreAndParserTests: XCTestCase {
                 let productionPayload = vm.payload
                 XCTAssertEqual(vm.rawEncodedPayload, productionPayload)
 
-                if encryption == "None" {
+                switch encryption {
+                case "WPA/WPA2":
+                    XCTAssertTrue(productionPayload.hasPrefix("WIFI:T:WPA;"))
+                case "WPA3":
+                    XCTAssertTrue(productionPayload.hasPrefix("WIFI:T:SAE;"))
+                    XCTAssertTrue(productionPayload.contains("T:SAE;"))
+                    XCTAssertFalse(productionPayload.contains("T:WPA3;"))
+                case "WPA2-Enterprise (EAP)":
+                    XCTAssertTrue(productionPayload.hasPrefix("WIFI:T:WPA2-EAP;"))
+                case "WEP":
+                    XCTAssertTrue(productionPayload.hasPrefix("WIFI:T:WEP;"))
+                case "None":
                     XCTAssertTrue(productionPayload.hasPrefix("WIFI:T:nopass;"))
                     XCTAssertFalse(productionPayload.contains(";P:"))
+                default:
+                    XCTFail("Unexpected Wi-Fi encryption option: \(encryption)")
                 }
 
                 let parsed = QRCodeService.parseRawPayload(productionPayload)
@@ -196,6 +210,191 @@ final class QRCodeCoreAndParserTests: XCTestCase {
                 )
             }
         }
+
+        // Verify reverse-parser handles both standard `T:SAE` and legacy/third-party `T:WPA3`
+        let saeParsed = QRCodeService.parseRawPayload("WIFI:T:SAE;S:Studio5G;P:saeSecret;H:true;;")
+        XCTAssertEqual(
+            saeParsed,
+            .wifi(ssid: "Studio5G", password: "saeSecret", encryption: "WPA3", isHidden: true)
+        )
+
+        let legacyWPA3Parsed = QRCodeService.parseRawPayload("WIFI:T:WPA3;S:LegacyNet;P:legacySecret;H:false;;")
+        XCTAssertEqual(
+            legacyWPA3Parsed,
+            .wifi(ssid: "LegacyNet", password: "legacySecret", encryption: "WPA3", isHidden: false)
+        )
+    }
+
+    @MainActor
+    func testWiFiWPA3EncodesStandardSAEAndDecodesLegacyWPA3Tag() {
+        let (vm, tempRoot, suiteName) = makeIsolatedViewModel()
+        defer { cleanupIsolatedViewModel(tempRoot: tempRoot, suiteName: suiteName) }
+
+        vm.selectedType = .wifi
+        vm.wifiSSID = "Studio5G"
+        vm.wifiPassword = "saeSecret"
+        vm.wifiSecurityType = .wpa3
+        vm.wifiIsHidden = false
+
+        // Preserve existing Codable / UI rawValue while emitting standard `T:SAE;` on the wire
+        XCTAssertEqual(vm.wifiEncryption, QRWiFiSecurityType.wpa3.rawValue)
+        XCTAssertEqual(QRWiFiSecurityType.wpa3.wireToken, "SAE")
+
+        let productionPayload = vm.payload
+        XCTAssertEqual(productionPayload, "WIFI:T:SAE;S:Studio5G;P:saeSecret;H:false;;")
+        XCTAssertTrue(productionPayload.contains("T:SAE;"))
+        XCTAssertFalse(productionPayload.contains("T:WPA3;"))
+
+        // Round-trip production payload through reverse-parser back to `.wpa3`
+        let parsedProduction = QRCodeService.parseRawPayload(productionPayload)
+        XCTAssertEqual(
+            parsedProduction,
+            .wifi(
+                ssid: "Studio5G",
+                password: "saeSecret",
+                encryption: QRWiFiSecurityType.wpa3.rawValue,
+                isHidden: false
+            )
+        )
+        if case let .wifi(_, _, encryption, _, _, _, _, _) = parsedProduction {
+            XCTAssertEqual(QRWiFiSecurityType.from(rawOrWireValue: encryption), .wpa3)
+        } else {
+            XCTFail("Expected .wifi decoded payload for standard T:SAE; WPA3 QR")
+        }
+
+        // Backward-compatible decoding of third-party / legacy `WIFI:T:WPA3;...` payloads
+        let legacyThirdParty = "WIFI:T:WPA3;S:ThirdPartyWPA3;P:routerPass123;H:true;;"
+        let parsedLegacy = QRCodeService.parseRawPayload(legacyThirdParty)
+        XCTAssertEqual(
+            parsedLegacy,
+            .wifi(
+                ssid: "ThirdPartyWPA3",
+                password: "routerPass123",
+                encryption: QRWiFiSecurityType.wpa3.rawValue,
+                isHidden: true
+            )
+        )
+        if case let .wifi(_, _, encryption, _, _, _, _, _) = parsedLegacy {
+            XCTAssertEqual(QRWiFiSecurityType.from(rawOrWireValue: encryption), .wpa3)
+        } else {
+            XCTFail("Expected .wifi decoded payload for legacy third-party T:WPA3; QR")
+        }
+    }
+
+    // MARK: - 1B. Wi-Fi `WPA2-Enterprise (EAP)` Round-Trip & Strict Privacy Redaction
+
+    @MainActor
+    func testWiFiWPA2EnterpriseEAPRoundTripAndStrictHistoryPrivacyRedaction() throws {
+        let (vm, tempRoot, suiteName) = makeIsolatedViewModel()
+        defer { cleanupIsolatedViewModel(tempRoot: tempRoot, suiteName: suiteName) }
+
+        vm.selectedType = .wifi
+
+        let specialSSID = #"Corp;বাংলা,5G:Campus\"Net\\01""#
+        let secretEAPPassword = #"EAP$ecret;পাস,9:8\"7\\6""#
+        let specialIdentity = #"maruf;admin,dev:01\"dept\\corp@example.org"#
+        let specialAnonymousIdentity = #"anon;guest,id:2\"outer\\realm@example.org"#
+
+        for eapMethod in QRWiFiEAPMethod.allCases {
+            for phase2Method in QRWiFiPhase2Method.allCases {
+                for isHidden in [false, true] {
+                    vm.clearWiFiFields()
+                    vm.wifiSSID = specialSSID
+                    vm.wifiPassword = secretEAPPassword
+                    vm.wifiSecurityType = .wpa2EAP
+                    vm.wifiEAPIdentity = specialIdentity
+                    vm.wifiEAPMethod = eapMethod
+                    vm.wifiEAPPhase2Method = phase2Method
+                    vm.wifiEAPAnonymousIdentity = specialAnonymousIdentity
+                    vm.wifiIsHidden = isHidden
+
+                    XCTAssertTrue(vm.isPayloadValid)
+                    let productionPayload = vm.payload
+                    XCTAssertEqual(vm.rawEncodedPayload, productionPayload)
+                    XCTAssertTrue(productionPayload.hasPrefix("WIFI:T:WPA2-EAP;"))
+                    XCTAssertTrue(productionPayload.contains(";E:\(eapMethod.rawValue);"))
+
+                    let expectedPhase2: QRWiFiPhase2Method = eapMethod.supportsPhase2 ? phase2Method : .none
+                    if let expectedToken = expectedPhase2.wireToken {
+                        XCTAssertTrue(productionPayload.contains(";PH2:\(expectedToken);"))
+                    } else {
+                        XCTAssertFalse(productionPayload.contains(";PH2:"))
+                    }
+
+                    let parsed = QRCodeService.parseRawPayload(productionPayload)
+                    XCTAssertEqual(parsed.qrType, .wifi)
+                    XCTAssertEqual(
+                        parsed,
+                        .wifi(
+                            ssid: specialSSID,
+                            password: secretEAPPassword,
+                            encryption: QRWiFiSecurityType.wpa2EAP.rawValue,
+                            isHidden: isHidden,
+                            eapIdentity: specialIdentity,
+                            eapMethod: eapMethod,
+                            eapPhase2Method: expectedPhase2,
+                            eapAnonymousIdentity: specialAnonymousIdentity
+                        ),
+                        "Production WPA2-EAP round-trip failed for E=\(eapMethod.rawValue), PH2=\(phase2Method.rawValue), H=\(isHidden)"
+                    )
+                }
+            }
+        }
+
+        // Strict Privacy Guarantee: recording a WPA2-Enterprise (EAP) QR into History
+        // MUST NEVER serialize the EAP password to disk, and restoring MUST clear wifiPassword.
+        vm.clearWiFiFields()
+        vm.wifiSSID = "EnterpriseLab"
+        vm.wifiPassword = secretEAPPassword
+        vm.wifiSecurityType = .wpa2EAP
+        vm.wifiEAPIdentity = "engineer@corp.example"
+        vm.wifiEAPMethod = .peap
+        vm.wifiEAPPhase2Method = .mschapv2
+        vm.wifiEAPAnonymousIdentity = "anonymous@corp.example"
+        vm.wifiIsHidden = true
+
+        vm.recordCurrentQRInHistory(force: true)
+        XCTAssertEqual(vm.historyEntries.count, 1)
+
+        let saved = try XCTUnwrap(vm.historyEntries.first)
+        XCTAssertTrue(saved.isWiFiPasswordRedacted)
+        XCTAssertEqual(saved.displayTitle, "EnterpriseLab")
+        XCTAssertTrue(saved.displaySubtitle.contains("WPA2-Enterprise (EAP)"))
+        XCTAssertTrue(saved.displaySubtitle.contains("Password not stored"))
+
+        let rawHistoryJSON = try String(contentsOf: vm.historyStore.historyFileURL, encoding: .utf8)
+        XCTAssertTrue(rawHistoryJSON.contains("EnterpriseLab"))
+        XCTAssertTrue(rawHistoryJSON.contains("engineer@corp.example"))
+        XCTAssertTrue(rawHistoryJSON.contains("MSCHAPV2"))
+        XCTAssertFalse(
+            rawHistoryJSON.contains(secretEAPPassword),
+            "WPA2-Enterprise EAP password must NEVER be written to history.json"
+        )
+        XCTAssertFalse(
+            rawHistoryJSON.localizedCaseInsensitiveContains("\"password\""),
+            "history.json must never contain a password key"
+        )
+
+        // Mutate to a different network with a sensitive password, then restore the EAP entry
+        vm.wifiSSID = "OtherWiFi"
+        vm.wifiPassword = "OtherSecretPassword!"
+        vm.wifiSecurityType = .wpa
+        vm.wifiIsHidden = false
+
+        vm.restoreHistoryEntry(saved)
+        XCTAssertEqual(vm.selectedType, .wifi)
+        XCTAssertEqual(vm.wifiSSID, "EnterpriseLab")
+        XCTAssertEqual(vm.wifiSecurityType, .wpa2EAP)
+        XCTAssertEqual(vm.wifiEAPIdentity, "engineer@corp.example")
+        XCTAssertEqual(vm.wifiEAPMethod, .peap)
+        XCTAssertEqual(vm.wifiEAPPhase2Method, .mschapv2)
+        XCTAssertEqual(vm.wifiEAPAnonymousIdentity, "anonymous@corp.example")
+        XCTAssertTrue(vm.wifiIsHidden)
+        XCTAssertEqual(
+            vm.wifiPassword,
+            "",
+            "Restoring an EAP Wi-Fi history entry must always clear wifiPassword"
+        )
     }
 
     // MARK: - 2. vCard Production Encoder → Reverse-Parser Round-Trip (`vm.payload` → `parseRawPayload`)
@@ -227,18 +426,22 @@ final class QRCodeCoreAndParserTests: XCTestCase {
         let singleLineProductionPayload = vm.payload
         XCTAssertEqual(vm.rawEncodedPayload, singleLineProductionPayload)
 
+        let expectedSplit = QRCodeService.splitFullName(fullName)
         let parsedSingleLine = QRCodeService.parseRawPayload(singleLineProductionPayload)
         XCTAssertEqual(parsedSingleLine.qrType, .vcard)
         XCTAssertEqual(
             parsedSingleLine,
             .contact(
-                name: fullName,
-                organization: organization,
-                title: title,
-                phone: phone,
-                email: email,
-                website: website,
-                address: singleLineAddress
+                QRContactPayload(
+                    firstName: expectedSplit.firstName,
+                    lastName: expectedSplit.lastName,
+                    organization: organization,
+                    title: title,
+                    mobilePhone: phone,
+                    email: email,
+                    website: website,
+                    street: singleLineAddress
+                )
             )
         )
 
@@ -250,16 +453,371 @@ final class QRCodeCoreAndParserTests: XCTestCase {
         XCTAssertEqual(
             parsedMultiline,
             .contact(
-                name: fullName,
-                organization: organization,
-                title: title,
-                phone: phone,
-                email: email,
-                website: website,
-                // PocketKit's single-line ADR unescaper normalizes `\n` to `, `
-                address: "House 12; Road 4, পদ্মা আবাসিক, রাজশাহী 6000"
+                QRContactPayload(
+                    firstName: expectedSplit.firstName,
+                    lastName: expectedSplit.lastName,
+                    organization: organization,
+                    title: title,
+                    mobilePhone: phone,
+                    email: email,
+                    website: website,
+                    // PocketKit's single-line ADR unescaper normalizes `\n` to `, `
+                    street: "House 12; Road 4, পদ্মা আবাসিক, রাজশাহী 6000"
+                )
             )
         )
+    }
+
+    // MARK: - 2B. Expanded `vCard 3.0` Production Encoder → Reverse-Parser Round-Trip & History Persistence
+
+    @MainActor
+    func testExpandedVCard30RoundTripHistoryPersistenceAndLegacyJSONCompat() throws {
+        let (vm, tempRoot, suiteName) = makeIsolatedViewModel()
+        defer { cleanupIsolatedViewModel(tempRoot: tempRoot, suiteName: suiteName) }
+
+        vm.selectedType = .vcard
+
+        let birthdayDate = try XCTUnwrap(QRCodeService.parseVCardBirthdayDate("1995-08-14"))
+        let expectedContact = QRContactPayload(
+            firstName: "মারুফ; Jr.",
+            lastName: "রহমান, Sr.",
+            organization: "PocketKit; Labs, ঢাকা",
+            department: "Core; Platform, macOS",
+            title: "Staff Engineer; Swift — প্রধান",
+            mobilePhone: "+880-1711-000123",
+            workPhone: "+880-2-9999888;ext=42",
+            homePhone: "+880-1811-555444",
+            email: "maruf@pocketkit.example",
+            website: "https://pocketkit.example/বাংলা?a=1;b=2",
+            street: "রোড ৭; ব্লক বি, পদ্মা আবাসিক",
+            city: "রাজশাহী",
+            state: "রাজশাহী বিভাগ",
+            postalCode: "6000",
+            country: "Bangladesh",
+            nickname: "Maruf; Dev",
+            birthday: "1995-08-14",
+            linkedIn: "https://linkedin.com/in/maruf-dev",
+            gitHub: "https://github.com/maruf-dev",
+            notes: "Line 1: macOS; Swift, vCard 3.0\nLine 2: C:\\Users\\PocketKit\nলাইন ৩: বাংলা নোট"
+        )
+
+        vm.contactFirstName = expectedContact.firstName
+        vm.contactLastName = expectedContact.lastName
+        vm.contactOrganization = expectedContact.organization
+        vm.contactDepartment = expectedContact.department
+        vm.contactTitle = expectedContact.title
+        vm.contactPhone = expectedContact.mobilePhone
+        vm.contactWorkPhone = expectedContact.workPhone
+        vm.contactHomePhone = expectedContact.homePhone
+        vm.contactEmail = expectedContact.email
+        vm.contactWebsite = expectedContact.website
+        vm.contactStreet = expectedContact.street
+        vm.contactCity = expectedContact.city
+        vm.contactState = expectedContact.state
+        vm.contactPostalCode = expectedContact.postalCode
+        vm.contactCountry = expectedContact.country
+        vm.contactNickname = expectedContact.nickname
+        vm.contactIncludeBirthday = true
+        vm.contactBirthday = birthdayDate
+        vm.contactLinkedIn = expectedContact.linkedIn
+        vm.contactGitHub = expectedContact.gitHub
+        vm.contactNotes = expectedContact.notes
+
+        XCTAssertTrue(vm.isPayloadValid)
+        let productionPayload = vm.payload
+        XCTAssertEqual(vm.rawEncodedPayload, productionPayload)
+
+        let lines = productionPayload.components(separatedBy: "\r\n")
+        XCTAssertEqual(lines.first, "BEGIN:VCARD")
+        XCTAssertEqual(lines.last, "END:VCARD")
+        XCTAssertTrue(lines.contains("VERSION:3.0"))
+        XCTAssertTrue(lines.contains(#"N:রহমান\, Sr.;মারুফ\; Jr.;;;"#))
+        XCTAssertTrue(lines.contains(#"FN:মারুফ\; Jr. রহমান\, Sr."#))
+        XCTAssertTrue(lines.contains(#"ORG:PocketKit\; Labs\, ঢাকা;Core\; Platform\, macOS"#))
+        XCTAssertTrue(lines.contains("TEL;TYPE=CELL:+880-1711-000123"))
+        XCTAssertTrue(lines.contains(#"TEL;TYPE=WORK:+880-2-9999888\;ext=42"#))
+        XCTAssertTrue(lines.contains("TEL;TYPE=HOME:+880-1811-555444"))
+        XCTAssertTrue(lines.contains("EMAIL;TYPE=INTERNET:maruf@pocketkit.example"))
+        XCTAssertTrue(lines.contains(#"ADR;TYPE=WORK:;;রোড ৭\; ব্লক বি\, পদ্মা আবাসিক;রাজশাহী;রাজশাহী বিভাগ;6000;Bangladesh"#))
+        XCTAssertTrue(lines.contains(#"NICKNAME:Maruf\; Dev"#))
+        XCTAssertTrue(lines.contains("BDAY:1995-08-14"))
+        XCTAssertTrue(lines.contains("X-SOCIALPROFILE;type=linkedin:https://linkedin.com/in/maruf-dev"))
+        XCTAssertTrue(lines.contains("X-SOCIALPROFILE;type=github:https://github.com/maruf-dev"))
+        XCTAssertTrue(lines.contains(#"NOTE:Line 1: macOS\; Swift\, vCard 3.0\nLine 2: C:\\Users\\PocketKit\nলাইন ৩: বাংলা নোট"#))
+
+        // Full production encoder → reverse-parser round-trip
+        let parsed = QRCodeService.parseRawPayload(productionPayload)
+        XCTAssertEqual(parsed.qrType, .vcard)
+        XCTAssertEqual(parsed, .contact(expectedContact))
+
+        // Verify birthday is omitted cleanly when contactIncludeBirthday is false
+        vm.contactIncludeBirthday = false
+        XCTAssertFalse(vm.payload.contains("BDAY:"))
+        vm.contactIncludeBirthday = true
+
+        // Verify History save → disk reload → clear → restore preserves every expanded field
+        vm.recordCurrentQRInHistory(force: true)
+        let reloadedStore = QRHistoryStore(baseDirectoryURL: vm.historyStore.baseDirectoryURL)
+        let reloadedEntries = reloadedStore.loadEntries()
+        let reloadedEntry = try XCTUnwrap(reloadedEntries.first)
+        XCTAssertEqual(reloadedEntry.payload, .contact(expectedContact))
+
+        vm.clearContactFields()
+        XCTAssertFalse(vm.hasContactFormInput)
+        vm.restoreHistoryEntry(reloadedEntry)
+        XCTAssertEqual(vm.currentContactPayload, expectedContact)
+        XCTAssertTrue(vm.contactIncludeBirthday)
+        XCTAssertEqual(QRCodeService.formatVCardBirthday(vm.contactBirthday), "1995-08-14")
+
+        // Verify legacy History JSON on disk (pre-expansion schema) decodes with zero data loss
+        let legacyHistoryJSON = Data(
+            #"""
+            [{
+              "schemaVersion": 1,
+              "payload": {
+                "kind": "contact",
+                "name": "Ada Lovelace",
+                "organization": "Analytical Engine Labs",
+                "title": "Lead Mathematician",
+                "phone": "+44-20-7946-0199",
+                "email": "ada@example.com",
+                "website": "https://example.com/ada",
+                "address": "12 St James's Square, London"
+              }
+            }]
+            """#.utf8
+        )
+        let decodedLegacy = try JSONDecoder().decode([QRHistoryEntry].self, from: legacyHistoryJSON)
+        let legacyEntry = try XCTUnwrap(decodedLegacy.first)
+        XCTAssertEqual(
+            legacyEntry.payload,
+            .contact(
+                QRContactPayload(
+                    firstName: "Ada",
+                    lastName: "Lovelace",
+                    organization: "Analytical Engine Labs",
+                    title: "Lead Mathematician",
+                    mobilePhone: "+44-20-7946-0199",
+                    email: "ada@example.com",
+                    website: "https://example.com/ada",
+                    street: "12 St James's Square, London"
+                )
+            )
+        )
+    }
+
+    // MARK: - 2C. Legacy vCard Backward-Compatibility Reverse-Parsing
+
+    func testLegacyVCardBackwardCompatibilityParsing() {
+        // Legacy vCard with `FN` only (no `N`), plain untyped `TEL:`, plain `EMAIL:`, and flat single-field `ADR`
+        let legacyMultiWordVCard = """
+        BEGIN:VCARD
+        VERSION:3.0
+        FN:Ada Lovelace
+        ORG:Analytical Engine Labs
+        TEL:+1-555-0199
+        EMAIL:ada@example.com
+        ADR:;;221B Baker St\\, London;;;;
+        END:VCARD
+        """
+
+        let parsedMultiWord = QRCodeService.parseRawPayload(legacyMultiWordVCard)
+        XCTAssertEqual(parsedMultiWord.qrType, .vcard)
+        XCTAssertEqual(
+            parsedMultiWord,
+            .contact(
+                QRContactPayload(
+                    firstName: "Ada",
+                    lastName: "Lovelace",
+                    organization: "Analytical Engine Labs",
+                    mobilePhone: "+1-555-0199",
+                    email: "ada@example.com",
+                    street: "221B Baker St, London"
+                )
+            )
+        )
+
+        // Legacy vCard with single-word `FN` without `N` and ultra-flat `ADR:` without semicolons
+        let legacyFlatVCard = """
+        BEGIN:VCARD
+        VERSION:3.0
+        FN:Cher
+        TEL:555-0100
+        ADR:1 Infinite Loop\\, Cupertino
+        END:VCARD
+        """
+
+        let parsedFlat = QRCodeService.parseRawPayload(legacyFlatVCard)
+        XCTAssertEqual(parsedFlat.qrType, .vcard)
+        XCTAssertEqual(
+            parsedFlat,
+            .contact(
+                QRContactPayload(
+                    firstName: "Cher",
+                    lastName: "",
+                    mobilePhone: "555-0100",
+                    street: "1 Infinite Loop, Cupertino"
+                )
+            )
+        )
+    }
+
+    // MARK: - 2D. Single History Delete Alert Title Truncation & Text-Only Country Picker
+
+    func testSingleHistoryDeleteAlertTitleTruncationHelper() {
+        // Short string left untouched
+        XCTAssertEqual(
+            QRHistoryPopoverView.truncatedAlertTitle("https://apple.com"),
+            "https://apple.com"
+        )
+
+        // Exact 50-character string left untouched without ellipsis
+        let exactFifty = String(repeating: "a", count: 50)
+        XCTAssertEqual(QRHistoryPopoverView.truncatedAlertTitle(exactFifty), exactFifty)
+        XCTAssertFalse(QRHistoryPopoverView.truncatedAlertTitle(exactFifty).hasSuffix("…"))
+
+        // Multi-line, tabbed, and repeated whitespace collapses cleanly into single spaces
+        let messyShort = "  PocketKit\n\t   Studio \r\n  QR  "
+        XCTAssertEqual(
+            QRHistoryPopoverView.truncatedAlertTitle(messyShort),
+            "PocketKit Studio QR"
+        )
+
+        // Long multi-line string collapses whitespace and clamps cleanly to <= 50 chars + "…"
+        let longMultiline = "Line 1: PocketKit\n\tLine 2: Offline macOS QR Studio\r\nLine 3: Extra trailing payload notes that exceed fifty characters"
+        let truncated = QRHistoryPopoverView.truncatedAlertTitle(longMultiline)
+        XCTAssertFalse(truncated.contains("\n"))
+        XCTAssertFalse(truncated.contains("\t"))
+        XCTAssertTrue(truncated.hasSuffix("…"))
+        XCTAssertLessThanOrEqual(truncated.count, 51)
+        XCTAssertEqual(truncated, "Line 1: PocketKit Line 2: Offline macOS QR Studio…")
+
+        // Long Bengali Unicode string (> 50 grapheme clusters; each "বাংলা " is 3 clusters)
+        // clamps cleanly on grapheme cluster boundaries without trailing space before "…"
+        let longBengali = String(repeating: "বাংলা ", count: 25)
+        let truncatedBengali = QRHistoryPopoverView.truncatedAlertTitle(longBengali)
+        XCTAssertTrue(truncatedBengali.hasSuffix("…"))
+        XCTAssertFalse(truncatedBengali.hasSuffix(" …"))
+        XCTAssertLessThanOrEqual(truncatedBengali.count, 51)
+    }
+
+    func testCountryPickerListIsTextOnlySortedDeduplicatedAndZeroFlags() {
+        let countries = CountryPickerView.allCountryNames
+        XCTAssertGreaterThan(countries.count, 180)
+        XCTAssertTrue(countries.contains("Bangladesh"))
+        XCTAssertTrue(countries.contains("Canada"))
+        XCTAssertTrue(countries.contains("United States"))
+
+        // Deduplicated and alphabetically sorted
+        XCTAssertEqual(Set(countries).count, countries.count)
+        let sorted = countries.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+        XCTAssertEqual(countries, sorted)
+
+        // Strictly ZERO regional indicator flag emojis or pictographic emoji scalars
+        for name in countries {
+            for scalar in name.unicodeScalars {
+                XCTAssertFalse(
+                    (0x1F1E6...0x1F1FF).contains(scalar.value),
+                    "Country picker must NEVER contain flag emojis: \(name)"
+                )
+                XCTAssertFalse(
+                    scalar.properties.isEmojiPresentation,
+                    "Country picker must be plain text only (found emoji in \(name))"
+                )
+            }
+        }
+
+        // Case-insensitive search filtering
+        XCTAssertEqual(CountryPickerView.filteredCountryNames(matching: "bangla"), ["Bangladesh"])
+        XCTAssertEqual(CountryPickerView.filteredCountryNames(matching: "   "), countries)
+    }
+
+    // MARK: - 2E. Country-Aware Postal Code Labels, Offline Subdivisions & Country Sync
+
+    func testAddressRegionCatalogPostalCodeLabels() {
+        XCTAssertEqual(AddressRegionCatalog.postalCodeLabel(for: "United States"), "ZIP Code")
+        XCTAssertEqual(AddressRegionCatalog.postalCodeLabel(for: "US"), "ZIP Code")
+        XCTAssertEqual(AddressRegionCatalog.postalCodeLabel(for: "Puerto Rico"), "ZIP Code")
+        XCTAssertEqual(AddressRegionCatalog.postalCodeLabel(for: "Philippines"), "ZIP Code")
+
+        XCTAssertEqual(AddressRegionCatalog.postalCodeLabel(for: "United Kingdom"), "Postcode")
+        XCTAssertEqual(AddressRegionCatalog.postalCodeLabel(for: "GB"), "Postcode")
+        XCTAssertEqual(AddressRegionCatalog.postalCodeLabel(for: "Australia"), "Postcode")
+        XCTAssertEqual(AddressRegionCatalog.postalCodeLabel(for: "New Zealand"), "Postcode")
+        XCTAssertEqual(AddressRegionCatalog.postalCodeLabel(for: "Singapore"), "Postcode")
+
+        XCTAssertEqual(AddressRegionCatalog.postalCodeLabel(for: "India"), "PIN Code")
+        XCTAssertEqual(AddressRegionCatalog.postalCodeLabel(for: "Ireland"), "Eircode")
+        XCTAssertEqual(AddressRegionCatalog.postalCodeLabel(for: "Brazil"), "CEP")
+
+        XCTAssertEqual(AddressRegionCatalog.postalCodeLabel(for: "Bangladesh"), "Postal Code")
+        XCTAssertEqual(AddressRegionCatalog.postalCodeLabel(for: "Canada"), "Postal Code")
+        XCTAssertEqual(AddressRegionCatalog.postalCodeLabel(for: "Germany"), "Postal Code")
+        XCTAssertEqual(AddressRegionCatalog.postalCodeLabel(for: "France"), "Postal Code")
+        XCTAssertEqual(AddressRegionCatalog.postalCodeLabel(for: ""), "Postal Code")
+        XCTAssertEqual(AddressRegionCatalog.postalCodeLabel(for: "Unmapped Territory"), "Postal Code")
+    }
+
+    @MainActor
+    func testAddressRegionCatalogSubdivisionsTextOnlyAndCountrySync() throws {
+        // Bangladesh: 8 Divisions including Rajshahi & Dhaka
+        XCTAssertEqual(AddressRegionCatalog.subdivisionLabel(for: "Bangladesh"), "Division")
+        let bdDivisions = try XCTUnwrap(AddressRegionCatalog.subdivisions(for: "Bangladesh"))
+        XCTAssertEqual(bdDivisions.count, 8)
+        XCTAssertTrue(bdDivisions.contains("Rajshahi"))
+        XCTAssertTrue(bdDivisions.contains("Dhaka"))
+
+        // United States: 50 states + DC including California
+        XCTAssertEqual(AddressRegionCatalog.subdivisionLabel(for: "United States"), "State")
+        let usStates = try XCTUnwrap(AddressRegionCatalog.subdivisions(for: "United States"))
+        XCTAssertGreaterThanOrEqual(usStates.count, 50)
+        XCTAssertTrue(usStates.contains("California"))
+
+        // Canada: 13 Provinces & Territories including Alberta & Quebec
+        XCTAssertEqual(AddressRegionCatalog.subdivisionLabel(for: "Canada"), "Province")
+        let caProvinces = try XCTUnwrap(AddressRegionCatalog.subdivisions(for: "Canada"))
+        XCTAssertEqual(caProvinces.count, 13)
+        XCTAssertTrue(caProvinces.contains("Alberta"))
+        XCTAssertTrue(caProvinces.contains("Quebec"))
+
+        // Unmapped / city-state entries gracefully return nil / empty
+        XCTAssertNil(AddressRegionCatalog.subdivisions(for: "Singapore"))
+        XCTAssertNil(AddressRegionCatalog.subdivisions(for: "Monaco"))
+        XCTAssertNil(AddressRegionCatalog.subdivisions(for: ""))
+        XCTAssertNil(AddressRegionCatalog.subdivisions(for: "Atlantis"))
+        XCTAssertTrue(AddressRegionCatalog.filteredSubdivisions(for: "Singapore", matching: "a").isEmpty)
+
+        // Strictly text-only (ZERO flags or pictographic emojis)
+        for subdivision in bdDivisions + usStates + caProvinces {
+            for scalar in subdivision.unicodeScalars {
+                XCTAssertFalse(
+                    (0x1F1E6...0x1F1FF).contains(scalar.value),
+                    "Subdivision picker must NEVER contain flag emojis: \(subdivision)"
+                )
+                XCTAssertFalse(
+                    scalar.properties.isEmojiPresentation,
+                    "Subdivision picker must be plain text only (found emoji in \(subdivision))"
+                )
+            }
+        }
+
+        // Country synchronization clears stale state/region values when switching countries
+        let (vm, tempRoot, suiteName) = makeIsolatedViewModel()
+        defer { cleanupIsolatedViewModel(tempRoot: tempRoot, suiteName: suiteName) }
+
+        vm.selectContactCountry("United States")
+        vm.contactState = "California"
+        XCTAssertEqual(vm.contactCountry, "United States")
+        XCTAssertEqual(vm.contactState, "California")
+
+        vm.selectContactCountry("Bangladesh")
+        XCTAssertEqual(vm.contactCountry, "Bangladesh")
+        XCTAssertEqual(vm.contactState, "", "Switching country must clear non-matching subdivision")
+
+        vm.contactState = "Rajshahi"
+        vm.selectContactCountry("Singapore")
+        XCTAssertEqual(vm.contactCountry, "Singapore")
+        XCTAssertEqual(vm.contactState, "", "Switching to a city-state must clear stale subdivision")
     }
 
     // MARK: - 3. URL / Text Round-Trip & Malformed `WIFI:` Prefix Guard (`parseRawPayload`)
