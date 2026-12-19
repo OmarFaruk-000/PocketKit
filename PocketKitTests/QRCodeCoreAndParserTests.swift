@@ -14,20 +14,36 @@ final class QRCodeCoreAndParserTests: XCTestCase {
 
     // MARK: - Helpers
 
-    /// Builds a standard ZXing-formatted Wi-Fi QR payload matching PocketKit's encoder.
-    private func makeWifiPayload(
-        ssid: String,
-        password: String,
-        encryption: String,
-        isHidden: Bool
-    ) -> String {
-        let escapedSSID = QRCodeService.escapeWifiString(ssid)
-        if encryption == "None" {
-            return "WIFI:T:nopass;S:\(escapedSSID);H:\(isHidden ? "true" : "false");;"
-        }
-        let wireEncryption = encryption == "WPA/WPA2" ? "WPA" : encryption
-        let escapedPassword = QRCodeService.escapeWifiString(password)
-        return "WIFI:T:\(wireEncryption);S:\(escapedSSID);P:\(escapedPassword);H:\(isHidden ? "true" : "false");;"
+    /// Creates a `QRCodeViewModel` backed by ephemeral temp directories and an isolated
+    /// `UserDefaults` suite so unit tests never touch production disk stores or spawn
+    /// unnecessary background render tasks while exercising `vm.payload`.
+    @MainActor
+    private func makeIsolatedViewModel() -> (viewModel: QRCodeViewModel, tempRoot: URL, suiteName: String) {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PocketKitTests-\(UUID().uuidString)", isDirectory: true)
+        let suiteName = "PocketKitTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName) ?? .standard
+
+        let viewModel = QRCodeViewModel(
+            presetStore: QRStylePresetStore(
+                baseDirectoryURL: tempRoot.appendingPathComponent("QRPresets", isDirectory: true)
+            ),
+            historyStore: QRHistoryStore(
+                baseDirectoryURL: tempRoot.appendingPathComponent("QRHistory", isDirectory: true)
+            ),
+            userDefaults: defaults
+        )
+        viewModel.isSuppressingGeneration = true
+        viewModel.generationCounter &+= 1
+        viewModel.verificationTask?.cancel()
+        viewModel.verificationTask = nil
+
+        return (viewModel, tempRoot, suiteName)
+    }
+
+    private func cleanupIsolatedViewModel(tempRoot: URL, suiteName: String) {
+        UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName)
+        try? FileManager.default.removeItem(at: tempRoot)
     }
 
     /// Creates a real solid-color opaque `CGImage` and matching `NSImage` containing no QR code.
@@ -133,23 +149,38 @@ final class QRCodeCoreAndParserTests: XCTestCase {
         return NSImage(cgImage: cgImage, size: NSSize(width: size, height: size))
     }
 
-    // MARK: - 1. Wi-Fi Round-Trip (`parseRawPayload`)
+    // MARK: - 1. Wi-Fi Production Encoder → Reverse-Parser Round-Trip (`vm.payload` → `parseRawPayload`)
 
+    @MainActor
     func testWiFiRoundTripWithSpecialCharactersEncryptionsAndHiddenFlag() {
-        let specialSSID = #"Office;Net,5G:Lab\"Core\"#
-        let specialPassword = #"P@ss;word,1:2\"3\\4""#
-        let encryptionTypes = ["WPA/WPA2", "WPA3", "WEP", "None"]
+        let (vm, tempRoot, suiteName) = makeIsolatedViewModel()
+        defer { cleanupIsolatedViewModel(tempRoot: tempRoot, suiteName: suiteName) }
+
+        vm.selectedType = .wifi
+
+        let specialSSID = #"Office;বাংলা,5G:রাজশাহী\"Lab\\Core""#
+        let specialPassword = #"P@ss;পাসওয়ার্ড,1:2\"3\\4""#
+        let encryptionTypes = QRType.wifi.encryptionOptions
+
+        XCTAssertEqual(encryptionTypes, ["WPA/WPA2", "WPA3", "WEP", "None"])
 
         for encryption in encryptionTypes {
             for isHidden in [false, true] {
-                let rawPayload = makeWifiPayload(
-                    ssid: specialSSID,
-                    password: specialPassword,
-                    encryption: encryption,
-                    isHidden: isHidden
-                )
+                vm.wifiSSID = specialSSID
+                vm.wifiPassword = specialPassword
+                vm.wifiEncryption = encryption
+                vm.wifiIsHidden = isHidden
 
-                let parsed = QRCodeService.parseRawPayload(rawPayload)
+                XCTAssertTrue(vm.isPayloadValid)
+                let productionPayload = vm.payload
+                XCTAssertEqual(vm.rawEncodedPayload, productionPayload)
+
+                if encryption == "None" {
+                    XCTAssertTrue(productionPayload.hasPrefix("WIFI:T:nopass;"))
+                    XCTAssertFalse(productionPayload.contains(";P:"))
+                }
+
+                let parsed = QRCodeService.parseRawPayload(productionPayload)
                 let expectedPassword = encryption == "None" ? "" : specialPassword
 
                 XCTAssertEqual(parsed.qrType, .wifi)
@@ -161,42 +192,63 @@ final class QRCodeCoreAndParserTests: XCTestCase {
                         encryption: encryption,
                         isHidden: isHidden
                     ),
-                    "Wi-Fi round-trip failed for encryption=\(encryption), isHidden=\(isHidden)"
+                    "Production Wi-Fi vm.payload round-trip failed for encryption=\(encryption), isHidden=\(isHidden)"
                 )
             }
         }
     }
 
-    // MARK: - 2. vCard Round-Trip (`parseRawPayload`)
+    // MARK: - 2. vCard Production Encoder → Reverse-Parser Round-Trip (`vm.payload` → `parseRawPayload`)
 
+    @MainActor
     func testVCardRoundTripWithSpecialCharactersAndBengaliUnicode() {
+        let (vm, tempRoot, suiteName) = makeIsolatedViewModel()
+        defer { cleanupIsolatedViewModel(tempRoot: tempRoot, suiteName: suiteName) }
+
+        vm.selectedType = .vcard
+
         let fullName = "বাংলা নাম; Jr., Sr."
         let organization = "PocketKit; Labs, ঢাকা"
-        let title = "Staff Engineer; macOS, Swift"
-        let phone = "+880-1711-000123"
+        let title = "Staff Engineer; macOS, Swift — প্রধান"
+        let phone = "+880-1711-000123;ext=42,0"
         let email = "contact@pocketkit.example"
-        let website = "https://pocketkit.example/বাংলা"
-        let multilineAddress = "House 12; Road 4, পদ্মা আবাসিক\nরাজশাহী 6000"
+        let website = "https://pocketkit.example/বাংলা?tag=a;b,c"
+        let singleLineAddress = "রোড ৭; সেক্টর ৩, পদ্মা আবাসিক, রাজশাহী 6000"
 
-        let vcardLines = [
-            "BEGIN:VCARD",
-            "VERSION:3.0",
-            QRCodeService.structuredNameLine(forFullName: fullName),
-            "FN:\(QRCodeService.escapeVCardString(fullName))",
-            "ORG:\(QRCodeService.escapeVCardString(organization))",
-            "TITLE:\(QRCodeService.escapeVCardString(title))",
-            "TEL:\(QRCodeService.escapeVCardString(phone))",
-            "EMAIL:\(QRCodeService.escapeVCardString(email))",
-            "URL:\(QRCodeService.escapeVCardString(website))",
-            "ADR:;;\(QRCodeService.escapeVCardString(multilineAddress));;;;",
-            "END:VCARD"
-        ]
-        let rawVCard = vcardLines.joined(separator: "\r\n")
+        vm.contactName = fullName
+        vm.contactOrganization = organization
+        vm.contactTitle = title
+        vm.contactPhone = phone
+        vm.contactEmail = email
+        vm.contactWebsite = website
+        vm.contactAddress = singleLineAddress
 
-        let parsed = QRCodeService.parseRawPayload(rawVCard)
-        XCTAssertEqual(parsed.qrType, .vcard)
+        XCTAssertTrue(vm.isPayloadValid)
+        let singleLineProductionPayload = vm.payload
+        XCTAssertEqual(vm.rawEncodedPayload, singleLineProductionPayload)
+
+        let parsedSingleLine = QRCodeService.parseRawPayload(singleLineProductionPayload)
+        XCTAssertEqual(parsedSingleLine.qrType, .vcard)
         XCTAssertEqual(
-            parsed,
+            parsedSingleLine,
+            .contact(
+                name: fullName,
+                organization: organization,
+                title: title,
+                phone: phone,
+                email: email,
+                website: website,
+                address: singleLineAddress
+            )
+        )
+
+        // Verify multiline address entered on QRCodeViewModel normalizes line breaks cleanly through vm.payload
+        vm.contactAddress = "House 12; Road 4, পদ্মা আবাসিক\nরাজশাহী 6000"
+        let multilineProductionPayload = vm.payload
+        let parsedMultiline = QRCodeService.parseRawPayload(multilineProductionPayload)
+        XCTAssertEqual(parsedMultiline.qrType, .vcard)
+        XCTAssertEqual(
+            parsedMultiline,
             .contact(
                 name: fullName,
                 organization: organization,
@@ -206,30 +258,6 @@ final class QRCodeCoreAndParserTests: XCTestCase {
                 website: website,
                 // PocketKit's single-line ADR unescaper normalizes `\n` to `, `
                 address: "House 12; Road 4, পদ্মা আবাসিক, রাজশাহী 6000"
-            )
-        )
-
-        // Single-line Bengali + punctuation address round-trips 1:1 verbatim
-        let singleLineAddress = "রোড ৭; সেক্টর ৩, রাজশাহী"
-        let singleLineVCard = [
-            "BEGIN:VCARD",
-            "VERSION:3.0",
-            QRCodeService.structuredNameLine(forFullName: "বাংলা নাম"),
-            "FN:\(QRCodeService.escapeVCardString("বাংলা নাম"))",
-            "ADR:;;\(QRCodeService.escapeVCardString(singleLineAddress));;;;",
-            "END:VCARD"
-        ].joined(separator: "\r\n")
-
-        XCTAssertEqual(
-            QRCodeService.parseRawPayload(singleLineVCard),
-            .contact(
-                name: "বাংলা নাম",
-                organization: "",
-                title: "",
-                phone: "",
-                email: "",
-                website: "",
-                address: singleLineAddress
             )
         )
     }
@@ -336,7 +364,236 @@ final class QRCodeCoreAndParserTests: XCTestCase {
         XCTAssertTrue(verification.isVerified)
     }
 
-    // MARK: - 7. `verifyQRCode` (QR with Center Logo)
+    // MARK: - 7. `verifyQRCode` (Transparent Background + Dark Foreground)
+
+    @MainActor
+    func testVerifyQRCodeTransparentBackgroundDarkForeground() throws {
+        let payload = "https://pocketkit.app/verify/transparent-dark-fg"
+        let style = QRStyleOptions(isTransparentBackground: true)
+
+        // Pure black foreground on transparent background
+        let blackGenerated = QRCodeService.shared.generate(
+            payload: payload,
+            correctionLevel: .medium,
+            foregroundColor: .black,
+            backgroundColor: .white,
+            dimension: 512,
+            margin: 2,
+            style: style
+        )
+
+        let blackImage = try XCTUnwrap(blackGenerated.image)
+        let blackCGImage = try XCTUnwrap(QRCodeService.extractCGImageForDecoding(from: blackImage))
+
+        let blackVerification = QRCodeService.verifyQRCode(
+            cgImage: blackCGImage,
+            expectedPayload: payload,
+            isTransparentBackground: true,
+            isDarkForeground: true
+        )
+
+        XCTAssertTrue(blackVerification.isDecodable)
+        XCTAssertEqual(blackVerification.decodedPayload, payload)
+        XCTAssertTrue(blackVerification.matchesExpectedPayload)
+        XCTAssertTrue(blackVerification.isVerified)
+
+        // Compositing pure black modules onto a dark test backdrop produces an unreadable solid black image,
+        // proving the white-backing transparent compositing branch is actively exercised above.
+        let wrongBackdropVerification = QRCodeService.verifyQRCode(
+            cgImage: blackCGImage,
+            expectedPayload: payload,
+            isTransparentBackground: true,
+            isDarkForeground: false
+        )
+        XCTAssertFalse(wrongBackdropVerification.isVerified)
+
+        // Deep navy dark foreground on transparent background
+        let deepNavy = Color(red: 0.1, green: 0.2, blue: 0.4)
+        let navyGenerated = QRCodeService.shared.generate(
+            payload: payload,
+            correctionLevel: .medium,
+            foregroundColor: deepNavy,
+            backgroundColor: .white,
+            dimension: 512,
+            margin: 2,
+            style: style
+        )
+
+        let navyImage = try XCTUnwrap(navyGenerated.image)
+        let navyCGImage = try XCTUnwrap(QRCodeService.extractCGImageForDecoding(from: navyImage))
+
+        let navyVerification = QRCodeService.verifyQRCode(
+            cgImage: navyCGImage,
+            expectedPayload: payload,
+            isTransparentBackground: true,
+            isDarkForeground: true
+        )
+
+        XCTAssertTrue(navyVerification.isDecodable)
+        XCTAssertEqual(navyVerification.decodedPayload, payload)
+        XCTAssertTrue(navyVerification.matchesExpectedPayload)
+        XCTAssertTrue(navyVerification.isVerified)
+    }
+
+    // MARK: - 8. `verifyQRCode` (Transparent Background + Light Foreground)
+
+    @MainActor
+    func testVerifyQRCodeTransparentBackgroundLightForeground() throws {
+        let payload = "https://pocketkit.app/verify/transparent-light-fg"
+        let style = QRStyleOptions(isTransparentBackground: true)
+
+        let generated = QRCodeService.shared.generate(
+            payload: payload,
+            correctionLevel: .medium,
+            foregroundColor: .white,
+            backgroundColor: .black,
+            dimension: 512,
+            margin: 2,
+            style: style
+        )
+
+        let nsImage = try XCTUnwrap(generated.image)
+        let cgImage = try XCTUnwrap(QRCodeService.extractCGImageForDecoding(from: nsImage))
+
+        // Exercises the light-foreground transparent compositing branch (dark backing compositing)
+        let verification = QRCodeService.verifyQRCode(
+            cgImage: cgImage,
+            expectedPayload: payload,
+            isTransparentBackground: true,
+            isDarkForeground: false
+        )
+
+        XCTAssertTrue(verification.isDecodable)
+        XCTAssertEqual(verification.decodedPayload, payload)
+        XCTAssertTrue(verification.matchesExpectedPayload)
+        XCTAssertTrue(verification.isVerified)
+
+        // Compositing pure white modules onto a white test backdrop produces an unreadable solid white image,
+        // proving the dark-backing transparent compositing branch is actively exercised above.
+        let wrongBackdropVerification = QRCodeService.verifyQRCode(
+            cgImage: cgImage,
+            expectedPayload: payload,
+            isTransparentBackground: true,
+            isDarkForeground: true
+        )
+        XCTAssertFalse(wrongBackdropVerification.isVerified)
+    }
+
+    // MARK: - 9. `verifyQRCode` (Deep Ocean Preset & Colored Gradient + Dot Modules)
+
+    @MainActor
+    func testVerifyQRCodeDeepOceanPresetWithSolidAndGradientForeground() throws {
+        let payload = "https://pocketkit.app/verify/deep-ocean-preset"
+        let deepOcean = try XCTUnwrap(
+            QRPreset.presets.first { $0.name == "Deep Ocean" },
+            "Expected built-in Deep Ocean preset in QRPreset.presets"
+        )
+
+        // Exact built-in Deep Ocean preset colors with default sharp/square module & eye geometry
+        let solidStyle = QRStyleOptions(
+            moduleStyle: .sharp,
+            finderEyeStyle: .square,
+            isTransparentBackground: false,
+            useGradient: false
+        )
+
+        let solidGenerated = QRCodeService.shared.generate(
+            payload: payload,
+            correctionLevel: .medium,
+            foregroundColor: deepOcean.foreground,
+            backgroundColor: deepOcean.background,
+            dimension: 512,
+            margin: 2,
+            style: solidStyle
+        )
+
+        let solidImage = try XCTUnwrap(solidGenerated.image)
+        let solidCGImage = try XCTUnwrap(QRCodeService.extractCGImageForDecoding(from: solidImage))
+        let solidVerification = QRCodeService.verifyQRCode(
+            cgImage: solidCGImage,
+            expectedPayload: payload
+        )
+
+        XCTAssertTrue(solidVerification.isDecodable)
+        XCTAssertEqual(solidVerification.decodedPayload, payload)
+        XCTAssertTrue(solidVerification.matchesExpectedPayload)
+        XCTAssertTrue(solidVerification.isVerified)
+
+        // Deep Ocean preset combined with PocketKit's colored foreground gradient
+        let gradientStyle = QRStyleOptions(
+            moduleStyle: .sharp,
+            finderEyeStyle: .square,
+            isTransparentBackground: false,
+            useGradient: true,
+            gradientEndColor: QRStyleOptions.defaultGradientEndColor,
+            gradientDirection: .diagonal
+        )
+
+        let gradientGenerated = QRCodeService.shared.generate(
+            payload: payload,
+            correctionLevel: .medium,
+            foregroundColor: deepOcean.foreground,
+            backgroundColor: deepOcean.background,
+            dimension: 512,
+            margin: 2,
+            style: gradientStyle
+        )
+
+        let gradientImage = try XCTUnwrap(gradientGenerated.image)
+        let gradientCGImage = try XCTUnwrap(QRCodeService.extractCGImageForDecoding(from: gradientImage))
+        let gradientVerification = QRCodeService.verifyQRCode(
+            cgImage: gradientCGImage,
+            expectedPayload: payload
+        )
+
+        XCTAssertTrue(gradientVerification.isDecodable)
+        XCTAssertEqual(gradientVerification.decodedPayload, payload)
+        XCTAssertTrue(gradientVerification.matchesExpectedPayload)
+        XCTAssertTrue(gradientVerification.isVerified)
+    }
+
+    @MainActor
+    func testVerifyQRCodeColoredGradientWithDotModules() throws {
+        let payload = "https://pocketkit.app/verify/colored-gradient-dots"
+        let deepOcean = try XCTUnwrap(
+            QRPreset.presets.first { $0.name == "Deep Ocean" },
+            "Expected built-in Deep Ocean preset in QRPreset.presets"
+        )
+
+        let dotGradientStyle = QRStyleOptions(
+            moduleStyle: .dots,
+            finderEyeStyle: .square,
+            isTransparentBackground: false,
+            useGradient: true,
+            gradientEndColor: QRStyleOptions.defaultGradientEndColor,
+            gradientDirection: .diagonal
+        )
+
+        let generated = QRCodeService.shared.generate(
+            payload: payload,
+            correctionLevel: .medium,
+            foregroundColor: deepOcean.foreground,
+            backgroundColor: deepOcean.background,
+            dimension: 640,
+            margin: 2,
+            style: dotGradientStyle
+        )
+
+        let nsImage = try XCTUnwrap(generated.image)
+        let cgImage = try XCTUnwrap(QRCodeService.extractCGImageForDecoding(from: nsImage))
+
+        let verification = QRCodeService.verifyQRCode(
+            cgImage: cgImage,
+            expectedPayload: payload
+        )
+
+        XCTAssertTrue(verification.isDecodable)
+        XCTAssertEqual(verification.decodedPayload, payload)
+        XCTAssertTrue(verification.matchesExpectedPayload)
+        XCTAssertTrue(verification.isVerified)
+    }
+
+    // MARK: - 10. `verifyQRCode` (QR with Center Logo)
 
     @MainActor
     func testVerifyQRCodeWithCenterLogoRemainsScannable() throws {
@@ -409,7 +666,7 @@ final class QRCodeCoreAndParserTests: XCTestCase {
         XCTAssertTrue(quartileVerification.isVerified)
     }
 
-    // MARK: - 8. `verifyQRCode` (Mismatched `expectedPayload`)
+    // MARK: - 11. `verifyQRCode` (Mismatched `expectedPayload`)
 
     @MainActor
     func testVerifyQRCodeMismatchedExpectedPayload() throws {
@@ -439,7 +696,7 @@ final class QRCodeCoreAndParserTests: XCTestCase {
         XCTAssertFalse(verification.isVerified)
     }
 
-    // MARK: - 9. `escapeXMLString` Special Characters
+    // MARK: - 12. `escapeXMLString` Special Characters
 
     func testEscapeXMLStringSpecialCharactersAndUnicode() throws {
         let allFive = #"<>&"'"#
@@ -476,7 +733,7 @@ final class QRCodeCoreAndParserTests: XCTestCase {
         XCTAssertEqual(QRCodeService.escapeXMLString("&lt;"), "&amp;lt;")
     }
 
-    // MARK: - 10. SVG Caption XML Validity (`XMLParser`)
+    // MARK: - 13. SVG Caption XML Validity (`XMLParser`)
 
     @MainActor
     func testSVGCaptionProducesValidXMLWithSpecialCharactersAndBengali() throws {
