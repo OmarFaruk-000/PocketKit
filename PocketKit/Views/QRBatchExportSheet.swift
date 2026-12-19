@@ -10,7 +10,42 @@ import AppKit
 /// PNG, SVG, and calibrated sRGB / CMYK / Grayscale Vector PDF formats.
 struct QRBatchExportSheet: View {
     @Bindable var viewModel: QRCodeViewModel
+    private let preferredHostSize: CGSize?
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.qrStudioHostSize) private var environmentHostSize
+    @State private var capturedWindowSize: CGSize?
+
+    init(viewModel: QRCodeViewModel, hostSize: CGSize? = nil) {
+        self.viewModel = viewModel
+        self.preferredHostSize = hostSize
+        self._capturedWindowSize = State(initialValue: Self.currentHostWindowSize())
+    }
+
+    /// Computes explicit sheet dimensions from the studio window/container size so
+    /// macOS `.sheet` opens genuinely spacious on normal/wide windows while scaling
+    /// down cleanly at the minimum 960×600 window size.
+    static func resolvedSheetSize(for hostSize: CGSize?) -> CGSize {
+        guard let hostSize, hostSize.width > 0, hostSize.height > 0 else {
+            return CGSize(width: 780, height: 620)
+        }
+        let sheetWidth = max(620, min(860, (hostSize.width - 140).rounded(.down)))
+        let sheetHeight = max(500, min(700, (hostSize.height - 90).rounded(.down)))
+        return CGSize(width: sheetWidth, height: sheetHeight)
+    }
+
+    private static func currentHostWindowSize() -> CGSize? {
+        let hostWindow = NSApp.keyWindow?.sheetParent ?? NSApp.mainWindow ?? NSApp.keyWindow
+        guard let size = hostWindow?.contentView?.bounds.size,
+              size.width > 0, size.height > 0 else {
+            return nil
+        }
+        return size
+    }
+
+    private var sheetSize: CGSize {
+        let hostSize = preferredHostSize ?? environmentHostSize ?? capturedWindowSize
+        return Self.resolvedSheetSize(for: hostSize)
+    }
 
     private var parseResult: QRBatchParseResult {
         viewModel.batchParseResult
@@ -107,7 +142,7 @@ struct QRBatchExportSheet: View {
                 .padding(.horizontal, 20)
                 .padding(.vertical, 14)
         }
-        .frame(minWidth: 600, idealWidth: 640, minHeight: 520, idealHeight: 580)
+        .frame(width: sheetSize.width, height: sheetSize.height)
         .background(Color(nsColor: .windowBackgroundColor))
         .interactiveDismissDisabled(viewModel.isBatchExporting)
     }
@@ -217,7 +252,7 @@ struct QRBatchExportSheet: View {
                     .allowsHitTesting(false)
             }
         }
-        .frame(minHeight: 145, maxHeight: .infinity)
+        .frame(minHeight: 110, maxHeight: .infinity)
         .background(Color(nsColor: .textBackgroundColor))
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(

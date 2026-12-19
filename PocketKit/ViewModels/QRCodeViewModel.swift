@@ -721,4 +721,26 @@ final class QRCodeViewModel {
             contactWebsite = "https://example.com"
         }
     }
+
+    /// True when any Wi-Fi form field differs from its empty default state.
+    var hasWiFiFormInput: Bool {
+        !wifiSSID.isEmpty
+            || !wifiPassword.isEmpty
+            || wifiEncryption != "WPA/WPA2"
+            || wifiIsHidden
+    }
+
+    /// Resets all Wi-Fi fields back to their clean empty defaults in a single generation pass.
+    func clearWiFiFields() {
+        let wasSuppressing = isSuppressingGeneration
+        isSuppressingGeneration = true
+        wifiSSID = ""
+        wifiPassword = ""
+        wifiEncryption = "WPA/WPA2"
+        wifiIsHidden = false
+        isSuppressingGeneration = wasSuppressing
+        if !wasSuppressing {
+            generateQRCode()
+        }
+    }
 }

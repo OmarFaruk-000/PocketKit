@@ -37,9 +37,16 @@ struct ContentView: View {
     @State private var columnVisibility: NavigationSplitViewVisibility = .detailOnly
     @State private var activeDevTool: DeveloperTool = .json
 
-    // Disclosure state is session-only (@State, default collapsed): every
-    // fresh launch shows only the 3 top-level rows. Manual toggles during
-    // the session are preserved; ⌘Q + reopen starts clean.
+    // Shared QR Code Studio view model so sidebar template selection and
+    // programmatic mode changes (Import decode, History restore) stay in
+    // bi-directional sync without recreating or resetting Studio state.
+    @State private var qrViewModel = QRCodeViewModel()
+
+    // Disclosure state is session-only (@State): QR Code Studio starts expanded
+    // so its templates are immediately discoverable when the sidebar opens;
+    // Developer Tools starts collapsed. Manual toggles during the session are
+    // preserved; ⌘Q + reopen starts clean.
+    @State private var isQRStudioExpanded: Bool = true
     @State private var isDevToolsExpanded: Bool = false
     @State private var isJSONExpanded: Bool = false
     @State private var isBase64Expanded: Bool = false
@@ -92,10 +99,7 @@ struct ContentView: View {
                         .padding(.top, 16)
                         .padding(.bottom, 4)
 
-                    SidebarRowView(tool: .qrCode, isSelected: selectedTool == .qrCode) {
-                        selectedTool = .qrCode
-                    }
-                    .padding(.horizontal, 6)
+                    qrStudioSection
 
                     SidebarRowView(tool: .unitConverter, isSelected: selectedTool == .unitConverter) {
                         selectedTool = .unitConverter
@@ -108,6 +112,49 @@ struct ContentView: View {
         }
         .frame(maxHeight: .infinity, alignment: .top)
         .ignoresSafeArea(.all, edges: .top)
+    }
+
+    @ViewBuilder
+    private var qrStudioSection: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            QRStudioTopLevelRow(
+                isExpanded: isQRStudioExpanded,
+                isSelected: selectedTool == .qrCode && !isQRStudioExpanded,
+                onChevron: {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        isQRStudioExpanded.toggle()
+                    }
+                },
+                onActivate: {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        if selectedTool == .qrCode {
+                            isQRStudioExpanded.toggle()
+                        } else {
+                            selectedTool = .qrCode
+                        }
+                    }
+                }
+            )
+
+            if isQRStudioExpanded {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(QRType.sidebarTemplates) { template in
+                        QRTemplateRowView(
+                            template: template,
+                            isSelected: selectedTool == .qrCode && qrViewModel.selectedType == template
+                        ) {
+                            qrViewModel.selectedType = template
+                            if selectedTool != .qrCode {
+                                withAnimation(.easeInOut(duration: 0.2)) {
+                                    selectedTool = .qrCode
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 6)
     }
 
     @ViewBuilder
@@ -281,14 +328,95 @@ struct ContentView: View {
     @ViewBuilder
     private func selectedToolView(_ tool: ToolSection) -> some View {
         switch tool {
-        case .qrCode: QRCodeStudioView()
+        case .qrCode: QRCodeStudioView(viewModel: qrViewModel)
         case .unitConverter: UnitConverterView()
         case .textTools: TextToolView()
         }
     }
 }
 
-// Sidebar Row Views (unchanged from previous working state, just adding activeDevTool state management for highlighting)
+// Sidebar Row Views
+
+struct QRStudioTopLevelRow: View {
+    let isExpanded: Bool
+    let isSelected: Bool
+    let onChevron: () -> Void
+    let onActivate: () -> Void
+    @State private var isHovered = false
+    @State private var isChevronHovered = false
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Button(action: onChevron) {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundColor(isSelected ? .white.opacity(0.85) : .secondary)
+                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(isChevronHovered ? Color.primary.opacity(0.08) : Color.clear)
+                    )
+            }
+            .buttonStyle(.plain)
+            .onHover { isChevronHovered = $0 }
+            .accessibilityLabel(isExpanded ? "Collapse QR Code Studio" : "Expand QR Code Studio")
+
+            Button(action: onActivate) {
+                HStack(spacing: 10) {
+                    Image(systemName: ToolSection.qrCode.icon)
+                        .font(.system(size: 14))
+                    Text(ToolSection.qrCode.rawValue)
+                        .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                    Spacer()
+                }
+                .contentShape(Rectangle())
+            }.buttonStyle(.plain)
+        }
+        .padding(.horizontal, 2)
+        .padding(.vertical, 4)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(isSelected ? Color.accentColor : (isHovered ? Color.primary.opacity(0.08) : Color.clear)))
+        .foregroundColor(isSelected ? .white : .primary)
+        .onHover { isHovered = $0 }
+    }
+}
+
+struct QRTemplateRowView: View {
+    let template: QRType
+    let isSelected: Bool
+    let onSelect: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: onSelect) {
+            HStack(spacing: 8) {
+                Image(systemName: template.sidebarIcon)
+                    .font(.system(size: 13))
+                    .frame(width: 18, alignment: .center)
+                Text(template.displayTitle)
+                    .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                Spacer()
+            }
+            .contentShape(Rectangle())
+            .padding(.leading, 28)
+            .padding(.trailing, 8)
+            .padding(.vertical, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(isSelected ? Color.accentColor : (isHovered ? Color.primary.opacity(0.08) : Color.clear))
+            )
+        }
+        .buttonStyle(.plain)
+        .foregroundColor(isSelected ? .white : .primary)
+        .onHover { isHovered = $0 }
+        .animation(.easeInOut(duration: 0.16), value: isSelected)
+        .accessibilityLabel("\(template.displayTitle) QR template")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
 
 struct DevToolsTopLevelRow: View {
     let isExpanded: Bool

@@ -73,8 +73,19 @@ extension FocusedValues {
     }
 }
 
+private struct QRStudioHostSizeKey: EnvironmentKey {
+    static let defaultValue: CGSize? = nil
+}
+
+extension EnvironmentValues {
+    var qrStudioHostSize: CGSize? {
+        get { self[QRStudioHostSizeKey.self] }
+        set { self[QRStudioHostSizeKey.self] = newValue }
+    }
+}
+
 struct QRCodeStudioView: View {
-    @State var viewModel = QRCodeViewModel()
+    @Bindable var viewModel: QRCodeViewModel
     @State private var commandTarget = QRStudioCommandTarget()
     @State private var exportSize: CGFloat = 1024
     @State private var selectedInspectorTab: InspectorTab = .style
@@ -94,21 +105,27 @@ struct QRCodeStudioView: View {
         var id: String { rawValue }
     }
 
-    let rightCardMaxWidth: CGFloat = 580
-
     var body: some View {
         GeometryReader { geometry in
-            // Keep the two-column Studio Workspace side-by-side down to 680pt
-            // (so 960x600 with the sidebar expanded stays two-column).
-            if geometry.size.width < 680 {
-                compactLayout(size: geometry.size)
-            } else {
-                wideLayout(size: geometry.size)
+            let measuredSize: CGSize? = (geometry.size.width > 0 && geometry.size.height > 0)
+                ? geometry.size
+                : nil
+
+            Group {
+                // Keep the two-column Studio Workspace side-by-side down to 680pt
+                // (so 960x600 with the sidebar expanded stays two-column).
+                if geometry.size.width < 680 {
+                    compactLayout(size: geometry.size)
+                } else {
+                    wideLayout(size: geometry.size)
+                }
             }
+            .environment(\.qrStudioHostSize, measuredSize)
         }
         .frame(minWidth: 680, minHeight: 540)
         .focusedSceneValue(\.qrStudioCommandTarget, commandTarget)
         .onAppear {
+            exportSize = viewModel.outputDimension
             commandTarget.viewModel = viewModel
             viewModel.attachUndoManager(undoManager)
         }
@@ -125,44 +142,60 @@ struct QRCodeStudioView: View {
 
     // MARK: - Responsive Geometry Helpers
 
-    /// Left column targets ~44–46% of detail width while ensuring the mode switcher
-    /// and Sample button never crowd at 960x600 with the sidebar expanded.
-    private func leftColumnWidth(for totalWidth: CGFloat) -> CGFloat {
-        min(max(totalWidth * 0.455, 336), 640)
+    /// Computes responsive left/right column widths targeting a 55% / 45% split
+    /// across the inner usable width while clamping the right column to a safe
+    /// non-truncating minimum width and preserving comfortable width for the
+    /// left form workspace at 960×600 with the sidebar expanded.
+    private func wideColumnWidths(
+        for totalWidth: CGFloat,
+        horizontalPadding: CGFloat,
+        columnSpacing: CGFloat
+    ) -> (left: CGFloat, right: CGFloat) {
+        let usableWidth = max(0, totalWidth - horizontalPadding * 2 - columnSpacing)
+        let minLeftWidth: CGFloat = 310
+        let minRightWidth: CGFloat = 406
+        let maxRightWidth = max(0, usableWidth - minLeftWidth)
+        let rightWidth = min(max(usableWidth * 0.45, minRightWidth), maxRightWidth).rounded(.down)
+        let leftWidth = max(0, usableWidth - rightWidth)
+        return (left: leftWidth, right: rightWidth)
     }
 
     // MARK: - Wide Layout (2-Column Studio Workspace)
 
     private func wideLayout(size: CGSize) -> some View {
-        let leftWidth = leftColumnWidth(for: size.width)
-        let rightWidth = max(340, size.width - leftWidth - 1)
         let isCompactHeight = size.height < 680
+        let isCompactSpacing = size.width < 840 || isCompactHeight
+        let outerPadding: CGFloat = isCompactSpacing ? 14 : 20
+        let columnSpacing: CGFloat = isCompactSpacing ? 14 : 16
+        let columnWidths = wideColumnWidths(
+            for: size.width,
+            horizontalPadding: outerPadding,
+            columnSpacing: columnSpacing
+        )
+        let innerHeight = max(0, size.height - outerPadding * 2)
 
-        return HStack(spacing: 0) {
-            // Left Column: Content & Export Workspace (~44–46% width)
-            ScrollView(.vertical, showsIndicators: true) {
-                leftWorkspaceContent(
-                    columnWidth: leftWidth,
-                    isCompactHeight: isCompactHeight
-                )
-            }
-            .scrollBounceBehavior(.basedOnSize)
-            .frame(width: leftWidth)
-            .frame(maxHeight: .infinity)
+        return HStack(alignment: .top, spacing: columnSpacing) {
+            // Left Column (~55%): Full-Height Content Card (flush top) + Bottom-Pinned Export Resolution
+            leftWorkspaceContent(
+                isCompactHeight: isCompactHeight,
+                fillsAvailableHeight: true
+            )
+            .frame(width: columnWidths.left, height: innerHeight, alignment: .top)
+            .padding(.vertical, outerPadding)
 
-            // Continuous full-height divider between the two workspace columns
-            Divider()
-                .frame(maxHeight: .infinity)
-
-            // Right Column: Live Preview & Tabbed Studio Inspector (~54–56% width)
+            // Right Column (~45%): Live Preview & Tabbed Studio Inspector
             rightWorkspaceColumn(
-                columnWidth: rightWidth,
+                columnWidth: columnWidths.right,
                 availableHeight: size.height,
+                innerHeight: innerHeight,
+                verticalPadding: outerPadding,
                 isCompactHeight: isCompactHeight
             )
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(width: columnWidths.right)
+            .frame(maxHeight: .infinity)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.horizontal, outerPadding)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Color(nsColor: .controlBackgroundColor))
     }
 
@@ -172,19 +205,22 @@ struct QRCodeStudioView: View {
         ScrollView(.vertical, showsIndicators: true) {
             VStack(spacing: 16) {
                 leftWorkspaceContent(
-                    columnWidth: size.width,
-                    isCompactHeight: true
+                    isCompactHeight: true,
+                    fillsAvailableHeight: false
                 )
+                .padding(.horizontal, 14)
+                .padding(.top, 14)
 
                 Divider()
                     .padding(.horizontal, 14)
 
                 VStack(alignment: .center, spacing: 14) {
                     previewCard(
-                        columnWidth: size.width,
+                        columnWidth: max(0, size.width - 28),
                         availableHeight: size.height,
                         isCompactHeight: true,
-                        fixedImageSize: 170
+                        fixedImageSize: 170,
+                        fillsAvailableHeight: false
                     )
 
                     StudioInspectorCard(
@@ -192,7 +228,6 @@ struct QRCodeStudioView: View {
                         selectedTab: $selectedInspectorTab,
                         isCompactHeight: true
                     )
-                    .frame(maxWidth: rightCardMaxWidth)
                 }
                 .padding(.horizontal, 14)
                 .padding(.bottom, 16)
@@ -204,50 +239,27 @@ struct QRCodeStudioView: View {
 
     // MARK: - Left Column: Content & Export Workspace
 
-    private func leftWorkspaceContent(columnWidth: CGFloat, isCompactHeight: Bool) -> some View {
-        let horizontalPadding: CGFloat = columnWidth >= 460 ? 20 : (columnWidth >= 370 ? 16 : 14)
-        let topPadding: CGFloat = isCompactHeight ? 14 : 20
-        let sectionSpacing: CGFloat = isCompactHeight ? 14 : 16
+    private func leftWorkspaceContent(
+        isCompactHeight: Bool,
+        fillsAvailableHeight: Bool
+    ) -> some View {
+        let sectionSpacing: CGFloat = isCompactHeight ? 12 : 16
 
         return VStack(alignment: .leading, spacing: sectionSpacing) {
-            // Mode Switcher + Sample (single row, top-aligned)
-            HStack(alignment: .center, spacing: 8) {
-                LiquidGlassSegmentedControl(
-                    selection: $viewModel.selectedType,
-                    items: QRType.allCases,
-                    controlSize: .regular,
-                    label: { tabLabel(for: $0) }
-                )
-                .accessibilityLabel("QR Code Type")
+            // Primary Card: Active Mode Input Form (flush top edge, flexible height in 2-column layout)
+            DynamicInputCard(
+                viewModel: viewModel,
+                fillsAvailableHeight: fillsAvailableHeight
+            )
 
-                Button("Sample") {
-                    viewModel.applySample()
-                }
-                .controlSize(.regular)
-                .fixedSize(horizontal: true, vertical: false)
-                .layoutPriority(1)
-                .accessibilityLabel("Load sample data")
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            // Primary Card: Active Mode Input Form
-            DynamicInputCard(viewModel: viewModel)
-
-            // Secondary Card: Export Resolution Selector
+            // Secondary Card: Export Resolution Selector (bottom-pinned in 2-column layout)
             ExportResolutionCard(viewModel: viewModel, exportSize: $exportSize)
         }
-        .padding(.horizontal, horizontalPadding)
-        .padding(.top, topPadding)
-        .padding(.bottom, topPadding)
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func tabLabel(for type: QRType) -> String {
-        switch type {
-        case .urlText: return "URL / Text"
-        case .wifi: return "Wi-Fi"
-        case .vcard: return "Contact"
-        }
+        .frame(
+            maxWidth: .infinity,
+            maxHeight: fillsAvailableHeight ? .infinity : nil,
+            alignment: .topLeading
+        )
     }
 
     // MARK: - Right Column: Live Preview & Tabbed Studio Inspector
@@ -255,10 +267,10 @@ struct QRCodeStudioView: View {
     private func rightWorkspaceColumn(
         columnWidth: CGFloat,
         availableHeight: CGFloat,
+        innerHeight: CGFloat,
+        verticalPadding: CGFloat,
         isCompactHeight: Bool
     ) -> some View {
-        let horizontalPadding: CGFloat = columnWidth >= 480 ? 20 : 14
-        let verticalPadding: CGFloat = isCompactHeight ? 14 : 20
         let cardSpacing: CGFloat = isCompactHeight ? 12 : 16
 
         return ScrollView(.vertical, showsIndicators: true) {
@@ -267,7 +279,8 @@ struct QRCodeStudioView: View {
                     columnWidth: columnWidth,
                     availableHeight: availableHeight,
                     isCompactHeight: isCompactHeight,
-                    fixedImageSize: nil
+                    fixedImageSize: nil,
+                    fillsAvailableHeight: true
                 )
 
                 StudioInspectorCard(
@@ -275,11 +288,9 @@ struct QRCodeStudioView: View {
                     selectedTab: $selectedInspectorTab,
                     isCompactHeight: isCompactHeight
                 )
-                .frame(maxWidth: rightCardMaxWidth)
             }
-            .padding(.horizontal, horizontalPadding)
+            .frame(maxWidth: .infinity, minHeight: innerHeight, alignment: .top)
             .padding(.vertical, verticalPadding)
-            .frame(maxWidth: .infinity, alignment: .top)
         }
         .scrollBounceBehavior(.basedOnSize)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -302,6 +313,7 @@ struct QRCodeStudioView: View {
 
 private struct DynamicInputCard: View {
     @Bindable var viewModel: QRCodeViewModel
+    let fillsAvailableHeight: Bool
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -313,17 +325,62 @@ private struct DynamicInputCard: View {
         colorScheme == .light ? Color(nsColor: .controlBackgroundColor) : Color.white.opacity(0.05)
     }
 
+    private var adaptiveSubtleSurfaceBackground: Color {
+        colorScheme == .light ? Color.black.opacity(0.03) : Color.white.opacity(0.04)
+    }
+
+    private var adaptiveSubtleSurfaceBorder: Color {
+        colorScheme == .light ? Color.black.opacity(0.10) : Color.white.opacity(0.10)
+    }
+
+    private var wifiCompatibilitySummary: String {
+        switch viewModel.wifiEncryption {
+        case "WPA3":
+            return "iOS 13+ & Android 10+ Camera Ready"
+        case "WEP":
+            return "Legacy router compatibility"
+        default:
+            return "iOS 11+ & Android 10+ Camera Ready"
+        }
+    }
+
+    private var wifiCompatibilitySymbol: String {
+        viewModel.wifiEncryption == "WEP" ? "exclamationmark.triangle" : "camera.viewfinder"
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Content")
-                .font(.headline)
-                .padding(.horizontal, 14)
+            HStack(alignment: .center, spacing: 8) {
+                HStack(spacing: 7) {
+                    Image(systemName: viewModel.selectedType.sidebarIcon)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+
+                    Text(viewModel.selectedType.displayTitle)
+                        .font(.headline)
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 8)
+
+                Button("Sample") {
+                    viewModel.applySample()
+                }
+                .controlSize(.small)
+                .fixedSize(horizontal: true, vertical: false)
+                .accessibilityLabel("Load sample \(viewModel.selectedType.displayTitle) data")
+            }
+            .padding(.horizontal, 14)
 
             switch viewModel.selectedType {
             case .urlText:
                 VStack(spacing: 10) {
                     TextEditor(text: $viewModel.inputText)
-                        .frame(height: 124)
+                        .frame(
+                            minHeight: fillsAvailableHeight ? 96 : 124,
+                            maxHeight: fillsAvailableHeight ? .infinity : 124
+                        )
                         .textFieldStyle(.plain)
                         .padding(8)
                         .background(Color(nsColor: .textBackgroundColor))
@@ -347,59 +404,156 @@ private struct DynamicInputCard: View {
                     }
                 }
                 .padding(.horizontal, 14)
+                .frame(maxHeight: fillsAvailableHeight ? .infinity : nil, alignment: .top)
 
             case .wifi:
-                VStack(spacing: 10) {
-                    TextField("Network Name (SSID)", text: $viewModel.wifiSSID)
-                        .accessibilityLabel("WiFi network name")
-                    SecureField("Password", text: $viewModel.wifiPassword)
-                        .accessibilityLabel("WiFi password")
-                    Picker("Security", selection: $viewModel.wifiEncryption) {
-                        ForEach(QRType.wifi.encryptionOptions, id: \.self) { option in
-                            Text(option).tag(option)
+                if fillsAvailableHeight {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ScrollView(.vertical, showsIndicators: true) {
+                            wifiFormFields
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 3)
                         }
+                        .scrollBounceBehavior(.basedOnSize)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+
+                        VStack(alignment: .leading, spacing: 10) {
+                            wifiScanningPrivacyStrip
+                            wifiFooterRow
+                        }
+                        .padding(.horizontal, 14)
                     }
-                    .pickerStyle(.menu)
-                    .accessibilityLabel("WiFi encryption type")
-                    Toggle(isOn: $viewModel.wifiIsHidden) {
-                        Text("Hidden Network")
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                } else {
+                    VStack(alignment: .leading, spacing: 10) {
+                        wifiFormFields
+                        wifiScanningPrivacyStrip
+                        wifiFooterRow
                     }
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                    .accessibilityLabel("Hidden network")
+                    .padding(.horizontal, 14)
                 }
-                .textFieldStyle(.roundedBorder)
-                .padding(.horizontal, 14)
 
             case .vcard:
-                VStack(spacing: 8) {
-                    TextField("Full Name", text: $viewModel.contactName)
-                        .accessibilityLabel("Contact full name")
-                    TextField("Organization", text: $viewModel.contactOrganization)
-                        .accessibilityLabel("Contact organization")
-                    TextField("Title", text: $viewModel.contactTitle)
-                        .accessibilityLabel("Contact title")
-                    TextField("Phone", text: $viewModel.contactPhone)
-                        .accessibilityLabel("Contact phone")
-                    TextField("Email", text: $viewModel.contactEmail)
-                        .accessibilityLabel("Contact email")
-                    TextField("Website", text: $viewModel.contactWebsite)
-                        .accessibilityLabel("Contact website")
-                    TextField("Address", text: $viewModel.contactAddress)
-                        .accessibilityLabel("Contact address")
+                if fillsAvailableHeight {
+                    ScrollView(.vertical, showsIndicators: true) {
+                        contactFormFields
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 3)
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                } else {
+                    contactFormFields
+                        .padding(.horizontal, 14)
                 }
-                .textFieldStyle(.roundedBorder)
-                .padding(.horizontal, 14)
             }
         }
         .padding(.vertical, 14)
+        .frame(
+            maxWidth: .infinity,
+            maxHeight: fillsAvailableHeight ? .infinity : nil,
+            alignment: .top
+        )
         .background(adaptiveCardBackground)
         .cornerRadius(10)
         .overlay(
             RoundedRectangle(cornerRadius: 10)
                 .strokeBorder(adaptiveBorderColor, lineWidth: 1)
         )
+    }
+
+    private var wifiScanningPrivacyStrip: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 7) {
+                Image(systemName: wifiCompatibilitySymbol)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(viewModel.wifiEncryption == "WEP" ? .orange : .secondary)
+                    .frame(width: 14, alignment: .center)
+
+                Text(wifiCompatibilitySummary)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            HStack(alignment: .firstTextBaseline, spacing: 7) {
+                Image(systemName: "lock.shield")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 14, alignment: .center)
+
+                Text("Wi-Fi passwords are never saved to History")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 11)
+        .padding(.vertical, 9)
+        .background(adaptiveSubtleSurfaceBackground)
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(adaptiveSubtleSurfaceBorder, lineWidth: 1)
+        )
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Scanning and privacy: \(wifiCompatibilitySummary). Wi-Fi passwords are never saved to History.")
+    }
+
+    private var wifiFooterRow: some View {
+        HStack {
+            Button("Clear") {
+                viewModel.clearWiFiFields()
+            }
+            .disabled(!viewModel.hasWiFiFormInput)
+            .accessibilityLabel("Clear Wi-Fi fields")
+            Spacer()
+        }
+    }
+
+    private var wifiFormFields: some View {
+        VStack(spacing: 10) {
+            TextField("Network Name (SSID)", text: $viewModel.wifiSSID)
+                .accessibilityLabel("WiFi network name")
+            SecureField("Password", text: $viewModel.wifiPassword)
+                .accessibilityLabel("WiFi password")
+            Picker("Security", selection: $viewModel.wifiEncryption) {
+                ForEach(QRType.wifi.encryptionOptions, id: \.self) { option in
+                    Text(option).tag(option)
+                }
+            }
+            .pickerStyle(.menu)
+            .accessibilityLabel("WiFi encryption type")
+            Toggle(isOn: $viewModel.wifiIsHidden) {
+                Text("Hidden Network")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .toggleStyle(.switch)
+            .controlSize(.small)
+            .accessibilityLabel("Hidden network")
+        }
+        .textFieldStyle(.roundedBorder)
+    }
+
+    private var contactFormFields: some View {
+        VStack(spacing: 8) {
+            TextField("Full Name", text: $viewModel.contactName)
+                .accessibilityLabel("Contact full name")
+            TextField("Organization", text: $viewModel.contactOrganization)
+                .accessibilityLabel("Contact organization")
+            TextField("Title", text: $viewModel.contactTitle)
+                .accessibilityLabel("Contact title")
+            TextField("Phone", text: $viewModel.contactPhone)
+                .accessibilityLabel("Contact phone")
+            TextField("Email", text: $viewModel.contactEmail)
+                .accessibilityLabel("Contact email")
+            TextField("Website", text: $viewModel.contactWebsite)
+                .accessibilityLabel("Contact website")
+            TextField("Address", text: $viewModel.contactAddress)
+                .accessibilityLabel("Contact address")
+        }
+        .textFieldStyle(.roundedBorder)
     }
 }
 
@@ -472,6 +626,6 @@ private struct ExportResolutionCard: View {
 }
 
 #Preview {
-    QRCodeStudioView()
+    QRCodeStudioView(viewModel: QRCodeViewModel())
         .frame(width: 960, height: 600)
 }

@@ -23,3 +23,26 @@ enum ToolSection: String, CaseIterable, Identifiable {
         }
     }
 }
+
+extension QRType {
+    /// Ordered QR template items shown under `QR Code Studio` in the sidebar.
+    /// Adding future templates (`Email`, `SMS`, `Event`, `Location`, etc.) to `QRType`
+    /// automatically surfaces them in the sidebar navigation.
+    static var sidebarTemplates: [QRType] {
+        Self.allCases
+    }
+
+    /// Concise display title used in the sidebar and the Content card header.
+    var displayTitle: String {
+        switch self {
+        case .urlText: return "URL / Text"
+        case .wifi: return "Wi-Fi"
+        case .vcard: return "Contact"
+        }
+    }
+
+    /// Matching SF Symbol used for this template row in the sidebar and card header.
+    var sidebarIcon: String {
+        icon
+    }
+}

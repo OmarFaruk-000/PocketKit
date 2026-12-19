@@ -14,16 +14,15 @@ import UniformTypeIdentifiers
 
 extension QRCodeStudioView {
     /// Computes a balanced square QR preview dimension that scales smoothly from
-    /// 960x600 up to fullscreen without crowding the Studio Inspector below.
+    /// 960x600 up to wide/fullscreen windows without crowding the Studio Inspector
+    /// below or clipping as the right column expands.
     private func previewImageSize(
         availableWidth: CGFloat,
-        availableHeight: CGFloat,
-        isCompactHeight: Bool
+        availableHeight: CGFloat
     ) -> CGFloat {
-        let reservedVertical: CGFloat = isCompactHeight ? 408 : 442
-        let maxByHeight = max(136, availableHeight - reservedVertical)
-        let maxByWidth = max(136, min(availableWidth, rightCardMaxWidth) - 88)
-        return min(300, min(maxByHeight, maxByWidth))
+        let maxByHeight = max(154, availableHeight - 580)
+        let maxByWidth = max(154, availableWidth - 88)
+        return min(340, min(maxByHeight, maxByWidth))
     }
 
     // Live QR Preview Card: Import button, QR image, WCAG contrast badge, metadata pills, export actions, and drop target
@@ -31,12 +30,12 @@ extension QRCodeStudioView {
         columnWidth: CGFloat,
         availableHeight: CGFloat,
         isCompactHeight: Bool,
-        fixedImageSize: CGFloat?
+        fixedImageSize: CGFloat?,
+        fillsAvailableHeight: Bool
     ) -> some View {
         let imageSize = fixedImageSize ?? previewImageSize(
             availableWidth: columnWidth,
-            availableHeight: availableHeight,
-            isCompactHeight: isCompactHeight
+            availableHeight: availableHeight
         )
         let cardPadding: CGFloat = isCompactHeight ? 12 : 16
         let innerSpacing: CGFloat = isCompactHeight ? 10 : 12
@@ -50,9 +49,9 @@ extension QRCodeStudioView {
             cardPadding: cardPadding,
             innerSpacing: innerSpacing,
             isCompactHeight: isCompactHeight,
+            fillsAvailableHeight: fillsAvailableHeight,
             adaptiveCardBackground: adaptiveCardBackground,
             adaptiveBorderColor: adaptiveBorderColor,
-            rightCardMaxWidth: rightCardMaxWidth,
             onFeedback: showFeedback
         ) {
             if let qrImage = viewModel.qrImage {
@@ -534,9 +533,9 @@ private struct QRPreviewDropCard<Content: View>: View {
     let cardPadding: CGFloat
     let innerSpacing: CGFloat
     let isCompactHeight: Bool
+    let fillsAvailableHeight: Bool
     let adaptiveCardBackground: Color
     let adaptiveBorderColor: Color
-    let rightCardMaxWidth: CGFloat
     let onFeedback: (String, Bool) -> Void
     @ViewBuilder let content: () -> Content
 
@@ -653,10 +652,21 @@ private struct QRPreviewDropCard<Content: View>: View {
             }
             .padding(.bottom, isCompactHeight ? -4 : -2)
 
-            content()
+            VStack(alignment: .center, spacing: innerSpacing) {
+                content()
+            }
+            .frame(
+                maxWidth: .infinity,
+                maxHeight: fillsAvailableHeight ? .infinity : nil,
+                alignment: .center
+            )
         }
         .padding(cardPadding)
-        .frame(maxWidth: .infinity)
+        .frame(
+            maxWidth: .infinity,
+            maxHeight: fillsAvailableHeight ? .infinity : nil,
+            alignment: .top
+        )
         .background(adaptiveCardBackground)
         .cornerRadius(12)
         .overlay(
@@ -706,7 +716,6 @@ private struct QRPreviewDropCard<Content: View>: View {
         } message: { entry in
             Text("\"\(entry.displayTitle)\" will be permanently removed from your QR history. This action cannot be undone.")
         }
-        .frame(maxWidth: rightCardMaxWidth)
     }
 
     private var dropTargetOverlay: some View {
