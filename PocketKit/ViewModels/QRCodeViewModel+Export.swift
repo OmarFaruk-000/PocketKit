@@ -26,7 +26,7 @@ extension QRCodeViewModel {
         panel.title = "Save QR Code as SVG"
         panel.nameFieldStringValue = "QRCode.svg"
 
-        return await withCheckedContinuation { continuation in
+        let saved = await withCheckedContinuation { continuation in
             panel.begin { response in
                 guard response == .OK, let url = panel.url else {
                     continuation.resume(returning: false)
@@ -40,11 +40,17 @@ extension QRCodeViewModel {
                 }
             }
         }
+        if saved {
+            recordCurrentQRInHistory()
+        }
+        return saved
     }
 
+    @MainActor
     func copyToClipboard() -> Bool {
         guard let qrImage else { return false }
         PasteboardHelper.copy(image: qrImage)
+        recordCurrentQRInHistory()
         return true
     }
 
@@ -147,6 +153,7 @@ extension QRCodeViewModel {
 
         let parsed = QRCodeService.parseRawPayload(raw)
         applyDecodedPayload(parsed)
+        recordCurrentQRInHistory()
         postFeedback(parsed.importConfirmationMessage, isError: false)
     }
 
@@ -196,7 +203,7 @@ extension QRCodeViewModel {
         panel.title = "Save QR Code"
         panel.nameFieldStringValue = "QRCode.png"
 
-        return await withCheckedContinuation { continuation in
+        let saved = await withCheckedContinuation { continuation in
             panel.begin { response in
                 guard response == .OK, let url = panel.url else {
                     continuation.resume(returning: false)
@@ -216,6 +223,10 @@ extension QRCodeViewModel {
                 continuation.resume(returning: success)
             }
         }
+        if saved {
+            recordCurrentQRInHistory()
+        }
+        return saved
     }
 
     @MainActor
@@ -253,7 +264,7 @@ extension QRCodeViewModel {
         panel.title = "Save QR Code as Vector PDF (\(colorSpace.shortName))"
         panel.nameFieldStringValue = colorSpace.defaultFileName
 
-        return await withCheckedContinuation { continuation in
+        let outcome: QRPDFExportOutcome = await withCheckedContinuation { continuation in
             panel.begin { response in
                 guard response == .OK, let url = panel.url else {
                     continuation.resume(returning: .cancelled)
@@ -267,6 +278,10 @@ extension QRCodeViewModel {
                 }
             }
         }
+        if case .saved = outcome {
+            recordCurrentQRInHistory()
+        }
+        return outcome
     }
 
     /// Lightweight `Transferable` PNG representation backing native SwiftUI `ShareLink`
@@ -388,6 +403,8 @@ extension QRCodeViewModel {
         operation.jobTitle = "PocketKit QR Code"
         operation.showsPrintPanel = true
         operation.showsProgressPanel = true
+
+        recordCurrentQRInHistory()
 
         if let hostWindow = NSApp.keyWindow ?? NSApp.mainWindow {
             operation.runModal(for: hostWindow, delegate: nil, didRun: nil, contextInfo: nil)

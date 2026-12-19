@@ -18,6 +18,33 @@ extension QRCodeStudioView {
         let isCompactHeight: Bool
 
         @Environment(\.colorScheme) var colorScheme
+        @State private var isSavePresetPopoverPresented: Bool = false
+        @State private var renamingPreset: QRStylePreset? = nil
+        @State private var renameDraft: String = ""
+        @State private var presetPendingDeletion: QRStylePreset? = nil
+
+        private var isRenameAlertPresented: Binding<Bool> {
+            Binding(
+                get: { renamingPreset != nil },
+                set: { isPresented in
+                    if !isPresented {
+                        renamingPreset = nil
+                        renameDraft = ""
+                    }
+                }
+            )
+        }
+
+        private var isDeleteAlertPresented: Binding<Bool> {
+            Binding(
+                get: { presetPendingDeletion != nil },
+                set: { isPresented in
+                    if !isPresented {
+                        presetPendingDeletion = nil
+                    }
+                }
+            )
+        }
 
         private var adaptiveBorderColor: Color {
             colorScheme == .light ? Color.black.opacity(0.24) : Color.white.opacity(0.20)
@@ -55,6 +82,67 @@ extension QRCodeStudioView {
                 RoundedRectangle(cornerRadius: 12)
                     .strokeBorder(adaptiveBorderColor, lineWidth: 1)
             )
+            .onChange(of: viewModel.isSavePresetSheetPresented) { _, isPresented in
+                if isPresented {
+                    if selectedTab != .style {
+                        selectedTab = .style
+                        Task { @MainActor in
+                            guard viewModel.isSavePresetSheetPresented else { return }
+                            isSavePresetPopoverPresented = true
+                        }
+                    } else {
+                        isSavePresetPopoverPresented = true
+                    }
+                } else if isSavePresetPopoverPresented {
+                    isSavePresetPopoverPresented = false
+                }
+            }
+            .onChange(of: isSavePresetPopoverPresented) { _, isPresented in
+                if !isPresented && viewModel.isSavePresetSheetPresented {
+                    viewModel.isSavePresetSheetPresented = false
+                }
+            }
+            .alert(
+                "Rename Style Preset",
+                isPresented: isRenameAlertPresented,
+                presenting: renamingPreset
+            ) { preset in
+                TextField("Preset Name", text: $renameDraft)
+                Button("Cancel", role: .cancel) {
+                    renamingPreset = nil
+                    renameDraft = ""
+                }
+                Button("Rename") {
+                    let updatedName = renameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !updatedName.isEmpty {
+                        viewModel.renameCustomPreset(id: preset.id, newName: updatedName)
+                    }
+                    renamingPreset = nil
+                    renameDraft = ""
+                }
+                .disabled(renameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            } message: { _ in
+                Text("Enter a new name for this saved style preset.")
+            }
+            .alert(
+                presetPendingDeletion.map { "Delete Preset \"\($0.name)\"?" } ?? "Delete Preset?",
+                isPresented: isDeleteAlertPresented,
+                presenting: presetPendingDeletion
+            ) { preset in
+                Button("Cancel", role: .cancel) {
+                    presetPendingDeletion = nil
+                }
+                Button("Delete", role: .destructive) {
+                    viewModel.deleteCustomPreset(id: preset.id)
+                    presetPendingDeletion = nil
+                }
+            } message: { preset in
+                if preset.includesCenterMark && preset.snapshot.centerMark.logoAssetID != nil {
+                    Text("This preset and its saved logo copy will be permanently removed. This action cannot be undone.")
+                } else {
+                    Text("This custom style preset will be permanently removed. This action cannot be undone.")
+                }
+            }
         }
 
         private func inspectorHeaderRow(tabControlSize: ControlSize) -> some View {
@@ -161,6 +249,9 @@ extension QRCodeStudioView {
                         .accessibilityLabel("Apply \(preset.name) color preset")
                     }
                 }
+
+                // Compact User-Saved Custom Style Presets ("My Presets")
+                myPresetsSection
 
                 // Compact Surface & Gradient Toggles
                 ViewThatFits(in: .horizontal) {
@@ -282,6 +373,156 @@ extension QRCodeStudioView {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
+            }
+        }
+
+        // MARK: - Custom Style Presets Section ("My Presets")
+
+        private var myPresetsSection: some View {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .center, spacing: 8) {
+                    Text("My Presets")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+
+                    Spacer(minLength: 4)
+
+                    Button {
+                        viewModel.presentSavePresetSheet()
+                    } label: {
+                        Label("Save Style", systemImage: "plus")
+                            .font(.caption.weight(.medium))
+                            .lineLimit(1)
+                    }
+                    .labelStyle(.titleAndIcon)
+                    .controlSize(.small)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .help("Save current QR colors, shapes, and logo as a reusable preset (⌥⌘S)")
+                    .accessibilityLabel("Save current style as preset")
+                    .popover(isPresented: $isSavePresetPopoverPresented, arrowEdge: .bottom) {
+                        QRSaveStylePresetPopoverView(
+                            onSave: { name, includeCenterMark in
+                                viewModel.saveCurrentStyleAsPreset(
+                                    name: name,
+                                    includeCenterMark: includeCenterMark
+                                )
+                            },
+                            onDismiss: {
+                                isSavePresetPopoverPresented = false
+                                viewModel.isSavePresetSheetPresented = false
+                            }
+                        )
+                    }
+                }
+
+                if viewModel.customPresets.isEmpty {
+                    Text("Save your current colors, shapes, and logo to reuse anytime.")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(viewModel.customPresets) { preset in
+                                customPresetPill(preset)
+                            }
+                        }
+                        .padding(.vertical, 1)
+                    }
+                }
+            }
+        }
+
+        private func customPresetPill(_ preset: QRStylePreset) -> some View {
+            Button {
+                viewModel.applyCustomPreset(preset)
+            } label: {
+                HStack(spacing: 6) {
+                    presetSwatch(for: preset.snapshot)
+
+                    Text(preset.name)
+                        .font(.caption)
+                        .lineLimit(1)
+
+                    if preset.hasIncludedCenterMarkIndicator {
+                        Image(
+                            systemName: preset.snapshot.centerMark.type == .image
+                                ? "photo"
+                                : "star.square"
+                        )
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundColor(.secondary)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .background(adaptiveCardBackground)
+                .cornerRadius(6)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6)
+                        .strokeBorder(adaptiveBorderColor, lineWidth: 1)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 6))
+            }
+            .buttonStyle(.plain)
+            .help("Click to apply • Right-click to rename or delete")
+            .accessibilityLabel("Apply custom preset \(preset.name)")
+            .contextMenu {
+                Button("Apply Preset") {
+                    viewModel.applyCustomPreset(preset)
+                }
+
+                Button("Rename...") {
+                    renameDraft = preset.name
+                    renamingPreset = preset
+                }
+
+                Divider()
+
+                Button("Delete...", role: .destructive) {
+                    presetPendingDeletion = preset
+                }
+            }
+        }
+
+        @ViewBuilder
+        private func presetSwatch(for snapshot: QRDesignSnapshot) -> some View {
+            let swatchShape = RoundedRectangle(cornerRadius: 4)
+            if snapshot.useGradient {
+                let points = gradientPoints(for: snapshot.gradientDirection)
+                swatchShape
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                snapshot.foregroundColor.color,
+                                snapshot.gradientEndColor.color
+                            ],
+                            startPoint: points.start,
+                            endPoint: points.end
+                        )
+                    )
+                    .frame(width: 14, height: 14)
+                    .overlay(
+                        swatchShape
+                            .strokeBorder(adaptiveBorderColor, lineWidth: 0.75)
+                    )
+            } else {
+                swatchShape
+                    .fill(snapshot.foregroundColor.color)
+                    .frame(width: 14, height: 14)
+                    .overlay(
+                        swatchShape
+                            .strokeBorder(adaptiveBorderColor, lineWidth: 0.75)
+                    )
+            }
+        }
+
+        private func gradientPoints(for direction: QRGradientDirection) -> (start: UnitPoint, end: UnitPoint) {
+            switch direction {
+            case .diagonal: return (.topLeading, .bottomTrailing)
+            case .horizontal: return (.leading, .trailing)
+            case .vertical: return (.top, .bottom)
             }
         }
 
@@ -1006,5 +1247,70 @@ extension QRCodeStudioView {
                 .opacity(isCaptionActive ? 1.0 : 0.45)
             }
         }
+    }
+}
+
+// MARK: - Save Style Preset Popover
+
+private struct QRSaveStylePresetPopoverView: View {
+    let onSave: (String, Bool) -> Void
+    let onDismiss: () -> Void
+
+    @State private var presetName: String = ""
+    @State private var includeCenterMark: Bool = true
+    @FocusState private var isNameFieldFocused: Bool
+
+    private var trimmedName: String {
+        presetName.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Save Style Preset")
+                .font(.headline)
+
+            TextField("e.g. Brand Dark, Print Minimal", text: $presetName)
+                .textFieldStyle(.roundedBorder)
+                .focused($isNameFieldFocused)
+                .onSubmit {
+                    submit()
+                }
+                .accessibilityLabel("Style preset name")
+
+            Toggle("Include Logo / Center Mark", isOn: $includeCenterMark)
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .font(.caption)
+                .accessibilityLabel("Include logo or center mark")
+
+            HStack(spacing: 8) {
+                Spacer()
+
+                Button("Cancel") {
+                    onDismiss()
+                }
+                .keyboardShortcut(.cancelAction)
+                .controlSize(.small)
+
+                Button("Save") {
+                    submit()
+                }
+                .keyboardShortcut(.defaultAction)
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .disabled(trimmedName.isEmpty)
+            }
+        }
+        .padding(14)
+        .frame(width: 280)
+        .onAppear {
+            isNameFieldFocused = true
+        }
+    }
+
+    private func submit() {
+        guard !trimmedName.isEmpty else { return }
+        onSave(trimmedName, includeCenterMark)
+        onDismiss()
     }
 }

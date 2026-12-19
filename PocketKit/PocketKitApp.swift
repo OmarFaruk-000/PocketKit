@@ -73,6 +73,20 @@ private struct QRStudioCommands: Commands {
             }
             .keyboardShortcut("s", modifiers: .command)
             .disabled(!canExportOrPrint)
+
+            Button("Save QR Style Preset...") {
+                target?.viewModel?.presentSavePresetSheet()
+            }
+            .keyboardShortcut("s", modifiers: [.command, .option])
+            .disabled(target == nil)
+
+            Divider()
+
+            Button("Batch Export QR Codes...") {
+                target?.viewModel?.presentBatchExportSheet()
+            }
+            .keyboardShortcut("b", modifiers: [.command, .shift])
+            .disabled(target?.viewModel == nil)
         }
 
         CommandGroup(replacing: .printItem) {
@@ -104,6 +118,16 @@ private struct QRStudioCommands: Commands {
                 target?.resetVisualStyle()
             }
             .disabled(!canResetVisualStyle)
+        }
+
+        CommandGroup(after: .sidebar) {
+            Divider()
+
+            Button("Show QR History") {
+                target?.viewModel?.toggleHistoryPopover()
+            }
+            .keyboardShortcut("y", modifiers: .command)
+            .disabled(target == nil)
         }
     }
 }

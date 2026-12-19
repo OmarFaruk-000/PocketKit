@@ -714,6 +714,47 @@ final class QRCodeViewModel {
     @ObservationIgnored var registeredUndoManagerUndoCount: Int = 0
     @ObservationIgnored var registeredUndoManagerRedoCount: Int = 0
 
+    // MARK: - Custom Style Presets State Hooks (implemented in QRCodeViewModel+Presets.swift)
+
+    @ObservationIgnored let presetStore: QRStylePresetStore
+    var customPresets: [QRStylePreset] = []
+    var isSavePresetSheetPresented: Bool = false
+
+    // MARK: - Offline QR History State Hooks (implemented in QRCodeViewModel+History.swift)
+
+    nonisolated static let historyEnabledDefaultsKey = "PocketKit.QRStudio.isHistoryEnabled"
+
+    @ObservationIgnored let historyStore: QRHistoryStore
+    @ObservationIgnored let userDefaults: UserDefaults
+    var historyEntries: [QRHistoryEntry] = []
+    var isHistoryEnabled: Bool = true {
+        didSet {
+            userDefaults.set(isHistoryEnabled, forKey: Self.historyEnabledDefaultsKey)
+        }
+    }
+    var isHistoryPopoverPresented: Bool = false
+
+    // MARK: - Batch QR Export State Hooks (implemented in QRCodeViewModel+Batch.swift)
+
+    var isBatchSheetPresented: Bool = false
+    var batchRawInput: String = "" {
+        didSet {
+            batchParseResult = QRBatchParser.parse(batchRawInput)
+            batchErrorMessage = nil
+            if !isBatchExporting {
+                batchReport = nil
+            }
+        }
+    }
+    var batchExportFormat: QRBatchExportFormat = .png
+    var batchUsePerRowCaption: Bool = true
+    var batchParseResult: QRBatchParseResult = .empty
+    var isBatchExporting: Bool = false
+    var batchProgress: QRBatchProgress?
+    var batchReport: QRBatchReport?
+    var batchErrorMessage: String?
+    @ObservationIgnored var batchExportTask: Task<Void, Never>?
+
     var isPayloadValid: Bool {
         switch selectedType {
         case .urlText:
@@ -774,7 +815,21 @@ final class QRCodeViewModel {
         return payload
     }
 
-    init() {
+    init(
+        presetStore: QRStylePresetStore = QRStylePresetStore(),
+        historyStore: QRHistoryStore = QRHistoryStore(),
+        userDefaults: UserDefaults = .standard
+    ) {
+        self.presetStore = presetStore
+        self.historyStore = historyStore
+        self.userDefaults = userDefaults
+        if userDefaults.object(forKey: Self.historyEnabledDefaultsKey) != nil {
+            self.isHistoryEnabled = userDefaults.bool(forKey: Self.historyEnabledDefaultsKey)
+        } else {
+            self.isHistoryEnabled = true
+        }
+        self.customPresets = presetStore.loadPresets()
+        self.historyEntries = historyStore.loadEntries()
         generateQRCode()
     }
 

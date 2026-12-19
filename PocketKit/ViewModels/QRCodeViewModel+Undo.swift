@@ -379,6 +379,20 @@ extension QRCodeViewModel {
     @MainActor
     private func registerUndoHandler(on undoManager: UndoManager, actionName: String) {
         undoRegistrationTarget.viewModel = self
+
+        // Ensure an active undo group exists before calling `registerUndo` (required when
+        // `groupsByEvent == false` or in headless `swift test` without an AppKit RunLoop event),
+        // closing only the group we explicitly opened.
+        let openedExplicitGroup = undoManager.isUndoRegistrationEnabled && undoManager.groupingLevel == 0
+        if openedExplicitGroup {
+            undoManager.beginUndoGrouping()
+        }
+        defer {
+            if openedExplicitGroup, undoManager.groupingLevel > 0 {
+                undoManager.endUndoGrouping()
+            }
+        }
+
         undoManager.registerUndo(withTarget: undoRegistrationTarget) { target in
             MainActor.assumeIsolated {
                 target.viewModel?.handleUndoManagerInvocation()
