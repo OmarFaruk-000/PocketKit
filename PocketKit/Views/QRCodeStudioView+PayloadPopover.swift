@@ -87,6 +87,11 @@ private struct QRRawPayloadPopoverView: View {
         case .urlText: return "URL / Text"
         case .wifi: return "Wi-Fi"
         case .vcard: return "vCard"
+        case .email: return "mailto"
+        case .sms: return "SMS"
+        case .phone: return "Phone"
+        case .event: return "iCal"
+        case .location: return "Location"
         }
     }
 

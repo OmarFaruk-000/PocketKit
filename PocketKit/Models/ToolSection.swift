@@ -38,6 +38,11 @@ extension QRType {
         case .urlText: return "URL / Text"
         case .wifi: return "Wi-Fi"
         case .vcard: return "Contact"
+        case .email: return "Email"
+        case .sms: return "SMS"
+        case .phone: return "Phone"
+        case .event: return "Event"
+        case .location: return "Location"
         }
     }
 

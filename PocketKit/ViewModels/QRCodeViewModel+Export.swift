@@ -186,6 +186,21 @@ extension QRCodeViewModel {
         case .contact(let contact):
             selectedType = .vcard
             applyContactPayload(contact)
+        case .email(let email):
+            selectedType = .email
+            applyEmailPayload(email)
+        case .sms(let sms):
+            selectedType = .sms
+            applySMSPayload(sms)
+        case .phone(let phone):
+            selectedType = .phone
+            applyPhonePayload(phone)
+        case .event(let event):
+            selectedType = .event
+            applyEventPayload(event)
+        case .location(let location):
+            selectedType = .location
+            applyLocationPayload(location)
         }
         isSuppressingGeneration = false
         generateQRCode()

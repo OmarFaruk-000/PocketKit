@@ -24,6 +24,11 @@ enum QRHistoryPayloadSnapshot: Codable, Sendable, Equatable {
         eapPhase2Method: String = ""
     )
     case contact(QRContactPayload)
+    case email(QREmailPayload)
+    case sms(QRSMSPayload)
+    case phone(QRPhonePayload)
+    case event(QREventPayload)
+    case location(QRLocationPayload)
 
     nonisolated var qrType: QRType {
         switch self {
@@ -33,6 +38,16 @@ enum QRHistoryPayloadSnapshot: Codable, Sendable, Equatable {
             return .wifi
         case .contact:
             return .vcard
+        case .email:
+            return .email
+        case .sms:
+            return .sms
+        case .phone:
+            return .phone
+        case .event:
+            return .event
+        case .location:
+            return .location
         }
     }
 
@@ -44,6 +59,16 @@ enum QRHistoryPayloadSnapshot: Codable, Sendable, Equatable {
             return "wifi"
         case .contact:
             return "person.crop.rectangle"
+        case .email:
+            return "envelope"
+        case .sms:
+            return "message"
+        case .phone:
+            return "phone"
+        case .event:
+            return "calendar"
+        case .location:
+            return "mappin.and.ellipse"
         }
     }
 
@@ -55,7 +80,7 @@ enum QRHistoryPayloadSnapshot: Codable, Sendable, Equatable {
         case .wifi(_, let encryption, _, _, _):
             let trimmed = encryption.trimmingCharacters(in: .whitespacesAndNewlines)
             return !trimmed.isEmpty && trimmed.caseInsensitiveCompare("None") != .orderedSame
-        case .urlOrText, .contact:
+        case .urlOrText, .contact, .email, .sms, .phone, .event, .location:
             return false
         }
     }
@@ -64,6 +89,11 @@ enum QRHistoryPayloadSnapshot: Codable, Sendable, Equatable {
         case urlOrText
         case wifi
         case contact
+        case email
+        case sms
+        case phone
+        case event
+        case location
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -98,6 +128,27 @@ enum QRHistoryPayloadSnapshot: Codable, Sendable, Equatable {
         case linkedIn
         case gitHub
         case notes
+        // Email template keys
+        case to
+        case cc
+        case bcc
+        case subject
+        case body
+        // SMS & Phone template keys
+        case phoneNumber
+        case message
+        // Event template keys
+        case eventTitle
+        case eventLocation
+        case isAllDay
+        case startDate
+        case endDate
+        case eventDescription
+        // Location template keys
+        case latitude
+        case longitude
+        case locationLabel
+        case locationFormat
     }
 
     nonisolated init(from decoder: Decoder) throws {
@@ -202,6 +253,66 @@ enum QRHistoryPayloadSnapshot: Codable, Sendable, Equatable {
                     notes: notes
                 )
             )
+
+        case .email:
+            let to = try container.decodeIfPresent(String.self, forKey: .to) ?? ""
+            let cc = try container.decodeIfPresent(String.self, forKey: .cc) ?? ""
+            let bcc = try container.decodeIfPresent(String.self, forKey: .bcc) ?? ""
+            let subject = try container.decodeIfPresent(String.self, forKey: .subject) ?? ""
+            let body = try container.decodeIfPresent(String.self, forKey: .body) ?? ""
+            self = .email(
+                QREmailPayload(
+                    to: to,
+                    cc: cc,
+                    bcc: bcc,
+                    subject: subject,
+                    body: body
+                )
+            )
+
+        case .sms:
+            let phoneNumber = try container.decodeIfPresent(String.self, forKey: .phoneNumber) ?? ""
+            let message = try container.decodeIfPresent(String.self, forKey: .message) ?? ""
+            self = .sms(QRSMSPayload(phoneNumber: phoneNumber, message: message))
+
+        case .phone:
+            let phoneNumber = try container.decodeIfPresent(String.self, forKey: .phoneNumber) ?? ""
+            self = .phone(QRPhonePayload(phoneNumber: phoneNumber))
+
+        case .event:
+            let defaultRange = QREventPayload.defaultDateRange()
+            let title = try container.decodeIfPresent(String.self, forKey: .eventTitle) ?? ""
+            let location = try container.decodeIfPresent(String.self, forKey: .eventLocation) ?? ""
+            let isAllDay = try container.decodeIfPresent(Bool.self, forKey: .isAllDay) ?? false
+            let startDate = try container.decodeIfPresent(Date.self, forKey: .startDate) ?? defaultRange.start
+            let endDate = try container.decodeIfPresent(Date.self, forKey: .endDate) ?? max(startDate, defaultRange.end)
+            let eventDescription = try container.decodeIfPresent(String.self, forKey: .eventDescription) ?? ""
+            self = .event(
+                QREventPayload(
+                    title: title,
+                    location: location,
+                    isAllDay: isAllDay,
+                    startDate: startDate,
+                    endDate: endDate,
+                    eventDescription: eventDescription
+                )
+            )
+
+        case .location:
+            let latitude = try container.decodeIfPresent(String.self, forKey: .latitude) ?? ""
+            let longitude = try container.decodeIfPresent(String.self, forKey: .longitude) ?? ""
+            let label = try container.decodeIfPresent(String.self, forKey: .locationLabel) ?? ""
+            let formatRaw = try container.decodeIfPresent(String.self, forKey: .locationFormat)
+                ?? QRLocationFormat.googleMaps.rawValue
+            let format = QRLocationFormat(rawValue: formatRaw) ?? .googleMaps
+            self = .location(
+                QRLocationPayload(
+                    latitude: latitude,
+                    longitude: longitude,
+                    label: label,
+                    format: format
+                )
+            )
         }
     }
 
@@ -273,6 +384,55 @@ enum QRHistoryPayloadSnapshot: Codable, Sendable, Equatable {
             if !contact.notes.isEmpty {
                 try container.encode(contact.notes, forKey: .notes)
             }
+
+        case .email(let email):
+            try container.encode(Kind.email.rawValue, forKey: .kind)
+            try container.encode(email.to, forKey: .to)
+            if !email.cc.isEmpty {
+                try container.encode(email.cc, forKey: .cc)
+            }
+            if !email.bcc.isEmpty {
+                try container.encode(email.bcc, forKey: .bcc)
+            }
+            if !email.subject.isEmpty {
+                try container.encode(email.subject, forKey: .subject)
+            }
+            if !email.body.isEmpty {
+                try container.encode(email.body, forKey: .body)
+            }
+
+        case .sms(let sms):
+            try container.encode(Kind.sms.rawValue, forKey: .kind)
+            try container.encode(sms.phoneNumber, forKey: .phoneNumber)
+            if !sms.message.isEmpty {
+                try container.encode(sms.message, forKey: .message)
+            }
+
+        case .phone(let phone):
+            try container.encode(Kind.phone.rawValue, forKey: .kind)
+            try container.encode(phone.phoneNumber, forKey: .phoneNumber)
+
+        case .event(let event):
+            try container.encode(Kind.event.rawValue, forKey: .kind)
+            try container.encode(event.title, forKey: .eventTitle)
+            if !event.location.isEmpty {
+                try container.encode(event.location, forKey: .eventLocation)
+            }
+            try container.encode(event.isAllDay, forKey: .isAllDay)
+            try container.encode(event.startDate, forKey: .startDate)
+            try container.encode(event.endDate, forKey: .endDate)
+            if !event.eventDescription.isEmpty {
+                try container.encode(event.eventDescription, forKey: .eventDescription)
+            }
+
+        case .location(let location):
+            try container.encode(Kind.location.rawValue, forKey: .kind)
+            try container.encode(location.latitude, forKey: .latitude)
+            try container.encode(location.longitude, forKey: .longitude)
+            if !location.label.isEmpty {
+                try container.encode(location.label, forKey: .locationLabel)
+            }
+            try container.encode(location.format.rawValue, forKey: .locationFormat)
         }
     }
 }
@@ -385,6 +545,34 @@ struct QRHistoryEntry: Identifiable, Codable, Sendable, Equatable {
                 contact.primaryPhone
             ].map(Self.singleLineTrimmed)
             return candidates.first(where: { !$0.isEmpty }) ?? "Contact"
+
+        case .email(let email):
+            let recipient = Self.singleLineTrimmed(email.to)
+            return recipient.isEmpty ? "Email" : recipient
+
+        case .sms(let sms):
+            let phone = Self.singleLineTrimmed(sms.phoneNumber)
+            return phone.isEmpty ? "SMS" : phone
+
+        case .phone(let phone):
+            let number = Self.singleLineTrimmed(phone.phoneNumber)
+            return number.isEmpty ? "Phone" : number
+
+        case .event(let event):
+            let title = Self.singleLineTrimmed(event.title)
+            return title.isEmpty ? "Event" : title
+
+        case .location(let location):
+            let label = Self.singleLineTrimmed(location.label)
+            if !label.isEmpty {
+                return label
+            }
+            let lat = Self.singleLineTrimmed(location.latitude)
+            let lon = Self.singleLineTrimmed(location.longitude)
+            if !lat.isEmpty && !lon.isEmpty {
+                return "\(lat), \(lon)"
+            }
+            return "Location"
         }
     }
 
@@ -438,6 +626,73 @@ struct QRHistoryEntry: Identifiable, Codable, Sendable, Equatable {
                 return "Contact • \(trimmedCaption)"
             }
             return "Contact (vCard)"
+
+        case .email(let email):
+            let subject = Self.singleLineTrimmed(email.subject)
+            let body = Self.singleLineTrimmed(email.body)
+            if !subject.isEmpty {
+                return "Email • \(subject)"
+            }
+            if !body.isEmpty {
+                return "Email • \(body)"
+            }
+            if !trimmedCaption.isEmpty {
+                return "Email • \(trimmedCaption)"
+            }
+            return "Email"
+
+        case .sms(let sms):
+            let message = Self.singleLineTrimmed(sms.message)
+            if !message.isEmpty {
+                return "SMS • \(message)"
+            }
+            if !trimmedCaption.isEmpty {
+                return "SMS • \(trimmedCaption)"
+            }
+            return "SMS Message"
+
+        case .phone:
+            if !trimmedCaption.isEmpty {
+                return "Phone • \(trimmedCaption)"
+            }
+            return "Phone Call"
+
+        case .event(let event):
+            let dateSummary: String
+            if event.isAllDay {
+                dateSummary = "\(event.startDate.formatted(.dateTime.month(.abbreviated).day().year())) (All-Day)"
+            } else {
+                dateSummary = event.startDate.formatted(.dateTime.month(.abbreviated).day().hour().minute())
+            }
+            let loc = Self.singleLineTrimmed(event.location)
+            if !loc.isEmpty {
+                return "\(dateSummary) • \(loc)"
+            }
+            if !trimmedCaption.isEmpty {
+                return "\(dateSummary) • \(trimmedCaption)"
+            }
+            return dateSummary
+
+        case .location(let location):
+            let formatShort: String
+            switch location.format {
+            case .googleMaps:
+                formatShort = "Google Maps"
+            case .appleMaps:
+                formatShort = "Apple Maps"
+            case .geoURI:
+                formatShort = "geo: URI"
+            }
+            let label = Self.singleLineTrimmed(location.label)
+            let lat = Self.singleLineTrimmed(location.latitude)
+            let lon = Self.singleLineTrimmed(location.longitude)
+            if !label.isEmpty, !lat.isEmpty, !lon.isEmpty {
+                return "\(formatShort) • \(lat), \(lon)"
+            }
+            if !trimmedCaption.isEmpty {
+                return "\(formatShort) • \(trimmedCaption)"
+            }
+            return formatShort
         }
     }
 

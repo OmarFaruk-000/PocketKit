@@ -476,6 +476,36 @@ private struct DynamicInputCard: View {
                     }
                     .padding(.horizontal, 14)
                 }
+
+            case .email:
+                QREmailTemplateFormView(
+                    viewModel: viewModel,
+                    fillsAvailableHeight: fillsAvailableHeight
+                )
+
+            case .sms:
+                QRSMSTemplateFormView(
+                    viewModel: viewModel,
+                    fillsAvailableHeight: fillsAvailableHeight
+                )
+
+            case .phone:
+                QRPhoneTemplateFormView(
+                    viewModel: viewModel,
+                    fillsAvailableHeight: fillsAvailableHeight
+                )
+
+            case .event:
+                QREventTemplateFormView(
+                    viewModel: viewModel,
+                    fillsAvailableHeight: fillsAvailableHeight
+                )
+
+            case .location:
+                QRLocationTemplateFormView(
+                    viewModel: viewModel,
+                    fillsAvailableHeight: fillsAvailableHeight
+                )
             }
         }
         .padding(.vertical, 14)

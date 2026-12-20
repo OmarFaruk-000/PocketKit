@@ -23,10 +23,17 @@ enum QRCorrectionLevel: String, CaseIterable, Identifiable, Hashable, Sendable {
     }
 }
 
+typealias QRInputMode = QRType
+
 enum QRType: String, CaseIterable, Identifiable, Hashable, Sendable {
     case urlText = "URL / Text"
     case wifi = "Wi-Fi Network"
     case vcard = "Contact (vCard)"
+    case email = "Email"
+    case sms = "SMS"
+    case phone = "Phone"
+    case event = "Event"
+    case location = "Location"
 
     var id: String { rawValue }
 
@@ -35,6 +42,11 @@ enum QRType: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .urlText: return "link"
         case .wifi: return "wifi"
         case .vcard: return "person.crop.rectangle"
+        case .email: return "envelope"
+        case .sms: return "message"
+        case .phone: return "phone"
+        case .event: return "calendar"
+        case .location: return "mappin.and.ellipse"
         }
     }
 
@@ -58,6 +70,7 @@ enum QRWiFiSecurityType: String, CaseIterable, Identifiable, Hashable, Sendable,
 
     nonisolated var id: String { rawValue }
     nonisolated var label: String { rawValue }
+    nonisolated var displayTitle: String { rawValue }
 
     /// Standard ZXing / Wi-Fi QR `T:` wire value (`SAE` for WPA3).
     nonisolated var wireToken: String {
@@ -543,6 +556,189 @@ struct QRContactPayload: Codable, Sendable, Equatable {
     }
 }
 
+/// Structured Email (`mailto:` — RFC 6068) payload shared across QR encoding,
+/// reverse-parsing, and offline History snapshots.
+struct QREmailPayload: Codable, Sendable, Equatable {
+    var to: String
+    var cc: String
+    var bcc: String
+    var subject: String
+    var body: String
+
+    nonisolated init(
+        to: String = "",
+        cc: String = "",
+        bcc: String = "",
+        subject: String = "",
+        body: String = ""
+    ) {
+        self.to = to
+        self.cc = cc
+        self.bcc = bcc
+        self.subject = subject
+        self.body = body
+    }
+
+    nonisolated var trimmedTo: String {
+        to.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    nonisolated var hasFormInput: Bool {
+        !to.isEmpty || !cc.isEmpty || !bcc.isEmpty || !subject.isEmpty || !body.isEmpty
+    }
+}
+
+/// Structured SMS (`SMSTO:`) payload shared across QR encoding, reverse-parsing,
+/// and offline History snapshots.
+struct QRSMSPayload: Codable, Sendable, Equatable {
+    var phoneNumber: String
+    var message: String
+
+    nonisolated init(
+        phoneNumber: String = "",
+        message: String = ""
+    ) {
+        self.phoneNumber = phoneNumber
+        self.message = message
+    }
+
+    nonisolated var hasFormInput: Bool {
+        !phoneNumber.isEmpty || !message.isEmpty
+    }
+}
+
+/// Structured Phone (`tel:`) payload shared across QR encoding, reverse-parsing,
+/// and offline History snapshots.
+struct QRPhonePayload: Codable, Sendable, Equatable {
+    var phoneNumber: String
+
+    nonisolated init(phoneNumber: String = "") {
+        self.phoneNumber = phoneNumber
+    }
+
+    nonisolated var hasFormInput: Bool {
+        !phoneNumber.isEmpty
+    }
+}
+
+/// Structured Calendar Event (iCalendar `VEVENT` — RFC 5545) payload shared across
+/// QR encoding, reverse-parsing, and offline History snapshots.
+struct QREventPayload: Codable, Sendable, Equatable {
+    var title: String
+    var location: String
+    var isAllDay: Bool
+    var startDate: Date
+    var endDate: Date
+    var eventDescription: String
+
+    /// Whole-second timestamp normalizer so RFC 5545 (`YYYYMMDDTHHMMSSZ`) and ISO-8601
+    /// `history.json` serialization round-trip without sub-second drift.
+    nonisolated static func normalizeDate(_ date: Date) -> Date {
+        Date(timeIntervalSince1970: date.timeIntervalSince1970.rounded(.towardZero))
+    }
+
+    /// Clean upcoming 1-hour event window aligned to the next whole hour.
+    nonisolated static func defaultDateRange(reference: Date = Date()) -> (start: Date, end: Date) {
+        let baseSeconds = reference.timeIntervalSince1970.rounded(.towardZero)
+        let secondsPerHour: TimeInterval = 3600
+        let nextHourSeconds = (floor(baseSeconds / secondsPerHour) + 1) * secondsPerHour
+        let start = Date(timeIntervalSince1970: nextHourSeconds)
+        let end = Date(timeIntervalSince1970: nextHourSeconds + secondsPerHour)
+        return (start, end)
+    }
+
+    nonisolated init(
+        title: String = "",
+        location: String = "",
+        isAllDay: Bool = false,
+        startDate: Date? = nil,
+        endDate: Date? = nil,
+        eventDescription: String = ""
+    ) {
+        let defaults = Self.defaultDateRange()
+        let resolvedStart = Self.normalizeDate(startDate ?? defaults.start)
+        let rawEnd = Self.normalizeDate(endDate ?? defaults.end)
+        self.title = title
+        self.location = location
+        self.isAllDay = isAllDay
+        self.startDate = resolvedStart
+        self.endDate = max(resolvedStart, rawEnd)
+        self.eventDescription = eventDescription
+    }
+
+    nonisolated var trimmedTitle: String {
+        title.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    nonisolated var hasTextInput: Bool {
+        !title.isEmpty || !location.isEmpty || !eventDescription.isEmpty
+    }
+}
+
+/// Cross-platform map link / URI format for Location QR codes.
+enum QRLocationFormat: String, CaseIterable, Identifiable, Hashable, Sendable, Codable {
+    case googleMaps = "Google Maps Link"
+    case appleMaps = "Apple Maps Link"
+    case geoURI = "Standard geo: URI"
+
+    nonisolated var id: String { rawValue }
+    nonisolated var label: String { rawValue }
+    nonisolated var displayTitle: String { rawValue }
+
+    nonisolated var shortHistoryLabel: String {
+        switch self {
+        case .googleMaps: return "Google Maps"
+        case .appleMaps: return "Apple Maps"
+        case .geoURI: return "geo: URI"
+        }
+    }
+
+    nonisolated var compatibilitySummary: String {
+        switch self {
+        case .googleMaps:
+            return "Universal iOS & Android Camera Ready • Opens Google Maps"
+        case .appleMaps:
+            return "Best for iOS & macOS • Opens Apple Maps"
+        case .geoURI:
+            return "Native on Android • iOS Camera may not open geo: links"
+        }
+    }
+
+    nonisolated var compatibilitySymbol: String {
+        switch self {
+        case .googleMaps, .appleMaps:
+            return "camera.viewfinder"
+        case .geoURI:
+            return "info.circle"
+        }
+    }
+}
+
+/// Structured Location / Map QR payload shared across QR encoding, reverse-parsing,
+/// and offline History snapshots.
+struct QRLocationPayload: Codable, Sendable, Equatable {
+    var latitude: String
+    var longitude: String
+    var label: String
+    var format: QRLocationFormat
+
+    nonisolated init(
+        latitude: String = "",
+        longitude: String = "",
+        label: String = "",
+        format: QRLocationFormat = .googleMaps
+    ) {
+        self.latitude = latitude
+        self.longitude = longitude
+        self.label = label
+        self.format = format
+    }
+
+    nonisolated var hasFormInput: Bool {
+        !latitude.isEmpty || !longitude.isEmpty || !label.isEmpty || format != .googleMaps
+    }
+}
+
 /// Reverse-parsed QR payload mapped directly onto PocketKit's active QR modes and fields.
 enum QRDecodedImportPayload: Equatable, Sendable {
     case urlOrText(String)
@@ -557,12 +753,22 @@ enum QRDecodedImportPayload: Equatable, Sendable {
         eapAnonymousIdentity: String = ""
     )
     case contact(QRContactPayload)
+    case email(QREmailPayload)
+    case sms(QRSMSPayload)
+    case phone(QRPhonePayload)
+    case event(QREventPayload)
+    case location(QRLocationPayload)
 
     nonisolated var qrType: QRType {
         switch self {
         case .urlOrText: return .urlText
         case .wifi: return .wifi
         case .contact: return .vcard
+        case .email: return .email
+        case .sms: return .sms
+        case .phone: return .phone
+        case .event: return .event
+        case .location: return .location
         }
     }
 
@@ -571,6 +777,11 @@ enum QRDecodedImportPayload: Equatable, Sendable {
         case .urlOrText: return "Imported URL / Text QR"
         case .wifi: return "Imported Wi-Fi QR"
         case .contact: return "Imported Contact QR"
+        case .email: return "Imported Email QR"
+        case .sms: return "Imported SMS QR"
+        case .phone: return "Imported Phone QR"
+        case .event: return "Imported Event QR"
+        case .location: return "Imported Location QR"
         }
     }
 }

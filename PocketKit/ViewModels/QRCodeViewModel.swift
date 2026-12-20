@@ -87,6 +87,12 @@ final class QRCodeViewModel {
         didSet { generateQRCode() }
     }
 
+    /// Bi-directionally synced alias for `selectedType` (`QRInputMode`).
+    var inputMode: QRInputMode {
+        get { selectedType }
+        set { selectedType = newValue }
+    }
+
     // URL / Text
     var inputText: String = "https://apple.com" {
         didSet { generateQRCode() }
@@ -315,6 +321,25 @@ final class QRCodeViewModel {
         }
     }
 
+    // MARK: - Core Templates (Email, SMS, Phone, Event, Location — helpers in QRCodeViewModel+Templates.swift)
+
+    var emailDraft = QREmailPayload() {
+        didSet { generateQRCode() }
+    }
+    var smsDraft = QRSMSPayload() {
+        didSet { generateQRCode() }
+    }
+    var phoneDraft = QRPhonePayload() {
+        didSet { generateQRCode() }
+    }
+    var eventDraft = QREventPayload() {
+        didSet { generateQRCode() }
+    }
+    var eventHasCustomDateInput: Bool = false
+    var locationDraft = QRLocationPayload() {
+        didSet { generateQRCode() }
+    }
+
     var foregroundColor: Color = .black {
         didSet { generateQRCode() }
     }
@@ -354,6 +379,11 @@ final class QRCodeViewModel {
         case .urlText: return .link
         case .wifi: return .wifi
         case .vcard: return .contact
+        case .email: return .mail
+        case .sms: return .mail
+        case .phone: return .phone
+        case .event: return .star
+        case .location: return .location
         }
     }
 
@@ -920,6 +950,8 @@ final class QRCodeViewModel {
                     website: "https://example.com"
                 )
             )
+        case .email, .sms, .phone, .event, .location:
+            applyCoreTemplateSample(for: selectedType)
         }
     }
 
