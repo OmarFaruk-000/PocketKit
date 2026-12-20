@@ -67,7 +67,7 @@ struct UnitConverterView: View {
 
             if showFeedback {
                 Text(feedbackMessage)
-                    .font(.system(size: 13, weight: .medium))
+                    .font(PocketTypography.controlMedium)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
                     .background(feedbackIsError ? Color.red.opacity(0.9) : Color(nsColor: .controlBackgroundColor))
@@ -118,7 +118,7 @@ struct UnitConverterView: View {
 
     private func mainConverterScroll(includeHistoryBelow: Bool = false, horizontalPadding: CGFloat = 24) -> some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 18) {
                 categoryBar
                     .padding(.horizontal, horizontalPadding)
                     .padding(.top, 16)
@@ -150,7 +150,7 @@ struct UnitConverterView: View {
     }
 
     private var categoryBar: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             LiquidGlassSegmentedControl(
                 selection: $viewModel.selectedCategory,
                 items: ConversionCategory.allCases,
@@ -164,9 +164,10 @@ struct UnitConverterView: View {
                 get: { viewModel.searchText },
                 set: { viewModel.searchText = $0 }
             ))
+            .font(PocketTypography.control)
             .textFieldStyle(.plain)
             .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+            .padding(.vertical, 9)
             .background(Color(nsColor: .textBackgroundColor))
             .cornerRadius(8)
             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.secondary.opacity(0.2), lineWidth: 1))
@@ -177,7 +178,8 @@ struct UnitConverterView: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
                 Text("CONVERT FROM")
-                    .font(.caption)
+                    .font(PocketTypography.fieldLabel)
+                    .tracking(0.4)
                     .foregroundColor(.secondary)
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
@@ -188,7 +190,7 @@ struct UnitConverterView: View {
             if viewModel.selectedCategory == .digitalStorage {
                 HStack(spacing: 12) {
                     Text("Storage Standard")
-                        .font(.caption)
+                        .font(PocketTypography.fieldLabel)
                         .foregroundColor(.secondary)
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
@@ -199,12 +201,12 @@ struct UnitConverterView: View {
                     }
                     .labelsHidden()
                     .pickerStyle(.segmented)
-                    .frame(width: 150)
-                    .controlSize(.small)
+                    .frame(width: 164)
+                    .controlSize(.regular)
                 }
             }
 
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 10) {
                     TextField("0.0", text: $inputText)
                         .font(.system(size: 32, weight: .bold, design: .rounded))
@@ -220,7 +222,9 @@ struct UnitConverterView: View {
                         }
 
                     Button { viewModel.fromValueString = "0" } label: {
-                        Image(systemName: "xmark.circle.fill").foregroundColor(.secondary)
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 16))
+                            .foregroundColor(.secondary)
                     }
                     .buttonStyle(.plain)
 
@@ -228,14 +232,16 @@ struct UnitConverterView: View {
                         PasteboardHelper.copy(text: viewModel.fromValueString)
                         showFeedback(message: "Copied value", isError: false)
                     } label: {
-                        Image(systemName: "doc.on.doc").foregroundColor(.accentColor)
+                        Image(systemName: "doc.on.doc")
+                            .font(.system(size: 15))
+                            .foregroundColor(.accentColor)
                     }
                     .buttonStyle(.plain)
                 }
 
                 if viewModel.isBelowAbsoluteZero {
                     Text("Below absolute zero (-273.15 °C / 0 K) — physically impossible temperature")
-                        .font(.caption)
+                        .font(PocketTypography.helper)
                         .foregroundColor(.orange)
                         .padding(.leading, 4)
                 }
@@ -265,17 +271,18 @@ struct UnitConverterView: View {
                 Text(viewModel.currentUnits[index].name).tag(index)
             }
         }
+        .font(PocketTypography.control)
         .labelsHidden()
         .pickerStyle(.menu)
-        .frame(minWidth: 140)
+        .frame(minWidth: 148)
     }
 
     private var precisionPicker: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 10) {
             Text("Precision")
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
-                .font(.caption)
+                .font(PocketTypography.fieldLabel)
                 .foregroundColor(.secondary)
 
             Picker("Precision", selection: $viewModel.decimalPrecision) {
@@ -285,7 +292,7 @@ struct UnitConverterView: View {
             }
             .labelsHidden()
             .pickerStyle(.segmented)
-            .frame(width: 140)
+            .frame(width: 148)
         }
     }
 
@@ -300,13 +307,15 @@ struct UnitConverterView: View {
             showFeedback(message: "Saved to history", isError: false)
         } label: {
             Text("Save to History")
+                .font(PocketTypography.controlMedium)
         }
         .buttonStyle(.borderedProminent)
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     private var equivalentGrid: some View {
         LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 200, maximum: 360), spacing: 12)],
+            columns: [GridItem(.adaptive(minimum: 204, maximum: 360), spacing: 12)],
             spacing: 12
         ) {
             ForEach(viewModel.allConversions.filter { viewModel.searchText.isEmpty || $0.name.localizedCaseInsensitiveContains(viewModel.searchText) }) { conversion in
@@ -457,14 +466,17 @@ private struct HistorySidebar: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text("Recent")
-                    .font(.headline)
+                    .font(PocketTypography.cardTitle)
                 Spacer()
                 if !history.isEmpty {
                     if viewModel.isEditingHistory {
                         Button("Done") { viewModel.isEditingHistory = false; viewModel.deselectAllHistory() }
+                            .font(PocketTypography.controlMedium)
                     } else {
                         Button("Edit") { viewModel.isEditingHistory = true }
+                            .font(PocketTypography.controlMedium)
                         Button("Clear") { onClear() }
+                            .font(PocketTypography.controlMedium)
                     }
                 }
             }
@@ -476,7 +488,7 @@ private struct HistorySidebar: View {
                         if viewModel.selectedHistoryIDs.count == history.count { viewModel.deselectAllHistory() }
                         else { viewModel.selectAllHistory(history) }
                     }
-                    .font(.system(size: 12, weight: .medium))
+                    .font(PocketTypography.fieldLabel)
                     .foregroundStyle(Color.accentColor)
                     .buttonStyle(.plain)
 
@@ -487,9 +499,9 @@ private struct HistorySidebar: View {
                         onBulkDelete()
                     }
                     .disabled(count == 0)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(PocketTypography.fieldLabel)
                     .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
+                    .padding(.vertical, 5)
                     .background(
                         Capsule()
                             .fill(count > 0 ? Color.red : Color.primary.opacity(0.08))
@@ -518,16 +530,16 @@ private struct HistorySidebar: View {
                 .buttonStyle(.plain)
             }
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text("\(item.fromValue) \(extractSymbol(from: item.fromUnit))  →  \(item.toValue) \(extractSymbol(from: item.toUnit))")
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(PocketTypography.controlMedium.weight(.semibold))
                     .monospacedDigit()
                     .foregroundStyle(Color.primary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
 
                 Text("\(cleanUnitName(item.fromUnit)) to \(cleanUnitName(item.toUnit))")
-                    .font(.system(size: 11, weight: .regular))
+                    .font(PocketTypography.helper)
                     .foregroundStyle(Color.secondary)
                     .lineLimit(1)
             }
@@ -586,17 +598,20 @@ private struct StackedHistorySection: View {
     let onLoad: (ConversionRecord) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("Recent")
-                    .font(.headline)
+                    .font(PocketTypography.cardTitle)
                 Spacer()
                 if !history.isEmpty {
                     if viewModel.isEditingHistory {
                         Button("Done") { viewModel.isEditingHistory = false; viewModel.deselectAllHistory() }
+                            .font(PocketTypography.controlMedium)
                     } else {
                         Button("Edit") { viewModel.isEditingHistory = true }
+                            .font(PocketTypography.controlMedium)
                         Button("Clear") { onClear() }
+                            .font(PocketTypography.controlMedium)
                     }
                 }
             }
@@ -608,7 +623,7 @@ private struct StackedHistorySection: View {
                         if viewModel.selectedHistoryIDs.count == history.count { viewModel.deselectAllHistory() }
                         else { viewModel.selectAllHistory(history) }
                     }
-                    .font(.system(size: 12, weight: .medium))
+                    .font(PocketTypography.fieldLabel)
                     .foregroundStyle(Color.accentColor)
                     .buttonStyle(.plain)
 
@@ -619,9 +634,9 @@ private struct StackedHistorySection: View {
                         onBulkDelete()
                     }
                     .disabled(count == 0)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(PocketTypography.fieldLabel)
                     .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
+                    .padding(.vertical, 5)
                     .background(
                         Capsule()
                             .fill(count > 0 ? Color.red : Color.primary.opacity(0.08))
@@ -634,16 +649,16 @@ private struct StackedHistorySection: View {
 
             ForEach(history.prefix(10)) { item in
                 HStack {
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: 3) {
                         Text("\(item.fromValue) \(extractSymbol(from: item.fromUnit))  →  \(item.toValue) \(extractSymbol(from: item.toUnit))")
-                            .font(.system(size: 12.5, weight: .semibold))
+                            .font(PocketTypography.controlMedium.weight(.semibold))
                             .monospacedDigit()
                             .foregroundStyle(Color.primary)
                             .lineLimit(1)
                             .minimumScaleFactor(0.85)
 
                         Text("\(cleanUnitName(item.fromUnit)) to \(cleanUnitName(item.toUnit))")
-                            .font(.system(size: 11, weight: .regular))
+                            .font(PocketTypography.helper)
                             .foregroundStyle(Color.secondary)
                             .lineLimit(1)
                     }
@@ -651,13 +666,13 @@ private struct StackedHistorySection: View {
                     if !viewModel.isEditingHistory {
                         Button { onDelete(item) } label: { Image(systemName: "trash") }.buttonStyle(.plain)
                     } else {
-                         Button { viewModel.toggleHistorySelection(item.id) } label: {
+                        Button { viewModel.toggleHistorySelection(item.id) } label: {
                             Image(systemName: viewModel.selectedHistoryIDs.contains(item.id) ? "checkmark.circle.fill" : "circle")
                         }
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(.vertical, 8)
+                .padding(.vertical, 9)
                 .padding(.horizontal, 14)
                 .background(Color(nsColor: .controlBackgroundColor))
                 .cornerRadius(8)
@@ -696,18 +711,21 @@ private struct UnitResultCard: View {
     let onCopy: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             Text(conversion.name)
-                .font(.caption)
+                .font(PocketTypography.fieldLabel)
+                .foregroundStyle(.secondary)
             Text(conversion.value)
                 .font(.title2.bold().monospacedDigit())
-            HStack {
+            HStack(spacing: 8) {
                 Button("Copy", action: onCopy)
+                    .font(PocketTypography.controlMedium)
                 Button("Use", action: onUse)
+                    .font(PocketTypography.controlMedium)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        .padding(14)
+        .padding(16)
         .background(Color(nsColor: .controlBackgroundColor).opacity(0.55))
         .cornerRadius(10)
         .overlay(

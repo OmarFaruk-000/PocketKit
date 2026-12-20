@@ -13,16 +13,19 @@ import AppKit
 import UniformTypeIdentifiers
 
 extension QRCodeStudioView {
-    /// Computes a balanced square QR preview dimension that scales smoothly from
-    /// 960x600 up to wide/fullscreen windows so Preview and the full spacious Inspector
-    /// appear immediately on launch inside the scrollable right column without clipping.
+    /// Computes a generous, crisp square QR preview dimension that fills the
+    /// scrollable Preview card nicely (targeting ~270–312pt on standard desktop
+    /// widths) while scaling down smoothly (min 200pt, width-clamped) so 960×600
+    /// stays completely crisp and non-clipping.
     private func previewImageSize(
         availableWidth: CGFloat,
         availableHeight: CGFloat
     ) -> CGFloat {
-        let maxByHeight = max(148, min(268, (availableHeight - 320) * 0.46))
-        let maxByWidth = max(148, availableWidth - 88)
-        return min(268, min(maxByHeight, maxByWidth))
+        let maxSafeWidth = max(180, availableWidth - 48)
+        let widthTarget = availableWidth - 60
+        let heightTarget = max(216, (availableHeight - 160) * 0.54)
+        let ideal = min(312, max(200, min(widthTarget, heightTarget)))
+        return min(ideal, maxSafeWidth).rounded(.down)
     }
 
     // Live QR Preview Card: Import button, QR image, WCAG contrast badge, metadata pills, export actions, and drop target
@@ -37,8 +40,8 @@ extension QRCodeStudioView {
             availableWidth: columnWidth,
             availableHeight: availableHeight
         )
-        let cardPadding: CGFloat = isCompactHeight ? 10 : 16
-        let innerSpacing: CGFloat = isCompactHeight ? 8 : 12
+        let cardPadding: CGFloat = isCompactHeight ? 14 : 18
+        let innerSpacing: CGFloat = isCompactHeight ? 11 : 14
         let useCrispNearestInterpolation = viewModel.moduleStyle == .sharp
             && viewModel.finderEyeStyle == .square
             && !viewModel.hasActiveCenterMark
@@ -112,32 +115,32 @@ extension QRCodeStudioView {
                 .frame(width: imageSize, height: imageSize)
 
                 // Honest Vision-Verified Scan Status Badge
-                HStack(spacing: 5) {
+                HStack(spacing: 6) {
                     if viewModel.scanVerificationState == .verifying {
                         ProgressView()
                             .controlSize(.mini)
                     } else if let symbolName = viewModel.scanStatusSymbolName {
                         Image(systemName: symbolName)
-                            .font(.caption)
+                            .font(PocketTypography.meta)
                     }
 
                     Text(viewModel.scanStatusDisplayText)
-                        .font(.caption)
+                        .font(PocketTypography.meta)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.82)
+                        .minimumScaleFactor(0.85)
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, isCompactHeight ? 5 : 6)
+                .padding(.horizontal, 12)
+                .padding(.vertical, isCompactHeight ? 5.5 : 6.5)
                 .background(Color(nsColor: .controlBackgroundColor))
                 .foregroundColor(viewModel.scanStatusColor)
-                .cornerRadius(6)
+                .cornerRadius(7)
                 .accessibilityLabel("QR scan verification status")
                 .accessibilityValue(viewModel.scanStatusDisplayText)
 
                 // Compact Metadata Pills (EC, resolution, interactive raw payload bytes)
                 ViewThatFits(in: .horizontal) {
-                    metadataPillsRow(spacing: 8, horizontalPadding: 8)
-                    metadataPillsRow(spacing: 6, horizontalPadding: 6)
+                    metadataPillsRow(spacing: 8, horizontalPadding: 9)
+                    metadataPillsRow(spacing: 6, horizontalPadding: 7)
                 }
             } else {
                 VStack(spacing: 12) {
@@ -150,11 +153,12 @@ extension QRCodeStudioView {
                             .accessibilityLabel("Generating QR code")
                     } else {
                         Text("Enter details to generate live QR")
+                            .font(PocketTypography.control)
                             .foregroundColor(.secondary)
                     }
                     if let message = viewModel.validationMessage {
                         Text(message)
-                            .font(.caption)
+                            .font(PocketTypography.helper)
                             .foregroundColor(.orange)
                             .multilineTextAlignment(.center)
                             .padding(.horizontal, 12)
@@ -163,10 +167,23 @@ extension QRCodeStudioView {
                 .frame(maxWidth: .infinity, minHeight: imageSize)
             }
 
-            // Single-row Export Action Buttons
+            // Single-row Export Action Buttons (comfortably proportioned, zero truncation at 960×600)
             ViewThatFits(in: .horizontal) {
-                actionButtonsRow(spacing: isCompactHeight ? 8 : 10, controlSize: .regular)
-                actionButtonsRow(spacing: 6, controlSize: .small)
+                actionButtonsRow(
+                    spacing: isCompactHeight ? 8 : 10,
+                    controlSize: .large,
+                    labelFont: PocketTypography.controlMedium
+                )
+                actionButtonsRow(
+                    spacing: 7,
+                    controlSize: .regular,
+                    labelFont: PocketTypography.controlMedium
+                )
+                actionButtonsRow(
+                    spacing: 5,
+                    controlSize: .small,
+                    labelFont: PocketTypography.fieldLabel
+                )
             }
         }
         .sheet(isPresented: $viewModel.isBatchSheetPresented) {
@@ -226,11 +243,11 @@ extension QRCodeStudioView {
 
     private func metadataPill(_ text: String, horizontalPadding: CGFloat) -> some View {
         Text(text)
-            .font(.system(size: 10, weight: .medium, design: .monospaced))
+            .font(PocketTypography.monoMeta)
             .lineLimit(1)
             .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, horizontalPadding)
-            .padding(.vertical, 4)
+            .padding(.vertical, 5)
             .background(adaptiveCardBackground)
             .cornerRadius(6)
             .overlay(
@@ -239,11 +256,16 @@ extension QRCodeStudioView {
             )
     }
 
-    private func actionButtonsRow(spacing: CGFloat, controlSize: ControlSize) -> some View {
+    private func actionButtonsRow(
+        spacing: CGFloat,
+        controlSize: ControlSize,
+        labelFont: Font
+    ) -> some View {
         QRActionBarView(
             viewModel: viewModel,
             spacing: spacing,
             controlSize: controlSize,
+            labelFont: labelFont,
             onFeedback: showFeedback
         )
     }
@@ -253,11 +275,11 @@ extension QRCodeStudioView {
             if showFeedback {
                 HStack(spacing: 7) {
                     Image(systemName: feedbackIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                        .font(.caption.weight(.semibold))
+                        .font(PocketTypography.controlMedium)
                         .foregroundStyle(feedbackIsError ? Color.orange : Color.green)
 
                     Text(feedbackMessage)
-                        .font(.caption.weight(.semibold))
+                        .font(PocketTypography.controlMedium)
                         .foregroundStyle(.white)
                         .lineLimit(1)
                 }
@@ -310,6 +332,7 @@ private struct QRActionBarView: View {
     let viewModel: QRCodeViewModel
     let spacing: CGFloat
     let controlSize: ControlSize
+    let labelFont: Font
     let onFeedback: (String, Bool) -> Void
 
     @State private var showFormatGuide: Bool = false
@@ -326,6 +349,7 @@ private struct QRActionBarView: View {
                 onFeedback(success ? "Copied to clipboard" : "Failed to copy", !success)
             } label: {
                 Label("Copy Image", systemImage: "doc.on.doc")
+                    .font(labelFont)
                     .labelStyle(.titleAndIcon)
             }
             .fixedSize(horizontal: true, vertical: false)
@@ -386,6 +410,7 @@ private struct QRActionBarView: View {
                 .disabled(!hasValidQR)
             } label: {
                 Label("Export", systemImage: "square.and.arrow.down")
+                    .font(labelFont)
                     .labelStyle(.titleAndIcon)
             }
             .fixedSize(horizontal: true, vertical: false)
@@ -397,6 +422,7 @@ private struct QRActionBarView: View {
                     preview: SharePreview("PocketKit-QR.png", image: Image(nsImage: qrImage))
                 ) {
                     Label("Share", systemImage: "square.and.arrow.up")
+                        .font(labelFont)
                         .labelStyle(.titleAndIcon)
                 }
                 .fixedSize(horizontal: true, vertical: false)
@@ -404,6 +430,7 @@ private struct QRActionBarView: View {
             } else {
                 Button {} label: {
                     Label("Share", systemImage: "square.and.arrow.up")
+                        .font(labelFont)
                         .labelStyle(.titleAndIcon)
                 }
                 .fixedSize(horizontal: true, vertical: false)
@@ -415,9 +442,9 @@ private struct QRActionBarView: View {
                 showFormatGuide.toggle()
             } label: {
                 Image(systemName: "info.circle")
-                    .font(controlSize == .small ? .callout : .body)
+                    .font(.system(size: controlSize == .small ? 13 : 14.5))
                     .foregroundStyle(colorScheme == .light ? Color.primary.opacity(0.70) : Color.secondary)
-                    .frame(width: 22, height: 22)
+                    .frame(width: 24, height: 24)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
@@ -437,9 +464,10 @@ private struct QRFormatGuidePopoverView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 6) {
                 Image(systemName: "info.circle.fill")
+                    .font(.system(size: 14))
                     .foregroundStyle(.secondary)
                 Text("Export Format Guide")
-                    .font(.headline)
+                    .font(PocketTypography.cardTitle)
             }
 
             Divider()
@@ -471,25 +499,25 @@ private struct QRFormatGuidePopoverView: View {
             }
         }
         .padding(16)
-        .frame(width: 320, alignment: .leading)
+        .frame(width: 340, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
     }
 
     private func formatRow(icon: String, title: String, detail: LocalizedStringKey) -> some View {
-        HStack(alignment: .top, spacing: 9) {
+        HStack(alignment: .top, spacing: 10) {
             Image(systemName: icon)
-                .font(.callout)
+                .font(.system(size: 13.5))
                 .foregroundStyle(.secondary)
                 .frame(width: 18, alignment: .center)
-                .padding(.top, 1)
+                .padding(.top, 2)
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(title)
-                    .font(.subheadline.weight(.semibold))
+                    .font(PocketTypography.sectionTitle)
                     .foregroundStyle(.primary)
 
                 Text(detail)
-                    .font(.caption)
+                    .font(PocketTypography.helper)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -587,8 +615,8 @@ private struct QRPreviewDropCard<Content: View>: View {
                     }
 
                     Divider()
-                        .frame(height: 12)
-                        .padding(.horizontal, 3)
+                        .frame(height: 14)
+                        .padding(.horizontal, 4)
 
                     QRPreviewHeaderIconButton(
                         systemImage: "arrow.counterclockwise",
@@ -647,16 +675,17 @@ private struct QRPreviewDropCard<Content: View>: View {
                         }
                     } label: {
                         Label("Import", systemImage: "qrcode.viewfinder")
+                            .font(PocketTypography.fieldLabel)
                             .labelStyle(.titleAndIcon)
                     }
-                    .controlSize(.small)
+                    .controlSize(.regular)
                     .fixedSize(horizontal: true, vertical: false)
                     .help("Import & Decode QR Image (or Drop Image Here)")
                     .accessibilityLabel("Import and decode QR code image")
                 }
                 .fixedSize(horizontal: true, vertical: false)
             }
-            .padding(.bottom, isCompactHeight ? -4 : -2)
+            .padding(.bottom, isCompactHeight ? -2 : 0)
 
             VStack(alignment: .center, spacing: innerSpacing) {
                 content()
@@ -736,17 +765,17 @@ private struct QRPreviewDropCard<Content: View>: View {
                 )
                 .padding(2)
 
-            HStack(spacing: 7) {
+            HStack(spacing: 8) {
                 Image(systemName: "qrcode.viewfinder")
-                    .font(.subheadline.weight(.semibold))
+                    .font(PocketTypography.sectionTitle)
                     .foregroundStyle(Color.accentColor)
 
                 Text("Drop QR Image to Decode")
-                    .font(.subheadline.weight(.semibold))
+                    .font(PocketTypography.sectionTitle)
                     .foregroundStyle(.primary)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 9)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
             .background(.regularMaterial, in: Capsule())
             .overlay(
                 Capsule()
@@ -848,14 +877,14 @@ private struct QRPreviewHeaderIconButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: systemImage)
-                .font(.system(size: 11.5, weight: .medium))
+                .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(iconForeground)
-                .frame(width: 22, height: 22)
+                .frame(width: 26, height: 26)
                 .background(
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .fill(iconBackground)
                 )
-                .contentShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
         .buttonStyle(.plain)
         .disabled(!isEnabled)

@@ -17,23 +17,24 @@ extension QRCodeStudioView.StudioInspectorCard {
         let captionPointSize = Int((viewModel.outputDimension * viewModel.captionSize).rounded())
         let isAtCharacterLimit = viewModel.captionText.count >= QRCodeViewModel.maxCaptionLength
 
-        return VStack(alignment: .leading, spacing: isCompactHeight ? 9 : 11) {
+        return VStack(alignment: .leading, spacing: isCompactHeight ? 11 : 13) {
             // Label Text Input + Character Counter + Inline Clear Button
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .firstTextBaseline) {
                     Text("Label Text")
-                        .font(.caption)
+                        .font(PocketTypography.fieldLabel)
                         .foregroundColor(.secondary)
 
                     Spacer()
 
                     Text("\(viewModel.captionText.count)/\(QRCodeViewModel.maxCaptionLength)")
-                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                        .font(PocketTypography.monoMeta)
                         .foregroundColor(isAtCharacterLimit ? .orange : .secondary)
                 }
 
-                HStack(spacing: 6) {
+                HStack(spacing: 8) {
                     TextField("Optional label (e.g., Scan to Connect)", text: $viewModel.captionText)
+                        .font(PocketTypography.control)
                         .textFieldStyle(.roundedBorder)
                         .controlSize(.regular)
                         .accessibilityLabel("QR code caption text")
@@ -42,7 +43,8 @@ extension QRCodeStudioView.StudioInspectorCard {
                         Button("Clear") {
                             viewModel.clearCaption()
                         }
-                        .controlSize(.small)
+                        .font(PocketTypography.controlMedium)
+                        .controlSize(.regular)
                         .fixedSize(horizontal: true, vertical: false)
                         .accessibilityLabel("Clear caption text")
                     }
@@ -52,11 +54,11 @@ extension QRCodeStudioView.StudioInspectorCard {
             Divider()
 
             // Caption Formatting Controls (softly dimmed when caption text is empty)
-            VStack(alignment: .leading, spacing: isCompactHeight ? 9 : 11) {
+            VStack(alignment: .leading, spacing: isCompactHeight ? 11 : 13) {
                 // Position: Bottom | Top
                 HStack(alignment: .center, spacing: 10) {
                     Text("Position")
-                        .font(.caption)
+                        .font(PocketTypography.fieldLabel)
                         .foregroundColor(.secondary)
                         .lineLimit(1)
 
@@ -76,10 +78,10 @@ extension QRCodeStudioView.StudioInspectorCard {
                 }
 
                 // Typeface & Weight (Clean 2-Column Picker Row)
-                HStack(alignment: .top, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .top, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 6) {
                         Text("Font")
-                            .font(.caption)
+                            .font(PocketTypography.fieldLabel)
                             .foregroundColor(.secondary)
                             .lineLimit(1)
 
@@ -96,14 +98,14 @@ extension QRCodeStudioView.StudioInspectorCard {
                         }
                         .pickerStyle(.menu)
                         .labelsHidden()
-                        .controlSize(.small)
+                        .controlSize(.regular)
                         .accessibilityLabel("Caption font style")
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
 
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: 6) {
                         Text("Weight")
-                            .font(.caption)
+                            .font(PocketTypography.fieldLabel)
                             .foregroundColor(.secondary)
                             .lineLimit(1)
 
@@ -120,7 +122,7 @@ extension QRCodeStudioView.StudioInspectorCard {
                         }
                         .pickerStyle(.menu)
                         .labelsHidden()
-                        .controlSize(.small)
+                        .controlSize(.regular)
                         .accessibilityLabel("Caption font weight")
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -129,15 +131,16 @@ extension QRCodeStudioView.StudioInspectorCard {
                 // Optional Custom Caption Color Switch + Inline ColorPicker
                 HStack(alignment: .center, spacing: 10) {
                     Toggle(
-                        "Custom Color",
                         isOn: discreteStyleBinding(
                             \.useCustomCaptionColor,
                             actionName: "Caption Color"
                         )
-                    )
+                    ) {
+                        Text("Custom Color")
+                            .font(PocketTypography.fieldLabel)
+                    }
                     .toggleStyle(.switch)
                     .controlSize(.small)
-                    .font(.caption)
                     .fixedSize(horizontal: true, vertical: false)
                     .accessibilityLabel("Use custom caption color")
 
@@ -153,33 +156,33 @@ extension QRCodeStudioView.StudioInspectorCard {
                             )
                         )
                         .labelsHidden()
-                        .controlSize(.small)
+                        .controlSize(.regular)
                         .accessibilityLabel("Caption text color")
                     } else {
                         Text("Matches Foreground")
-                            .font(.caption2)
+                            .font(PocketTypography.helper)
                             .foregroundColor(.secondary)
                             .lineLimit(1)
                     }
                 }
 
                 // Proportional Size Slider (Small to Large)
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 6) {
                     HStack {
                         Text("Size")
-                            .font(.caption)
+                            .font(PocketTypography.fieldLabel)
                             .foregroundColor(.secondary)
 
                         Spacer()
 
                         Text("\(captionPointSize) pt")
-                            .font(.system(size: 11, weight: .medium, design: .monospaced))
+                            .font(PocketTypography.monoMeta)
                             .foregroundColor(.secondary)
                     }
 
                     HStack(spacing: 8) {
                         Text("Small")
-                            .font(.caption2)
+                            .font(PocketTypography.helper)
                             .foregroundColor(.secondary)
 
                         Slider(
@@ -193,12 +196,12 @@ extension QRCodeStudioView.StudioInspectorCard {
                                 }
                             }
                         )
-                        .controlSize(.small)
+                        .controlSize(.regular)
                         .accessibilityLabel("Caption size")
                         .accessibilityValue("\(captionPointSize) points")
 
                         Text("Large")
-                            .font(.caption2)
+                            .font(PocketTypography.helper)
                             .foregroundColor(.secondary)
                     }
                 }

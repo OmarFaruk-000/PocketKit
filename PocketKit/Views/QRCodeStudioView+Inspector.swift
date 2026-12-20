@@ -12,7 +12,7 @@
 import SwiftUI
 
 extension QRCodeStudioView {
-    // MARK: - Studio Inspector Card (Compact Tabbed Panel)
+    // MARK: - Studio Inspector Card (Spacious Tabbed Panel)
 
     struct StudioInspectorCard: View {
         @Bindable var viewModel: QRCodeViewModel
@@ -58,10 +58,10 @@ extension QRCodeStudioView {
         }
 
         var body: some View {
-            let horizontalPadding: CGFloat = isCompactHeight ? 12 : 14
-            let verticalPadding: CGFloat = isCompactHeight ? 12 : 14
+            let horizontalPadding: CGFloat = isCompactHeight ? 14 : 18
+            let verticalPadding: CGFloat = isCompactHeight ? 14 : 18
 
-            VStack(alignment: .leading, spacing: isCompactHeight ? 10 : 12) {
+            VStack(alignment: .leading, spacing: isCompactHeight ? 12 : 14) {
                 // Inspector Header + Native Liquid Glass Tab Switcher
                 ViewThatFits(in: .horizontal) {
                     inspectorHeaderRow(tabControlSize: .regular)
@@ -161,7 +161,7 @@ extension QRCodeStudioView {
         private func inspectorHeaderRow(tabControlSize: ControlSize) -> some View {
             HStack(alignment: .center, spacing: 8) {
                 Text("Inspector")
-                    .font(.headline)
+                    .font(PocketTypography.cardTitle)
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
 

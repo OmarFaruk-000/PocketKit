@@ -103,13 +103,13 @@ struct QRBatchExportSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             headerSection
-                .padding(.horizontal, 20)
+                .padding(.horizontal, 22)
                 .padding(.top, 18)
-                .padding(.bottom, 14)
+                .padding(.bottom, 16)
 
             Divider()
 
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 14) {
                 inputToolbarRow
 
                 if let errorMessage = viewModel.batchErrorMessage {
@@ -132,15 +132,15 @@ struct QRBatchExportSheet: View {
                     skippedRowsSummarySection(rows: activeSkippedRows)
                 }
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 14)
+            .padding(.horizontal, 22)
+            .padding(.vertical, 16)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
 
             Divider()
 
             footerSection
-                .padding(.horizontal, 20)
-                .padding(.vertical, 14)
+                .padding(.horizontal, 22)
+                .padding(.vertical, 16)
         }
         .frame(width: sheetSize.width, height: sheetSize.height)
         .background(Color(nsColor: .windowBackgroundColor))
@@ -154,23 +154,23 @@ struct QRBatchExportSheet: View {
             ZStack {
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
                     .fill(Color.accentColor.opacity(colorScheme == .light ? 0.12 : 0.20))
-                    .frame(width: 34, height: 34)
+                    .frame(width: 36, height: 36)
 
                 Image(systemName: "square.stack.3d.up.fill")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(Color.accentColor)
             }
 
             VStack(alignment: .leading, spacing: 3) {
                 Text("Batch QR Export")
-                    .font(.title3.weight(.semibold))
+                    .font(PocketTypography.cardTitle)
                     .foregroundStyle(.primary)
 
-                HStack(spacing: 5) {
+                HStack(spacing: 6) {
                     Image(systemName: "paintbrush")
-                        .font(.system(size: 10, weight: .medium))
+                        .font(PocketTypography.meta)
                     Text("Uses active Studio style, colors & logo • Fast batch mode")
-                        .font(.caption)
+                        .font(PocketTypography.helper)
                 }
                 .foregroundStyle(.secondary)
             }
@@ -187,16 +187,20 @@ struct QRBatchExportSheet: View {
                 viewModel.importBatchCSVFile()
             } label: {
                 Label("Import CSV / TXT...", systemImage: "doc.badge.plus")
+                    .font(PocketTypography.controlMedium)
                     .labelStyle(.titleAndIcon)
             }
-            .controlSize(.small)
+            .controlSize(.regular)
+            .fixedSize(horizontal: true, vertical: false)
             .disabled(viewModel.isBatchExporting)
             .accessibilityLabel("Import CSV or plain text file")
 
             Button("Load Sample") {
                 viewModel.loadBatchSampleInput()
             }
-            .controlSize(.small)
+            .font(PocketTypography.controlMedium)
+            .controlSize(.regular)
+            .fixedSize(horizontal: true, vertical: false)
             .disabled(viewModel.isBatchExporting)
             .accessibilityLabel("Load sample batch CSV rows")
 
@@ -205,31 +209,33 @@ struct QRBatchExportSheet: View {
             Button("Clear") {
                 viewModel.clearBatchInput()
             }
-            .controlSize(.small)
+            .font(PocketTypography.controlMedium)
+            .controlSize(.regular)
+            .fixedSize(horizontal: true, vertical: false)
             .disabled(viewModel.isBatchExporting || viewModel.batchRawInput.isEmpty)
             .accessibilityLabel("Clear batch input")
         }
     }
 
     private func importErrorStrip(message: String) -> some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 7) {
             Image(systemName: "exclamationmark.triangle.fill")
-                .font(.caption)
+                .font(PocketTypography.meta)
                 .foregroundStyle(.orange)
 
             Text(message)
-                .font(.caption)
+                .font(PocketTypography.helper)
                 .foregroundStyle(.primary)
                 .lineLimit(1)
 
             Spacer(minLength: 4)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
         .background(Color.orange.opacity(colorScheme == .light ? 0.12 : 0.18))
-        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .strokeBorder(Color.orange.opacity(0.35), lineWidth: 1)
         )
     }
@@ -237,22 +243,22 @@ struct QRBatchExportSheet: View {
     private var inputEditorBox: some View {
         ZStack(alignment: .topLeading) {
             TextEditor(text: $viewModel.batchRawInput)
-                .font(.system(.caption, design: .monospaced))
+                .font(PocketTypography.monoControl)
                 .scrollContentBackground(.hidden)
-                .padding(8)
+                .padding(10)
                 .disabled(viewModel.isBatchExporting)
                 .accessibilityLabel("Batch QR payloads or CSV rows")
 
             if viewModel.batchRawInput.isEmpty {
                 Text("Paste one URL/text per line, or CSV: payload,filename,caption")
-                    .font(.system(.caption, design: .monospaced))
+                    .font(PocketTypography.monoControl)
                     .foregroundStyle(.tertiary)
-                    .padding(.horizontal, 13)
-                    .padding(.vertical, 10)
+                    .padding(.horizontal, 15)
+                    .padding(.vertical, 12)
                     .allowsHitTesting(false)
             }
         }
-        .frame(minHeight: 110, maxHeight: .infinity)
+        .frame(minHeight: 112, maxHeight: .infinity)
         .background(Color(nsColor: .textBackgroundColor))
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(
@@ -264,23 +270,25 @@ struct QRBatchExportSheet: View {
     // MARK: - Live Parse & Filename Preview Strip
 
     private var parsePreviewStrip: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                HStack(spacing: 5) {
+                HStack(spacing: 6) {
                     Circle()
                         .fill(validItems.isEmpty ? Color.secondary.opacity(0.5) : Color.green)
                         .frame(width: 7, height: 7)
 
                     Text("\(validItems.count) ready to export")
-                        .font(.caption.weight(.semibold))
+                        .font(PocketTypography.fieldLabel.weight(.semibold))
+                        .monospacedDigit()
                         .foregroundStyle(.primary)
 
                     Text("•")
-                        .font(.caption)
+                        .font(PocketTypography.meta)
                         .foregroundStyle(.tertiary)
 
                     Text("\(parseResult.skippedRows.count) skipped")
-                        .font(.caption.weight(parseResult.skippedRows.isEmpty ? .regular : .semibold))
+                        .font(parseResult.skippedRows.isEmpty ? PocketTypography.fieldLabel : PocketTypography.fieldLabel.weight(.semibold))
+                        .monospacedDigit()
                         .foregroundStyle(parseResult.skippedRows.isEmpty ? Color.secondary : Color.orange)
                 }
 
@@ -288,10 +296,10 @@ struct QRBatchExportSheet: View {
 
                 if !viewModel.batchRawInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     Text(parseResult.detectedFormatDescription)
-                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .font(PocketTypography.monoMeta)
                         .foregroundStyle(.secondary)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 2.5)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3)
                         .background(adaptivePillBackground)
                         .clipShape(Capsule())
                         .overlay(
@@ -302,21 +310,21 @@ struct QRBatchExportSheet: View {
             }
 
             if !validItems.isEmpty {
-                HStack(spacing: 5) {
+                HStack(spacing: 6) {
                     Image(systemName: "doc.text")
-                        .font(.system(size: 10))
+                        .font(PocketTypography.meta)
                         .foregroundStyle(.tertiary)
 
                     Text(resolvedFilenamePreview)
-                        .font(.system(size: 11, design: .monospaced))
+                        .font(PocketTypography.monoMeta)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
             }
         }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
         .background(adaptiveCardBackground)
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(
@@ -328,31 +336,57 @@ struct QRBatchExportSheet: View {
     // MARK: - Output Format & CSV Caption Options
 
     private var formatOptionsRow: some View {
-        HStack(spacing: 12) {
-            Picker("Format", selection: $viewModel.batchExportFormat) {
-                ForEach(QRBatchExportFormat.allCases) { format in
-                    Text(format.label).tag(format)
-                }
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                formatPicker
+                formatSpecLabel
+                Spacer(minLength: 8)
+                csvCaptionToggle
             }
-            .pickerStyle(.menu)
-            .frame(maxWidth: 250)
-            .disabled(viewModel.isBatchExporting)
-            .accessibilityLabel("Batch export format")
 
-            Text(formatSpecSummary)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-
-            Spacer(minLength: 8)
-
-            Toggle("Use CSV captions", isOn: $viewModel.batchUsePerRowCaption)
-                .toggleStyle(.checkbox)
-                .font(.caption)
-                .controlSize(.small)
-                .disabled(viewModel.isBatchExporting)
-                .help("Override Studio caption text when a CSV row includes a non-empty caption column")
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 12) {
+                    formatPicker
+                    formatSpecLabel
+                    Spacer(minLength: 4)
+                }
+                csvCaptionToggle
+            }
         }
+    }
+
+    private var formatPicker: some View {
+        Picker("Format", selection: $viewModel.batchExportFormat) {
+            ForEach(QRBatchExportFormat.allCases) { format in
+                Text(format.label).tag(format)
+            }
+        }
+        .font(PocketTypography.control)
+        .pickerStyle(.menu)
+        .frame(maxWidth: 260)
+        .fixedSize(horizontal: true, vertical: false)
+        .disabled(viewModel.isBatchExporting)
+        .accessibilityLabel("Batch export format")
+    }
+
+    private var formatSpecLabel: some View {
+        Text(formatSpecSummary)
+            .font(PocketTypography.meta)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private var csvCaptionToggle: some View {
+        Toggle(isOn: $viewModel.batchUsePerRowCaption) {
+            Text("Use CSV captions")
+                .font(PocketTypography.fieldLabel)
+        }
+        .toggleStyle(.checkbox)
+        .controlSize(.regular)
+        .fixedSize(horizontal: true, vertical: false)
+        .disabled(viewModel.isBatchExporting)
+        .help("Override Studio caption text when a CSV row includes a non-empty caption column")
     }
 
     // MARK: - Live Progress Bar
@@ -362,18 +396,19 @@ struct QRBatchExportSheet: View {
         let total = max(viewModel.batchProgress?.total ?? validItems.count, 1)
         let currentFilename = viewModel.batchProgress?.currentFilename ?? ""
 
-        return VStack(alignment: .leading, spacing: 6) {
+        return VStack(alignment: .leading, spacing: 7) {
             ProgressView(value: Double(min(completed, total)), total: Double(total))
                 .progressViewStyle(.linear)
 
             HStack(spacing: 6) {
                 Text("Exporting \(completed) of \(total)")
-                    .font(.caption.monospacedDigit().weight(.medium))
+                    .font(PocketTypography.fieldLabel)
+                    .monospacedDigit()
                     .foregroundStyle(.primary)
 
                 if !currentFilename.isEmpty {
                     Text("— \(currentFilename)")
-                        .font(.system(size: 11, design: .monospaced))
+                        .font(PocketTypography.monoMeta)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -412,16 +447,16 @@ struct QRBatchExportSheet: View {
 
         return HStack(spacing: 10) {
             Image(systemName: iconName)
-                .font(.system(size: 14, weight: .semibold))
+                .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(accentColor)
 
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(summaryTitle)
-                    .font(.subheadline.weight(.semibold))
+                    .font(PocketTypography.sectionTitle)
                     .foregroundStyle(.primary)
 
                 Text(report.outputFolderURL.lastPathComponent)
-                    .font(.caption2)
+                    .font(PocketTypography.helper)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -433,13 +468,15 @@ struct QRBatchExportSheet: View {
                 viewModel.revealBatchOutputFolder()
             } label: {
                 Label("Reveal in Finder", systemImage: "folder")
+                    .font(PocketTypography.controlMedium)
                     .labelStyle(.titleAndIcon)
             }
-            .controlSize(.small)
+            .controlSize(.regular)
+            .fixedSize(horizontal: true, vertical: false)
             .accessibilityLabel("Reveal exported QR codes folder in Finder")
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 9)
+        .padding(.vertical, 10)
         .background(accentColor.opacity(colorScheme == .light ? 0.10 : 0.16))
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(
@@ -449,28 +486,28 @@ struct QRBatchExportSheet: View {
     }
 
     private func skippedRowsSummarySection(rows: [QRBatchSkippedRow]) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 5) {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
                 Image(systemName: "info.circle.fill")
-                    .font(.caption2)
+                    .font(PocketTypography.meta)
                     .foregroundStyle(.orange)
                 Text("Skipped Rows (\(rows.count))")
-                    .font(.caption.weight(.semibold))
+                    .font(PocketTypography.fieldLabel.weight(.semibold))
                     .foregroundStyle(.primary)
                 Spacer(minLength: 4)
             }
 
             ScrollView(.vertical, showsIndicators: true) {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 5) {
                     ForEach(rows) { skipped in
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
                             Text("Row \(skipped.rowNumber):")
-                                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                .font(PocketTypography.monoMeta)
                                 .foregroundStyle(.orange)
                                 .fixedSize(horizontal: true, vertical: false)
 
                             Text(skipped.reason)
-                                .font(.caption)
+                                .font(PocketTypography.helper)
                                 .foregroundStyle(.primary)
                                 .lineLimit(1)
                                 .truncationMode(.tail)
@@ -481,10 +518,10 @@ struct QRBatchExportSheet: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(minHeight: 36, maxHeight: 74)
+            .frame(minHeight: 38, maxHeight: 78)
         }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
         .background(Color.orange.opacity(colorScheme == .light ? 0.07 : 0.12))
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(
@@ -504,9 +541,12 @@ struct QRBatchExportSheet: View {
                     viewModel.cancelBatchExport()
                 } label: {
                     Label("Cancel Export", systemImage: "xmark.circle")
+                        .font(PocketTypography.controlMedium)
                         .labelStyle(.titleAndIcon)
                 }
                 .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .fixedSize(horizontal: true, vertical: false)
                 .tint(.red)
                 .keyboardShortcut(.cancelAction)
                 .accessibilityLabel("Cancel batch QR export")
@@ -514,6 +554,9 @@ struct QRBatchExportSheet: View {
                 Button(viewModel.batchReport != nil ? "Done" : "Close") {
                     viewModel.isBatchSheetPresented = false
                 }
+                .font(PocketTypography.controlMedium)
+                .controlSize(.large)
+                .fixedSize(horizontal: true, vertical: false)
                 .keyboardShortcut(.cancelAction)
                 .accessibilityLabel("Close batch export sheet")
 
@@ -523,9 +566,12 @@ struct QRBatchExportSheet: View {
                     viewModel.chooseFolderAndStartBatchExport()
                 } label: {
                     Label("Choose Folder & Export...", systemImage: "folder.badge.plus")
+                        .font(PocketTypography.controlMedium)
                         .labelStyle(.titleAndIcon)
                 }
                 .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .fixedSize(horizontal: true, vertical: false)
                 .disabled(validItems.isEmpty)
                 .accessibilityLabel("Choose destination folder and export batch QR codes")
             }

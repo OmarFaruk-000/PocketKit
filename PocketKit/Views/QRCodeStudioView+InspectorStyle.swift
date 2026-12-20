@@ -13,17 +13,17 @@ extension QRCodeStudioView.StudioInspectorCard {
     // MARK: - Style Tab Content
 
     var styleTabContent: some View {
-        VStack(alignment: .leading, spacing: isCompactHeight ? 10 : 12) {
+        VStack(alignment: .leading, spacing: isCompactHeight ? 12 : 14) {
             // Foreground / Swap / Background Controls (prevent truncation at 960x600 with sidebar open)
             ViewThatFits(in: .horizontal) {
                 colorControlsRow(compact: false)
                 colorControlsRow(compact: true)
             }
 
-            // 4 Color Presets (Compact 2x2 Grid)
+            // 4 Color Presets (Spacious 2x2 Grid)
             LazyVGrid(
-                columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)],
-                spacing: 6
+                columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)],
+                spacing: 8
             ) {
                 ForEach(QRPreset.presets) { preset in
                     Button {
@@ -35,23 +35,24 @@ extension QRCodeStudioView.StudioInspectorCard {
                         HStack(spacing: 8) {
                             RoundedRectangle(cornerRadius: 4)
                                 .fill(preset.foreground)
-                                .frame(width: 14, height: 14)
+                                .frame(width: 15, height: 15)
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 4)
                                         .strokeBorder(adaptiveBorderColor, lineWidth: 0.75)
                                 )
 
                             Text(preset.name)
-                                .font(.caption)
+                                .font(PocketTypography.controlMedium)
                                 .lineLimit(1)
+                                .minimumScaleFactor(0.9)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 6)
+                        .frame(minHeight: 34)
+                        .padding(.horizontal, 10)
                         .background(adaptiveCardBackground)
-                        .cornerRadius(6)
+                        .cornerRadius(8)
                         .overlay(
-                            RoundedRectangle(cornerRadius: 6)
+                            RoundedRectangle(cornerRadius: 8)
                                 .strokeBorder(adaptiveBorderColor, lineWidth: 1)
                         )
                     }
@@ -60,10 +61,10 @@ extension QRCodeStudioView.StudioInspectorCard {
                 }
             }
 
-            // Compact User-Saved Custom Style Presets ("My Presets")
+            // User-Saved Custom Style Presets ("My Presets")
             myPresetsSection
 
-            // Compact Surface & Gradient Toggles
+            // Surface & Gradient Toggles
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 14) {
                     transparentBackgroundToggle
@@ -71,7 +72,7 @@ extension QRCodeStudioView.StudioInspectorCard {
                     foregroundGradientToggle
                 }
 
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 8) {
                     transparentBackgroundToggle
                     foregroundGradientToggle
                 }
@@ -88,14 +89,15 @@ extension QRCodeStudioView.StudioInspectorCard {
                             actionName: "Gradient Color"
                         )
                     )
+                    .font(PocketTypography.fieldLabel)
                     .lineLimit(1)
                     .accessibilityLabel("Gradient end color")
 
                     Spacer(minLength: 6)
 
-                    HStack(spacing: 6) {
+                    HStack(spacing: 8) {
                         Text("Direction")
-                            .font(.caption)
+                            .font(PocketTypography.fieldLabel)
                             .foregroundColor(.secondary)
                             .lineLimit(1)
 
@@ -112,17 +114,17 @@ extension QRCodeStudioView.StudioInspectorCard {
                         }
                         .pickerStyle(.menu)
                         .labelsHidden()
-                        .controlSize(.small)
-                        .frame(width: 98)
+                        .controlSize(.regular)
+                        .frame(width: 106)
                         .accessibilityLabel("Gradient direction")
                     }
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
                 .background(Color(nsColor: .controlBackgroundColor))
-                .cornerRadius(6)
+                .cornerRadius(8)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 6)
+                    RoundedRectangle(cornerRadius: 8)
                         .strokeBorder(
                             colorScheme == .light ? Color.black.opacity(0.22) : adaptiveBorderColor.opacity(0.65),
                             lineWidth: 1
@@ -130,20 +132,22 @@ extension QRCodeStudioView.StudioInspectorCard {
                 )
             }
 
-            // Compact 2-Column / Stacked Inline Shape Selectors (Modules & Eyes)
+            // 2-Column / Stacked Inline Shape Selectors (Modules & Eyes)
             ViewThatFits(in: .horizontal) {
                 shapeSelectorsRow(layout: .twoColumnRegular)
                 shapeSelectorsRow(layout: .stackedInlineRegular)
                 shapeSelectorsRow(layout: .stackedInlineSmall)
             }
 
-            // Quiet Zone (Margin) & Error Correction (Compact 2-Column Row)
+            // Quiet Zone (Margin) & Error Correction (2-Column Row)
             HStack(alignment: .top, spacing: 14) {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 6) {
                     Text("Quiet Zone (Margin): \(viewModel.margin, specifier: "%.0f")")
-                        .font(.caption)
+                        .font(PocketTypography.fieldLabel)
+                        .monospacedDigit()
                         .foregroundColor(.secondary)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.9)
 
                     Slider(
                         value: $viewModel.margin,
@@ -157,15 +161,15 @@ extension QRCodeStudioView.StudioInspectorCard {
                             }
                         }
                     )
-                    .controlSize(.small)
+                    .controlSize(.regular)
                     .accessibilityLabel("Quiet zone margin")
                     .accessibilityValue("\(viewModel.margin, specifier: "%.0f") modules")
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 6) {
                     Text("Error Correction")
-                        .font(.caption)
+                        .font(PocketTypography.fieldLabel)
                         .foregroundColor(.secondary)
                         .lineLimit(1)
 
@@ -179,7 +183,7 @@ extension QRCodeStudioView.StudioInspectorCard {
                         ForEach(QRCorrectionLevel.allCases) { Text($0.label).tag($0) }
                     }
                     .labelsHidden()
-                    .controlSize(.small)
+                    .controlSize(.regular)
                     .disabled(viewModel.isErrorCorrectionLocked)
                     .help(viewModel.isErrorCorrectionLocked ? "Auto-boosted to High (30%) while center mark is active" : "")
                     .accessibilityLabel("Error correction level")
@@ -192,11 +196,11 @@ extension QRCodeStudioView.StudioInspectorCard {
     // MARK: - Custom Style Presets Section ("My Presets")
 
     private var myPresetsSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center, spacing: 8) {
                 Text("My Presets")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
+                    .font(PocketTypography.sectionTitle)
+                    .foregroundColor(.primary)
                     .lineLimit(1)
 
                 Spacer(minLength: 4)
@@ -205,11 +209,11 @@ extension QRCodeStudioView.StudioInspectorCard {
                     viewModel.presentSavePresetSheet()
                 } label: {
                     Label("Save Style", systemImage: "plus")
-                        .font(.caption.weight(.medium))
+                        .font(PocketTypography.fieldLabel)
                         .lineLimit(1)
                 }
                 .labelStyle(.titleAndIcon)
-                .controlSize(.small)
+                .controlSize(.regular)
                 .fixedSize(horizontal: true, vertical: false)
                 .help("Save current QR colors, shapes, and logo as a reusable preset (⌥⌘S)")
                 .accessibilityLabel("Save current style as preset")
@@ -231,12 +235,12 @@ extension QRCodeStudioView.StudioInspectorCard {
 
             if viewModel.customPresets.isEmpty {
                 Text("Save your current colors, shapes, and logo to reuse anytime.")
-                    .font(.caption)
+                    .font(PocketTypography.helper)
                     .foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 8) {
                         ForEach(viewModel.customPresets) { preset in
                             customPresetPill(preset)
                         }
@@ -251,11 +255,11 @@ extension QRCodeStudioView.StudioInspectorCard {
         Button {
             viewModel.applyCustomPreset(preset)
         } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: 7) {
                 presetSwatch(for: preset.snapshot)
 
                 Text(preset.name)
-                    .font(.caption)
+                    .font(PocketTypography.controlMedium)
                     .lineLimit(1)
 
                 if preset.hasIncludedCenterMarkIndicator {
@@ -264,19 +268,19 @@ extension QRCodeStudioView.StudioInspectorCard {
                             ? "photo"
                             : "star.square"
                     )
-                    .font(.system(size: 9.5, weight: .medium))
+                    .font(.system(size: 11, weight: .medium))
                     .foregroundColor(.secondary)
                 }
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
+            .padding(.horizontal, 10)
+            .frame(minHeight: 32)
             .background(adaptiveCardBackground)
-            .cornerRadius(6)
+            .cornerRadius(7)
             .overlay(
-                RoundedRectangle(cornerRadius: 6)
+                RoundedRectangle(cornerRadius: 7)
                     .strokeBorder(adaptiveBorderColor, lineWidth: 1)
             )
-            .contentShape(RoundedRectangle(cornerRadius: 6))
+            .contentShape(RoundedRectangle(cornerRadius: 7))
         }
         .buttonStyle(.plain)
         .help("Click to apply • Right-click to rename or delete")
@@ -315,7 +319,7 @@ extension QRCodeStudioView.StudioInspectorCard {
                         endPoint: points.end
                     )
                 )
-                .frame(width: 14, height: 14)
+                .frame(width: 15, height: 15)
                 .overlay(
                     swatchShape
                         .strokeBorder(adaptiveBorderColor, lineWidth: 0.75)
@@ -323,7 +327,7 @@ extension QRCodeStudioView.StudioInspectorCard {
         } else {
             swatchShape
                 .fill(snapshot.foregroundColor.color)
-                .frame(width: 14, height: 14)
+                .frame(width: 15, height: 15)
                 .overlay(
                     swatchShape
                         .strokeBorder(adaptiveBorderColor, lineWidth: 0.75)
@@ -340,7 +344,7 @@ extension QRCodeStudioView.StudioInspectorCard {
     }
 
     private func colorControlsRow(compact: Bool) -> some View {
-        HStack(spacing: compact ? 3 : 4) {
+        HStack(spacing: compact ? 4 : 6) {
             ColorPicker(
                 "Foreground",
                 selection: coalescedColorBinding(
@@ -349,25 +353,28 @@ extension QRCodeStudioView.StudioInspectorCard {
                     actionName: "Foreground Color"
                 )
             )
-            .font(compact ? .caption : .subheadline)
-            .controlSize(.small)
+            .font(compact ? PocketTypography.meta : PocketTypography.fieldLabel)
+            .controlSize(compact ? .small : .regular)
             .lineLimit(1)
             .fixedSize(horizontal: true, vertical: false)
             .accessibilityLabel("QR code foreground color")
 
-            Spacer(minLength: 2)
+            Spacer(minLength: 4)
 
-            Button("Swap") {
+            Button {
                 viewModel.performUndoableStyleMutation(actionName: "Swap Colors") {
                     viewModel.swapColors()
                 }
+            } label: {
+                Text("Swap")
+                    .font(compact ? PocketTypography.meta : PocketTypography.fieldLabel)
             }
-            .controlSize(.small)
+            .controlSize(compact ? .small : .regular)
             .fixedSize(horizontal: true, vertical: false)
             .disabled(viewModel.isTransparentBackground)
             .accessibilityLabel("Swap foreground and background colors")
 
-            Spacer(minLength: 2)
+            Spacer(minLength: 4)
 
             ColorPicker(
                 "Background",
@@ -377,8 +384,8 @@ extension QRCodeStudioView.StudioInspectorCard {
                     actionName: "Background Color"
                 )
             )
-            .font(compact ? .caption : .subheadline)
-            .controlSize(.small)
+            .font(compact ? PocketTypography.meta : PocketTypography.fieldLabel)
+            .controlSize(compact ? .small : .regular)
             .lineLimit(1)
             .fixedSize(horizontal: true, vertical: false)
             .disabled(viewModel.isTransparentBackground)
@@ -390,15 +397,16 @@ extension QRCodeStudioView.StudioInspectorCard {
 
     private var transparentBackgroundToggle: some View {
         Toggle(
-            "Transparent BG",
             isOn: discreteStyleBinding(
                 \.isTransparentBackground,
                 actionName: "Transparent Background"
             )
-        )
+        ) {
+            Text("Transparent BG")
+                .font(PocketTypography.fieldLabel)
+        }
         .toggleStyle(.switch)
         .controlSize(.small)
-        .font(.caption)
         .fixedSize(horizontal: true, vertical: false)
         .help("Render QR code with a transparent background")
         .accessibilityLabel("Transparent background")
@@ -406,15 +414,16 @@ extension QRCodeStudioView.StudioInspectorCard {
 
     private var foregroundGradientToggle: some View {
         Toggle(
-            "Gradient",
             isOn: discreteStyleBinding(
                 \.useGradient,
                 actionName: "Gradient"
             )
-        )
+        ) {
+            Text("Gradient")
+                .font(PocketTypography.fieldLabel)
+        }
         .toggleStyle(.switch)
         .controlSize(.small)
-        .font(.caption)
         .fixedSize(horizontal: true, vertical: false)
         .help("Apply a linear gradient to the QR code foreground")
         .accessibilityLabel("Foreground gradient")
@@ -439,10 +448,10 @@ extension QRCodeStudioView.StudioInspectorCard {
 
         switch layout {
         case .twoColumnRegular:
-            HStack(alignment: .top, spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .top, spacing: 14) {
+                VStack(alignment: .leading, spacing: 6) {
                     Text("Modules")
-                        .font(.caption)
+                        .font(PocketTypography.fieldLabel)
                         .foregroundColor(.secondary)
                         .lineLimit(1)
 
@@ -458,9 +467,9 @@ extension QRCodeStudioView.StudioInspectorCard {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 6) {
                     Text("Eyes")
-                        .font(.caption)
+                        .font(PocketTypography.fieldLabel)
                         .foregroundColor(.secondary)
                         .lineLimit(1)
 
@@ -481,10 +490,10 @@ extension QRCodeStudioView.StudioInspectorCard {
             let controlSize: ControlSize = (layout == .stackedInlineRegular) ? .regular : .small
             let segmentMinWidth: CGFloat = (layout == .stackedInlineRegular) ? 216 : 188
 
-            VStack(alignment: .leading, spacing: isCompactHeight ? 7 : 8) {
+            VStack(alignment: .leading, spacing: isCompactHeight ? 9 : 10) {
                 HStack(alignment: .center, spacing: 8) {
                     Text("Modules")
-                        .font(.caption)
+                        .font(PocketTypography.fieldLabel)
                         .foregroundColor(.secondary)
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
@@ -504,7 +513,7 @@ extension QRCodeStudioView.StudioInspectorCard {
 
                 HStack(alignment: .center, spacing: 8) {
                     Text("Eyes")
-                        .font(.caption)
+                        .font(PocketTypography.fieldLabel)
                         .foregroundColor(.secondary)
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
@@ -541,11 +550,12 @@ private struct QRSaveStylePresetPopoverView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             Text("Save Style Preset")
-                .font(.headline)
+                .font(PocketTypography.cardTitle)
 
             TextField("e.g. Brand Dark, Print Minimal", text: $presetName)
+                .font(PocketTypography.control)
                 .textFieldStyle(.roundedBorder)
                 .focused($isNameFieldFocused)
                 .onSubmit {
@@ -553,11 +563,13 @@ private struct QRSaveStylePresetPopoverView: View {
                 }
                 .accessibilityLabel("Style preset name")
 
-            Toggle("Include Logo / Center Mark", isOn: $includeCenterMark)
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .font(.caption)
-                .accessibilityLabel("Include logo or center mark")
+            Toggle(isOn: $includeCenterMark) {
+                Text("Include Logo / Center Mark")
+                    .font(PocketTypography.fieldLabel)
+            }
+            .toggleStyle(.switch)
+            .controlSize(.small)
+            .accessibilityLabel("Include logo or center mark")
 
             HStack(spacing: 8) {
                 Spacer()
@@ -565,20 +577,22 @@ private struct QRSaveStylePresetPopoverView: View {
                 Button("Cancel") {
                     onDismiss()
                 }
+                .font(PocketTypography.controlMedium)
                 .keyboardShortcut(.cancelAction)
-                .controlSize(.small)
+                .controlSize(.regular)
 
                 Button("Save") {
                     submit()
                 }
+                .font(PocketTypography.controlMedium)
                 .keyboardShortcut(.defaultAction)
                 .buttonStyle(.borderedProminent)
-                .controlSize(.small)
+                .controlSize(.regular)
                 .disabled(trimmedName.isEmpty)
             }
         }
-        .padding(14)
-        .frame(width: 280)
+        .padding(16)
+        .frame(width: 300)
         .onAppear {
             isNameFieldFocused = true
         }

@@ -218,7 +218,7 @@ struct QRCodeStudioView: View {
                         columnWidth: max(0, size.width - 28),
                         availableHeight: size.height,
                         isCompactHeight: true,
-                        fixedImageSize: 170,
+                        fixedImageSize: 220,
                         fillsAvailableHeight: false
                     )
 
@@ -269,7 +269,7 @@ struct QRCodeStudioView: View {
         verticalPadding: CGFloat,
         isCompactHeight: Bool
     ) -> some View {
-        let cardSpacing: CGFloat = isCompactHeight ? 12 : 14
+        let cardSpacing: CGFloat = isCompactHeight ? 14 : 16
 
         return ScrollView(.vertical, showsIndicators: true) {
             VStack(alignment: .center, spacing: cardSpacing) {
@@ -378,15 +378,15 @@ private struct DynamicInputCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .center, spacing: 8) {
-                HStack(spacing: 7) {
+                HStack(spacing: 8) {
                     Image(systemName: viewModel.selectedType.sidebarIcon)
-                        .font(.subheadline.weight(.semibold))
+                        .font(.system(size: 14.5, weight: .semibold))
                         .foregroundStyle(.secondary)
 
                     Text(viewModel.selectedType.displayTitle)
-                        .font(.headline)
+                        .font(PocketTypography.cardTitle)
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                 }
@@ -396,22 +396,24 @@ private struct DynamicInputCard: View {
                 Button("Sample") {
                     viewModel.applySample()
                 }
-                .controlSize(.small)
+                .font(PocketTypography.controlMedium)
+                .controlSize(.regular)
                 .fixedSize(horizontal: true, vertical: false)
                 .accessibilityLabel("Load sample \(viewModel.selectedType.displayTitle) data")
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 16)
 
             switch viewModel.selectedType {
             case .urlText:
-                VStack(spacing: 10) {
+                VStack(spacing: 12) {
                     TextEditor(text: $viewModel.inputText)
+                        .font(PocketTypography.control)
                         .frame(
                             minHeight: fillsAvailableHeight ? 96 : 124,
                             maxHeight: fillsAvailableHeight ? .infinity : 124
                         )
                         .textFieldStyle(.plain)
-                        .padding(8)
+                        .padding(10)
                         .background(Color(nsColor: .textBackgroundColor))
                         .cornerRadius(8)
                         .overlay(
@@ -422,6 +424,8 @@ private struct DynamicInputCard: View {
 
                     HStack {
                         Button("Clear") { viewModel.inputText = "" }
+                            .font(PocketTypography.controlMedium)
+                            .fixedSize(horizontal: true, vertical: false)
                             .accessibilityLabel("Clear input")
                         Spacer()
                         Button("Paste") {
@@ -429,18 +433,20 @@ private struct DynamicInputCard: View {
                                 viewModel.inputText = clipboard
                             }
                         }
+                        .font(PocketTypography.controlMedium)
+                        .fixedSize(horizontal: true, vertical: false)
                         .accessibilityLabel("Paste from clipboard")
                     }
                 }
-                .padding(.horizontal, 14)
+                .padding(.horizontal, 16)
                 .frame(maxHeight: fillsAvailableHeight ? .infinity : nil, alignment: .top)
 
             case .wifi:
                 if fillsAvailableHeight {
-                    VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 12) {
                         ScrollView(.vertical, showsIndicators: true) {
                             wifiFormFields
-                                .padding(.horizontal, 14)
+                                .padding(.horizontal, 16)
                                 .padding(.vertical, 3)
                         }
                         .scrollBounceBehavior(.basedOnSize)
@@ -450,39 +456,39 @@ private struct DynamicInputCard: View {
                             wifiScanningPrivacyStrip
                             wifiFooterRow
                         }
-                        .padding(.horizontal, 14)
+                        .padding(.horizontal, 16)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 } else {
-                    VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 12) {
                         wifiFormFields
                         wifiScanningPrivacyStrip
                         wifiFooterRow
                     }
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, 16)
                 }
 
             case .vcard:
                 if fillsAvailableHeight {
-                    VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 12) {
                         ScrollView(.vertical, showsIndicators: true) {
                             contactFormFields
-                                .padding(.horizontal, 14)
+                                .padding(.horizontal, 16)
                                 .padding(.vertical, 3)
                         }
                         .scrollBounceBehavior(.basedOnSize)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
 
                         contactFooterRow
-                            .padding(.horizontal, 14)
+                            .padding(.horizontal, 16)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 } else {
-                    VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 12) {
                         contactFormFields
                         contactFooterRow
                     }
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, 16)
                 }
 
             case .email:
@@ -522,49 +528,49 @@ private struct DynamicInputCard: View {
                 )
             }
         }
-        .padding(.vertical, 14)
+        .padding(.vertical, 16)
         .frame(
             maxWidth: .infinity,
             maxHeight: fillsAvailableHeight ? .infinity : nil,
             alignment: .top
         )
         .background(adaptiveCardBackground)
-        .cornerRadius(10)
+        .cornerRadius(12)
         .overlay(
-            RoundedRectangle(cornerRadius: 10)
+            RoundedRectangle(cornerRadius: 12)
                 .strokeBorder(adaptiveBorderColor, lineWidth: 1)
         )
     }
 
     private var wifiScanningPrivacyStrip: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: 7) {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Image(systemName: wifiCompatibilitySymbol)
-                    .font(.system(size: 11, weight: .medium))
+                    .font(PocketTypography.meta)
                     .foregroundStyle(viewModel.wifiSecurityType == .wep ? .orange : .secondary)
-                    .frame(width: 14, alignment: .center)
+                    .frame(width: 15, alignment: .center)
 
                 Text(wifiCompatibilitySummary)
-                    .font(.caption)
+                    .font(PocketTypography.helper)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            HStack(alignment: .firstTextBaseline, spacing: 7) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Image(systemName: "lock.shield")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(PocketTypography.meta)
                     .foregroundStyle(.secondary)
-                    .frame(width: 14, alignment: .center)
+                    .frame(width: 15, alignment: .center)
 
                 Text(wifiHistoryPrivacySummary)
-                    .font(.caption)
+                    .font(PocketTypography.helper)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 11)
-        .padding(.vertical, 9)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
         .background(adaptiveSubtleSurfaceBackground)
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(
@@ -580,6 +586,8 @@ private struct DynamicInputCard: View {
             Button("Clear") {
                 viewModel.clearWiFiFields()
             }
+            .font(PocketTypography.controlMedium)
+            .fixedSize(horizontal: true, vertical: false)
             .disabled(!viewModel.hasWiFiFormInput)
             .accessibilityLabel("Clear Wi-Fi fields")
             Spacer()
@@ -587,7 +595,7 @@ private struct DynamicInputCard: View {
     }
 
     private var wifiFormFields: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 11) {
             TextField("Network Name (SSID)", text: $viewModel.wifiSSID)
                 .accessibilityLabel("WiFi network name")
 
@@ -603,7 +611,7 @@ private struct DynamicInputCard: View {
             .accessibilityLabel("WiFi encryption type")
 
             if viewModel.wifiSecurityType.isEnterpriseEAP {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 10) {
                     TextField("Identity (Username)", text: $viewModel.wifiEAPIdentity)
                         .accessibilityLabel("EAP identity username")
 
@@ -628,7 +636,7 @@ private struct DynamicInputCard: View {
                     TextField("Anonymous Identity (Optional)", text: $viewModel.wifiEAPAnonymousIdentity)
                         .accessibilityLabel("EAP anonymous identity")
                 }
-                .padding(10)
+                .padding(12)
                 .background(adaptiveSubtleSurfaceBackground)
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .overlay(
@@ -639,12 +647,14 @@ private struct DynamicInputCard: View {
 
             Toggle(isOn: $viewModel.wifiIsHidden) {
                 Text("Hidden Network")
+                    .font(PocketTypography.control)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .toggleStyle(.switch)
             .controlSize(.small)
             .accessibilityLabel("Hidden network")
         }
+        .font(PocketTypography.control)
         .textFieldStyle(.roundedBorder)
     }
 
@@ -653,6 +663,8 @@ private struct DynamicInputCard: View {
             Button("Clear") {
                 viewModel.clearContactFields()
             }
+            .font(PocketTypography.controlMedium)
+            .fixedSize(horizontal: true, vertical: false)
             .disabled(!viewModel.hasContactFormInput)
             .accessibilityLabel("Clear contact fields")
             Spacer()
@@ -660,7 +672,7 @@ private struct DynamicInputCard: View {
     }
 
     private var contactFormFields: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             // Primary Fields (Always Visible)
             HStack(spacing: 8) {
                 TextField("First Name", text: $viewModel.contactFirstName)
@@ -690,7 +702,7 @@ private struct DynamicInputCard: View {
                 filledCount: viewModel.contactMorePhonesAndAddressFilledCount,
                 isExpanded: $showMorePhonesAndAddress
             ) {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 9) {
                     TextField("Work Phone", text: $viewModel.contactWorkPhone)
                         .accessibilityLabel("Contact work phone")
 
@@ -737,7 +749,7 @@ private struct DynamicInputCard: View {
                         )
                     }
                 }
-                .padding(.top, 8)
+                .padding(.top, 9)
             }
             .padding(.top, 2)
 
@@ -747,14 +759,14 @@ private struct DynamicInputCard: View {
                 filledCount: viewModel.contactPersonalSocialNotesFilledCount,
                 isExpanded: $showPersonalSocialNotes
             ) {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 9) {
                     TextField("Nickname", text: $viewModel.contactNickname)
                         .accessibilityLabel("Contact nickname")
 
                     HStack(alignment: .center, spacing: 8) {
                         Toggle(isOn: $viewModel.contactIncludeBirthday) {
                             Text("Birthday")
-                                .font(.subheadline)
+                                .font(PocketTypography.control)
                                 .foregroundStyle(.primary)
                         }
                         .toggleStyle(.switch)
@@ -771,7 +783,7 @@ private struct DynamicInputCard: View {
                             )
                             .labelsHidden()
                             .datePickerStyle(.field)
-                            .controlSize(.small)
+                            .controlSize(.regular)
                             .accessibilityLabel("Contact birthday date")
                         }
                     }
@@ -782,16 +794,16 @@ private struct DynamicInputCard: View {
                     TextField("GitHub", text: $viewModel.contactGitHub)
                         .accessibilityLabel("Contact GitHub profile")
 
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: 5) {
                         Text("Notes")
-                            .font(.caption)
+                            .font(PocketTypography.fieldLabel)
                             .foregroundStyle(.secondary)
 
                         TextEditor(text: $viewModel.contactNotes)
-                            .font(.body)
+                            .font(PocketTypography.control)
                             .textFieldStyle(.plain)
-                            .frame(minHeight: 64, maxHeight: 92)
-                            .padding(6)
+                            .frame(minHeight: 68, maxHeight: 96)
+                            .padding(8)
                             .background(Color(nsColor: .textBackgroundColor))
                             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                             .overlay(
@@ -804,9 +816,10 @@ private struct DynamicInputCard: View {
                             .accessibilityLabel("Contact notes")
                     }
                 }
-                .padding(.top, 8)
+                .padding(.top, 9)
             }
         }
+        .font(PocketTypography.control)
         .textFieldStyle(.roundedBorder)
     }
 
@@ -852,15 +865,15 @@ private struct ContactDisclosureSection<Content: View>: View {
                     isExpanded.toggle()
                 }
             } label: {
-                HStack(spacing: 7) {
+                HStack(spacing: 8) {
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(.secondary)
                         .rotationEffect(.degrees(isExpanded ? 90 : 0))
                         .frame(width: 14, height: 14, alignment: .center)
 
                     Text(title)
-                        .font(.subheadline.weight(.medium))
+                        .font(PocketTypography.sectionTitle)
                         .foregroundStyle(.primary)
                         .lineLimit(1)
 
@@ -868,16 +881,16 @@ private struct ContactDisclosureSection<Content: View>: View {
 
                     if !isExpanded && filledCount > 0 {
                         Text("\(filledCount)")
-                            .font(.system(size: 10, weight: .medium, design: .monospaced))
+                            .font(PocketTypography.monoMeta)
                             .foregroundStyle(.secondary)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 1.5)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
                             .background(surfaceBorder.opacity(0.65))
                             .clipShape(Capsule())
                     }
                 }
-                .padding(.vertical, 6)
-                .padding(.horizontal, 6)
+                .padding(.vertical, 7)
+                .padding(.horizontal, 7)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
@@ -894,12 +907,12 @@ private struct ContactDisclosureSection<Content: View>: View {
 
             if isExpanded {
                 content()
-                    .padding(.horizontal, 6)
-                    .padding(.bottom, 6)
+                    .padding(.horizontal, 7)
+                    .padding(.bottom, 7)
             }
         }
-        .padding(.horizontal, 4)
-        .padding(.vertical, 4)
+        .padding(.horizontal, 5)
+        .padding(.vertical, 5)
         .background(surfaceBackground)
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(
@@ -937,14 +950,17 @@ private struct ExportResolutionCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: isCompactHeight ? 9 : 12) {
+        let horizontalPadding: CGFloat = isCompactHeight ? 14 : 18
+        let verticalPadding: CGFloat = isCompactHeight ? 14 : 18
+
+        VStack(alignment: .leading, spacing: isCompactHeight ? 11 : 14) {
             Text("Export Resolution")
-                .font(.headline)
-                .padding(.horizontal, isCompactHeight ? 12 : 14)
+                .font(PocketTypography.cardTitle)
+                .padding(.horizontal, horizontalPadding)
 
             LazyVGrid(
-                columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)],
-                spacing: isCompactHeight ? 6 : 8
+                columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)],
+                spacing: isCompactHeight ? 8 : 10
             ) {
                 ForEach([512, 1024, 2048, 4096], id: \.self) { size in
                     let isSelected = Int(Double(viewModel.outputDimension).rounded()) == size
@@ -958,24 +974,26 @@ private struct ExportResolutionCard: View {
                         }
                     } label: {
                         Text(formattedResolutionLabel(size))
-                            .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
+                            .font(isSelected ? PocketTypography.controlMedium.weight(.semibold) : PocketTypography.controlMedium)
+                            .monospacedDigit()
+                            .lineLimit(1)
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, isCompactHeight ? 5 : 6)
+                            .frame(minHeight: isCompactHeight ? 36 : 38)
                             .background(isSelected ? Color.accentColor.opacity(0.16) : adaptiveCardBackground)
                             .foregroundColor(isSelected ? .accentColor : .primary)
-                            .cornerRadius(6)
+                            .cornerRadius(8)
                             .overlay(
-                                RoundedRectangle(cornerRadius: 6)
-                                    .strokeBorder(isSelected ? Color.accentColor : adaptiveBorderColor, lineWidth: 1)
+                                RoundedRectangle(cornerRadius: 8)
+                                    .strokeBorder(isSelected ? Color.accentColor : adaptiveBorderColor, lineWidth: isSelected ? 1.25 : 1)
                             )
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Set export resolution to \(size) pixels")
                 }
             }
-            .padding(.horizontal, isCompactHeight ? 12 : 14)
+            .padding(.horizontal, horizontalPadding)
         }
-        .padding(.vertical, isCompactHeight ? 10 : 14)
+        .padding(.vertical, verticalPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(adaptiveCardBackground)
         .cornerRadius(12)

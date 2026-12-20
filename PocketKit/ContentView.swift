@@ -90,15 +90,16 @@ struct ContentView: View {
                 AppHeaderView()
                     .padding(.horizontal, 16)
                     .padding(.top, 52)
-                    .padding(.bottom, 24)
+                    .padding(.bottom, 22)
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text("UTILITIES")
-                        .font(.system(size: 10, weight: .bold))
+                        .font(PocketTypography.meta.weight(.semibold))
+                        .tracking(0.5)
                         .foregroundColor(.secondary)
                         .padding(.horizontal, 12)
-                        .padding(.top, 16)
-                        .padding(.bottom, 4)
+                        .padding(.top, 14)
+                        .padding(.bottom, 5)
 
                     qrStudioSection
 
@@ -352,7 +353,7 @@ struct QRStudioTopLevelRow: View {
         HStack(spacing: 0) {
             Button(action: onChevron) {
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: 11, weight: .semibold))
                     .foregroundColor(isSelected ? .white.opacity(0.85) : .secondary)
                     .rotationEffect(.degrees(isExpanded ? 90 : 0))
                     .frame(width: 24, height: 24)
@@ -371,14 +372,16 @@ struct QRStudioTopLevelRow: View {
                     Image(systemName: ToolSection.qrCode.icon)
                         .font(.system(size: 14))
                     Text(ToolSection.qrCode.rawValue)
-                        .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                        .font(isSelected ? PocketTypography.controlMedium.weight(.semibold) : PocketTypography.controlMedium)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.9)
                     Spacer()
                 }
                 .contentShape(Rectangle())
             }.buttonStyle(.plain)
         }
         .padding(.horizontal, 2)
-        .padding(.vertical, 4)
+        .padding(.vertical, 5)
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(isSelected ? Color.accentColor : (isHovered ? Color.primary.opacity(0.08) : Color.clear)))
         .foregroundColor(isSelected ? .white : .primary)
         .onHover { isHovered = $0 }
@@ -398,9 +401,9 @@ struct QRTemplateRowView: View {
                     .font(.system(size: 13))
                     .frame(width: 18, alignment: .center)
                 Text(template.displayTitle)
-                    .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                    .font(isSelected ? PocketTypography.controlMedium.weight(.semibold) : PocketTypography.control)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.85)
+                    .minimumScaleFactor(0.88)
                 Spacer()
             }
             .contentShape(Rectangle())
@@ -433,8 +436,8 @@ struct DevToolsTopLevelRow: View {
         HStack(spacing: 0) {
             Button(action: onChevron) {
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundColor(.secondary)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(isSelected ? .white.opacity(0.85) : .secondary)
                     .rotationEffect(.degrees(isExpanded ? 90 : 0))
                     .frame(width: 24, height: 24)
                     .contentShape(Rectangle())
@@ -452,14 +455,16 @@ struct DevToolsTopLevelRow: View {
                     Image(systemName: ToolSection.textTools.icon)
                         .font(.system(size: 14))
                     Text(ToolSection.textTools.rawValue)
-                        .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                        .font(isSelected ? PocketTypography.controlMedium.weight(.semibold) : PocketTypography.controlMedium)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.9)
                     Spacer()
                 }
                 .contentShape(Rectangle())
             }.buttonStyle(.plain)
         }
         .padding(.horizontal, 2)
-        .padding(.vertical, 4)
+        .padding(.vertical, 5)
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(isSelected ? Color.accentColor : (isHovered ? Color.primary.opacity(0.08) : Color.clear)))
         .foregroundColor(isSelected ? .white : .primary)
         .onHover { isHovered = $0 }
@@ -479,7 +484,7 @@ struct SubToolRowView: View {
         HStack(spacing: 0) {
             Button(action: onChevron) {
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: 11, weight: .semibold))
                     .foregroundColor(isSelected ? .white.opacity(0.85) : .secondary)
                     .rotationEffect(.degrees(isExpanded ? 90 : 0))
                     .frame(width: 24, height: 24)
@@ -498,9 +503,9 @@ struct SubToolRowView: View {
                     Image(systemName: tool.icon)
                         .font(.system(size: 13))
                     Text(tool.rawValue)
-                        .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                        .font(isSelected ? PocketTypography.controlMedium.weight(.semibold) : PocketTypography.control)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.85)
+                        .minimumScaleFactor(0.88)
                     Spacer()
                 }
                 .contentShape(Rectangle())
@@ -508,7 +513,7 @@ struct SubToolRowView: View {
         }
         .padding(.leading, 10)
         .padding(.trailing, 6)
-        .padding(.vertical, 4)
+        .padding(.vertical, 5)
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(isSelected ? Color.accentColor : (isHovered ? Color.primary.opacity(0.08) : Color.clear)))
         .foregroundColor(isSelected ? .white : .primary)
         .onHover { isHovered = $0 }
@@ -525,11 +530,16 @@ struct ActionRowView: View {
         Button(action: action) {
             HStack(spacing: 8) {
                 Image(systemName: symbol)
-                    .font(.system(size: 11)).foregroundColor(.secondary).frame(width: 18)
-                Text(label).font(.system(size: 12, weight: .regular))
+                    .font(.system(size: 12))
+                    .foregroundColor(.secondary)
+                    .frame(width: 18)
+                Text(label)
+                    .font(PocketTypography.fieldLabel.weight(.regular))
+                    .lineLimit(1)
                 Spacer()
             }
-            .padding(.horizontal, 10).padding(.vertical, 4)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
             .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(isHovered ? Color.primary.opacity(0.06) : Color.clear))
         }
         .buttonStyle(.plain)
@@ -550,13 +560,35 @@ struct UrlModeRowView: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 8) {
-                ZStack { if isActive { Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)).foregroundColor(.accentColor) } }.frame(width: 14)
-                Image(systemName: symbol).font(.system(size: 11)).foregroundColor(.secondary).frame(width: 18)
-                Text(label).font(.system(size: 12, weight: isActive ? .semibold : .regular)).foregroundColor(isActive ? .primary : .primary.opacity(0.85))
+                ZStack {
+                    if isActive {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundColor(.accentColor)
+                    }
+                }
+                .frame(width: 14)
+
+                Image(systemName: symbol)
+                    .font(.system(size: 12))
+                    .foregroundColor(.secondary)
+                    .frame(width: 18)
+
+                Text(label)
+                    .font(isActive ? PocketTypography.fieldLabel.weight(.semibold) : PocketTypography.fieldLabel.weight(.regular))
+                    .foregroundColor(isActive ? .primary : .primary.opacity(0.85))
+                    .lineLimit(1)
+
                 Spacer()
-                if isActive { Circle().fill(Color.accentColor).frame(width: 6, height: 6) }
+
+                if isActive {
+                    Circle()
+                        .fill(Color.accentColor)
+                        .frame(width: 6, height: 6)
+                }
             }
-            .padding(.horizontal, 10).padding(.vertical, 4)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
             .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(isHovered ? Color.primary.opacity(0.06) : Color.clear))
         }
         .buttonStyle(.plain)
@@ -574,10 +606,14 @@ struct SidebarRowView: View {
         Button(action: action) {
             HStack(spacing: 12) {
                 Image(systemName: tool.icon).font(.system(size: 14))
-                Text(tool.rawValue).font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                Text(tool.rawValue)
+                    .font(isSelected ? PocketTypography.controlMedium.weight(.semibold) : PocketTypography.controlMedium)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.9)
                 Spacer()
             }
-            .padding(.horizontal, 12).padding(.vertical, 6)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
             .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(isSelected ? Color.accentColor : (isHovered ? Color.primary.opacity(0.08) : Color.clear)))
         }
         .buttonStyle(.plain)
@@ -595,13 +631,13 @@ struct AppHeaderView: View {
                     .frame(width: 36, height: 36)
                 Image(systemName: "square.grid.2x2.fill").font(.system(size: 18, weight: .semibold)).foregroundColor(.white)
             }
-            VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text("PocketKit").font(.system(size: 16, weight: .bold))
                 Text("Zero Dependencies • Offline")
-                    .font(.system(size: 10, weight: .medium))
+                    .font(PocketTypography.helper)
                     .foregroundColor(.secondary)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.85)
+                    .minimumScaleFactor(0.82)
             }
         }
     }

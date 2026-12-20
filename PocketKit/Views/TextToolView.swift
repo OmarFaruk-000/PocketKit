@@ -207,19 +207,19 @@ struct TextToolView: View {
     @ViewBuilder
     private var jsonStatusStrip: some View {
         if selectedTool == .json {
-            HStack(spacing: 6) {
+            HStack(spacing: 7) {
                 Circle()
                     .fill(viewModel.validationStatus.message == "Ready" ? Color.secondary : (viewModel.validationStatus.isValid ? Color.green : Color.red))
                     .frame(width: 8, height: 8)
                 Text(viewModel.validationStatus.message)
-                    .font(.caption)
+                    .font(PocketTypography.meta)
                     .foregroundColor(viewModel.validationStatus.message == "Ready" ? .secondary : (viewModel.validationStatus.isValid ? .green : .red))
                     .lineLimit(1)
                 if !viewModel.validationStatus.isValid, viewModel.validationStatus.line != nil {
                     Button("Jump") { viewModel.jumpToValidationError() }
                         .buttonStyle(.borderless)
-                        .controlSize(.mini)
-                        .font(.caption2)
+                        .controlSize(.small)
+                        .font(PocketTypography.meta)
                         .foregroundColor(.accentColor)
                         .accessibilityLabel("Jump to error line \(viewModel.validationStatus.line ?? 0)")
                 }
@@ -227,21 +227,21 @@ struct TextToolView: View {
                     ProgressView()
                         .controlSize(.mini)
                     Text(viewModel.processingLabel ?? "Processing…")
-                        .font(.caption2)
+                        .font(PocketTypography.helper)
                         .foregroundColor(.secondary)
                     Button("Cancel") { viewModel.cancelProcessing() }
                         .buttonStyle(.borderless)
-                        .font(.caption2)
+                        .font(PocketTypography.meta)
                         .foregroundColor(.accentColor)
                 } else if let ms = viewModel.lastElapsedMs, let outBytes = viewModel.lastOutputByteCount {
                     Text("• \(ms) ms • \(outBytes) bytes")
-                        .font(.caption2)
+                        .font(PocketTypography.monoMeta)
                         .foregroundColor(.secondary)
                 }
                 Spacer()
             }
-            .padding(.horizontal, 12)
-            .padding(.top, 8)
+            .padding(.horizontal, 14)
+            .padding(.top, 10)
             .padding(.bottom, 2)
             .accessibilityLabel(viewModel.validationStatus.isValid ? "JSON is valid" : "JSON is invalid")
         }
@@ -260,15 +260,18 @@ struct TextToolView: View {
                 .accessibilityLabel("Search mode")
 
                 TextField("Search", text: $viewModel.searchQuery)
+                    .font(PocketTypography.control)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit { viewModel.performSearch() }
                     .accessibilityLabel("Search text")
 
                 Button("Search") { viewModel.performSearch() }
+                    .font(PocketTypography.controlMedium)
+                    .fixedSize(horizontal: true, vertical: false)
                     .disabled(viewModel.searchQuery.isEmpty)
 
                 Text(viewModel.matchCountLabel)
-                    .font(.caption)
+                    .font(PocketTypography.monoMeta)
                     .foregroundColor(.secondary)
 
                 Button { viewModel.goToPreviousMatch() } label: { Image(systemName: "chevron.up") }
@@ -284,16 +287,19 @@ struct TextToolView: View {
                 Divider().frame(height: 16)
 
                 TextField("Line", text: $viewModel.jumpToLineInput)
-                    .frame(width: 70)
+                    .font(PocketTypography.control)
+                    .frame(width: 72)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit { viewModel.jumpToLineFromInput() }
                     .accessibilityLabel("Jump to line")
 
                 Button("Go") { viewModel.jumpToLineFromInput() }
+                    .font(PocketTypography.controlMedium)
+                    .fixedSize(horizontal: true, vertical: false)
                     .accessibilityLabel("Jump to line")
             }
-            .padding(.horizontal, 12)
-            .padding(.top, 4)
+            .padding(.horizontal, 14)
+            .padding(.top, 6)
             .padding(.bottom, 6)
         }
     }
@@ -301,22 +307,27 @@ struct TextToolView: View {
     @ViewBuilder
     private var windowNavBar: some View {
         if viewModel.isLargeFileMode {
-            HStack(spacing: 6) {
+            HStack(spacing: 7) {
                 Button("First") { viewModel.goToFirstWindow() }
+                    .font(PocketTypography.meta)
                     .disabled(!viewModel.canGoPrevWindow)
                 Button("Prev") { viewModel.goToPreviousWindow() }
+                    .font(PocketTypography.meta)
                     .disabled(!viewModel.canGoPrevWindow)
                 Text("\(viewModel.importedFileName ?? "") • \(viewModel.windowLabel) of \(viewModel.totalLineCount) lines")
-                    .font(.caption2)
+                    .font(PocketTypography.monoMeta)
                     .foregroundColor(.secondary)
+                    .lineLimit(1)
                 Button("Next") { viewModel.goToNextWindow() }
+                    .font(PocketTypography.meta)
                     .disabled(!viewModel.canGoNextWindow)
                 Button("Last") { viewModel.goToLastWindow() }
+                    .font(PocketTypography.meta)
                     .disabled(!viewModel.canGoNextWindow)
             }
-            .controlSize(.mini)
+            .controlSize(.small)
             .padding(.horizontal, 12)
-            .padding(.vertical, 4)
+            .padding(.vertical, 6)
             .background(Color.secondary.opacity(0.1))
         }
     }
@@ -328,17 +339,18 @@ struct TextToolView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text(title)
-                    .font(.system(size: 10, weight: .bold))
+                    .font(PocketTypography.meta.weight(.semibold))
+                    .tracking(0.5)
                     .foregroundColor(.secondary)
                 Spacer()
                 if !trailing.isEmpty {
                     Text(trailing)
-                        .font(.system(size: 10))
+                        .font(PocketTypography.monoMeta)
                         .foregroundColor(.secondary)
                 }
             }
             .padding(.horizontal, 12)
-            .padding(.vertical, 6)
+            .padding(.vertical, 8)
             .background(AdaptiveCardBackground())
 
             content()
@@ -372,10 +384,11 @@ struct TextToolView: View {
             windowNavBar
             if viewModel.isLargeFileMode {
                 Text("Large-file preview (\(formattedBytes) • \(formattedLines) lines) — active slice previewed for responsiveness. Format / Minify / Validate / Search / Copy / Export operate on the full file.")
-                    .font(.caption2)
+                    .font(PocketTypography.helper)
                     .foregroundColor(.secondary)
-                    .padding(4)
-                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color.secondary.opacity(0.1))
                 // Windowed editor: edits are disabled in Large mode (the
                 // retained buffer is the source of truth; use Open/Clear
@@ -393,7 +406,7 @@ struct TextToolView: View {
                 if viewModel.isInputPreview && !viewModel.isEditingFullInput {
                     HStack(alignment: .center) {
                         Text("Showing 50 KB read-only preview of \(viewModel.inputText.utf8.count) bytes • Full input preserved for Format/Minify")
-                            .font(.caption2)
+                            .font(PocketTypography.helper)
                             .foregroundColor(.secondary)
                             .lineLimit(1)
                         Spacer(minLength: 8)
@@ -401,9 +414,10 @@ struct TextToolView: View {
                             viewModel.isEditingFullInput = true
                         }
                         .buttonStyle(.link)
-                        .font(.caption2)
+                        .font(PocketTypography.meta)
                     }
-                    .padding(4)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
                     .background(Color.secondary.opacity(0.1))
                 }
                 LineNumberedJSONEditor(
@@ -427,18 +441,20 @@ struct TextToolView: View {
         VStack(spacing: 0) {
             if viewModel.isOutputStale {
                 Text("Output is stale. Format or Minify to update.")
-                    .font(.caption2)
+                    .font(PocketTypography.meta)
                     .foregroundColor(.white)
-                    .padding(4)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
                     .frame(maxWidth: .infinity)
                     .background(Color.orange.opacity(0.8))
             }
             if let banner = viewModel.outputPreviewBanner {
                 Text(banner)
-                    .font(.caption2)
+                    .font(PocketTypography.helper)
                     .foregroundColor(.secondary)
-                    .padding(4)
-                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color.secondary.opacity(0.1))
             }
             ReadOnlyCodeOutputView(plainText: viewModel.outputPreviewText)
@@ -454,7 +470,7 @@ struct TextToolView: View {
         VStack {
             if showFeedback {
                 Text(feedbackMessage)
-                    .font(.system(size: 13, weight: .medium))
+                    .font(PocketTypography.controlMedium)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
                     .background(feedbackIsError ? Color.red.opacity(0.9) : Color(nsColor: .controlBackgroundColor))
