@@ -4,7 +4,7 @@ import PackageDescription
 let package = Package(
     name: "PocketKit",
     platforms: [
-        .macOS(.v14)
+        .macOS("15.6")
     ],
     products: [
         .library(
