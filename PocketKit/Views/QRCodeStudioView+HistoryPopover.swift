@@ -55,20 +55,20 @@ struct QRHistoryPopoverView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             // Header: Title + Count Badge + Compact Save History Switch
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 8) {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 8) {
                         Text("History")
-                            .font(.headline)
+                            .font(PocketTypography.cardTitle)
 
                         Text(countBadgeText)
-                            .font(.system(size: 10, weight: .medium, design: .monospaced))
+                            .font(PocketTypography.monoMeta)
                             .foregroundStyle(countBadgeForegroundColor)
                             .lineLimit(1)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2.5)
                             .background(pillBackgroundColor)
                             .clipShape(Capsule())
                             .overlay(
@@ -84,7 +84,7 @@ struct QRHistoryPopoverView: View {
                         set: { viewModel.isHistoryEnabled = $0 }
                     )) {
                         Text("Save")
-                            .font(.caption)
+                            .font(PocketTypography.fieldLabel)
                             .foregroundStyle(.secondary)
                     }
                     .toggleStyle(.switch)
@@ -93,19 +93,18 @@ struct QRHistoryPopoverView: View {
                 }
 
                 Text("Stored locally on this Mac • Pause saving for sensitive data")
-                    .font(.caption2)
+                    .font(PocketTypography.helper)
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.9)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             Divider()
 
             // Body: Scrollable history rows (with paused notice inside) OR calm empty state
             if viewModel.historyEntries.isEmpty {
-                VStack(spacing: 8) {
+                VStack(spacing: 10) {
                     Image(systemName: viewModel.isHistoryEnabled ? "clock.arrow.circlepath" : "pause.circle")
-                        .font(.system(size: 22, weight: .regular))
+                        .font(.system(size: 24, weight: .regular))
                         .foregroundStyle(.secondary.opacity(0.75))
 
                     Text(
@@ -113,7 +112,7 @@ struct QRHistoryPopoverView: View {
                             ? "Copied, exported, printed, or imported QR codes appear here. Wi-Fi passwords are never saved."
                             : "History recording is paused."
                     )
-                    .font(.caption)
+                    .font(PocketTypography.helper)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
@@ -125,16 +124,16 @@ struct QRHistoryPopoverView: View {
                 ScrollView(.vertical, showsIndicators: true) {
                     VStack(spacing: 4) {
                         if !viewModel.isHistoryEnabled {
-                            HStack(spacing: 5) {
+                            HStack(spacing: 6) {
                                 Image(systemName: "pause.circle")
-                                    .font(.caption2)
+                                    .font(PocketTypography.meta)
                                 Text("History recording is paused.")
-                                    .font(.caption2)
+                                    .font(PocketTypography.helper)
                                 Spacer(minLength: 0)
                             }
                             .foregroundStyle(.secondary)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 6)
                             .background(Color.primary.opacity(colorScheme == .light ? 0.04 : 0.07))
                             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                             .padding(.bottom, 2)
@@ -154,7 +153,7 @@ struct QRHistoryPopoverView: View {
                     }
                     .padding(.vertical, 2)
                 }
-                .frame(minHeight: 150, maxHeight: 280)
+                .frame(minHeight: 156, maxHeight: 290)
             }
 
             Divider()
@@ -166,10 +165,10 @@ struct QRHistoryPopoverView: View {
                 } label: {
                     Label("Save Current", systemImage: "plus.circle")
                         .labelStyle(.titleAndIcon)
-                        .font(.caption.weight(.medium))
+                        .font(PocketTypography.controlMedium)
                 }
                 .buttonStyle(.borderless)
-                .controlSize(.small)
+                .controlSize(.regular)
                 .foregroundStyle(viewModel.isPayloadValid ? Color.accentColor : Color.secondary.opacity(0.45))
                 .disabled(!viewModel.isPayloadValid)
                 .help("Save current QR code to History")
@@ -180,18 +179,18 @@ struct QRHistoryPopoverView: View {
                     onRequestClearAll()
                 } label: {
                     Text("Clear History...")
-                        .font(.caption.weight(.medium))
+                        .font(PocketTypography.controlMedium)
                 }
                 .buttonStyle(.borderless)
-                .controlSize(.small)
+                .controlSize(.regular)
                 .foregroundStyle(viewModel.historyEntries.isEmpty ? Color.secondary.opacity(0.45) : Color.red)
                 .disabled(viewModel.historyEntries.isEmpty)
                 .help("Permanently remove all saved QR history")
             }
         }
-        .padding(14)
-        .frame(width: 340, alignment: .leading)
-        .frame(maxHeight: 420)
+        .padding(16)
+        .frame(width: 372, alignment: .leading)
+        .frame(maxHeight: 440)
     }
 }
 
@@ -218,34 +217,34 @@ private struct QRHistoryRowView: View {
     }
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 8) {
             Button(action: onRestore) {
-                HStack(spacing: 9) {
+                HStack(spacing: 10) {
                     ZStack(alignment: .bottomTrailing) {
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
                             .fill(iconBadgeBackground)
-                            .frame(width: 26, height: 26)
+                            .frame(width: 28, height: 28)
                             .overlay(
                                 Image(systemName: entry.modeSymbolName)
-                                    .font(.system(size: 11.5, weight: .medium))
+                                    .font(.system(size: 12.5, weight: .medium))
                                     .foregroundStyle(.secondary)
                             )
 
                         Circle()
                             .fill(entry.designSnapshot.foregroundColor.color)
-                            .frame(width: 8, height: 8)
+                            .frame(width: 9, height: 9)
                             .overlay(
                                 Circle()
                                     .strokeBorder(swatchBorderColor, lineWidth: 0.75)
                             )
                             .offset(x: 2, y: 2)
                     }
-                    .frame(width: 28, height: 28)
+                    .frame(width: 30, height: 30)
 
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
                             Text(entry.displayTitle)
-                                .font(.subheadline.weight(.medium))
+                                .font(PocketTypography.controlMedium)
                                 .foregroundStyle(.primary)
                                 .lineLimit(1)
                                 .truncationMode(.tail)
@@ -253,14 +252,14 @@ private struct QRHistoryRowView: View {
                             Spacer(minLength: 4)
 
                             Text(entry.formattedTimestamp())
-                                .font(.caption2)
+                                .font(PocketTypography.helper)
                                 .foregroundStyle(.tertiary)
                                 .lineLimit(1)
                                 .fixedSize(horizontal: true, vertical: false)
                         }
 
                         Text(entry.displaySubtitle)
-                            .font(.caption2)
+                            .font(PocketTypography.helper)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                             .truncationMode(.tail)
@@ -273,13 +272,13 @@ private struct QRHistoryRowView: View {
 
             Button(action: onDelete) {
                 Image(systemName: "trash")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(
                         isDeleteHovered
                             ? Color.red
                             : Color.secondary.opacity(isHovered ? 0.85 : 0.45)
                     )
-                    .frame(width: 22, height: 22)
+                    .frame(width: 24, height: 24)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
@@ -289,8 +288,8 @@ private struct QRHistoryRowView: View {
             .help("Remove from History")
             .accessibilityLabel("Remove \(entry.displayTitle) from History")
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 7)
         .background(
             RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .fill(rowBackground)

@@ -33,16 +33,16 @@ struct QRRawPayloadPillButton: View {
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: "curlybraces")
-                    .font(.system(size: 9.5, weight: .semibold))
+                    .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(isHovering ? Color.accentColor : .secondary)
 
                 Text("\(byteCount) bytes")
-                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                    .font(PocketTypography.monoMeta)
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
             }
             .padding(.horizontal, horizontalPadding)
-            .padding(.vertical, 4)
+            .padding(.vertical, 5)
             .background(isHovering ? Color.accentColor.opacity(0.10) : adaptiveCardBackground)
             .cornerRadius(6)
             .overlay(
@@ -105,26 +105,26 @@ private struct QRRawPayloadPopoverView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             // Header: title + active mode & byte count pill
             HStack(spacing: 8) {
-                HStack(spacing: 5) {
+                HStack(spacing: 6) {
                     Image(systemName: "curlybraces")
-                        .font(.subheadline.weight(.semibold))
+                        .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(.secondary)
 
                     Text("Raw Payload")
-                        .font(.headline)
+                        .font(PocketTypography.cardTitle)
                 }
 
                 Spacer(minLength: 8)
 
                 Text("\(modeBadgeLabel) • \(byteCount) bytes")
-                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                    .font(PocketTypography.monoMeta)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3.5)
                     .background(pillBackgroundColor)
                     .clipShape(Capsule())
                     .overlay(
@@ -138,13 +138,13 @@ private struct QRRawPayloadPopoverView: View {
             // Body: scrollable selectable monospace payload container
             ScrollView(.vertical, showsIndicators: true) {
                 Text(rawPayload)
-                    .font(.system(.caption, design: .monospaced))
+                    .font(PocketTypography.monoControl)
                     .foregroundStyle(.primary)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(10)
             }
-            .frame(minHeight: 72, maxHeight: 190)
+            .frame(minHeight: 76, maxHeight: 200)
             .background(Color(nsColor: .textBackgroundColor))
             .clipShape(RoundedRectangle(cornerRadius: 8))
             .overlay(
@@ -172,15 +172,16 @@ private struct QRRawPayloadPopoverView: View {
                         copiedRecently ? "Copied" : "Copy Raw Payload",
                         systemImage: copiedRecently ? "checkmark" : "doc.on.doc"
                     )
+                    .font(PocketTypography.controlMedium)
                     .labelStyle(.titleAndIcon)
                 }
-                .controlSize(.small)
+                .controlSize(.regular)
                 .disabled(rawPayload.isEmpty)
                 .accessibilityLabel("Copy raw QR payload to clipboard")
             }
         }
-        .padding(14)
-        .frame(width: 340, alignment: .leading)
+        .padding(16)
+        .frame(width: 364, alignment: .leading)
         .onDisappear {
             copyResetTask?.cancel()
             copyResetTask = nil

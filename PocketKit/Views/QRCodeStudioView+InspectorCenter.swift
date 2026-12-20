@@ -13,7 +13,7 @@ extension QRCodeStudioView.StudioInspectorCard {
     // MARK: - Center Tab Content (SF Symbols, Custom Image, Backing, Scale, Auto-Boost)
 
     var centerTabContent: some View {
-        VStack(alignment: .leading, spacing: isCompactHeight ? 9 : 11) {
+        VStack(alignment: .leading, spacing: isCompactHeight ? 11 : 13) {
             // Top Center Mark Type Selector: None | Symbol | Image
             LiquidGlassSegmentedControl(
                 selection: discreteStyleBinding(
@@ -29,7 +29,7 @@ extension QRCodeStudioView.StudioInspectorCard {
             switch viewModel.centerMarkType {
             case .none:
                 Text("Add a native SF Symbol or custom image emblem to the center of this QR code.")
-                    .font(.caption)
+                    .font(PocketTypography.helper)
                     .foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
 
@@ -47,9 +47,9 @@ extension QRCodeStudioView.StudioInspectorCard {
     }
 
     private var centerSymbolGrid: some View {
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 6), count: 6)
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 7), count: 6)
 
-        return LazyVGrid(columns: columns, spacing: 6) {
+        return LazyVGrid(columns: columns, spacing: 7) {
             ForEach(QRCenterSymbolPreset.allCases) { preset in
                 let isSelected = viewModel.centerSymbolPreset == preset
                 Button {
@@ -57,24 +57,24 @@ extension QRCodeStudioView.StudioInspectorCard {
                         viewModel.centerSymbolPreset = preset
                     }
                 } label: {
-                    VStack(spacing: 3) {
+                    VStack(spacing: 4) {
                         Image(systemName: preset.symbolName)
-                            .font(.system(size: 14, weight: .semibold))
-                            .frame(height: 16)
+                            .font(.system(size: 15, weight: .semibold))
+                            .frame(height: 18)
 
                         Text(preset.label)
-                            .font(.system(size: 9.5, weight: isSelected ? .semibold : .regular))
+                            .font(isSelected ? PocketTypography.meta.weight(.semibold) : PocketTypography.meta)
                             .lineLimit(1)
-                            .minimumScaleFactor(0.75)
+                            .minimumScaleFactor(0.76)
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 5)
-                    .padding(.horizontal, 2)
+                    .padding(.vertical, 7)
+                    .padding(.horizontal, 3)
                     .background(isSelected ? Color.accentColor.opacity(0.16) : adaptiveCardBackground)
                     .foregroundColor(isSelected ? .accentColor : .primary)
-                    .cornerRadius(7)
+                    .cornerRadius(8)
                     .overlay(
-                        RoundedRectangle(cornerRadius: 7)
+                        RoundedRectangle(cornerRadius: 8)
                             .strokeBorder(
                                 isSelected ? Color.accentColor : adaptiveBorderColor,
                                 lineWidth: isSelected ? 1.25 : 1
@@ -92,12 +92,12 @@ extension QRCodeStudioView.StudioInspectorCard {
     @ViewBuilder
     private var centerImagePickerSection: some View {
         if let logoImage = viewModel.logoImage {
-            VStack(alignment: .leading, spacing: isCompactHeight ? 8 : 10) {
+            VStack(alignment: .leading, spacing: isCompactHeight ? 10 : 12) {
                 HStack(alignment: .center, spacing: 12) {
                     Image(nsImage: logoImage)
                         .resizable()
                         .scaledToFit()
-                        .frame(width: 44, height: 44)
+                        .frame(width: 48, height: 48)
                         .padding(4)
                         .background(Color(nsColor: .textBackgroundColor))
                         .cornerRadius(8)
@@ -110,20 +110,22 @@ extension QRCodeStudioView.StudioInspectorCard {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(spacing: 6) {
                             Text("Logo")
-                                .font(.subheadline.weight(.medium))
+                                .font(PocketTypography.sectionTitle)
                             Text("Selected")
-                                .font(.caption)
+                                .font(PocketTypography.helper)
                                 .foregroundColor(.secondary)
                         }
 
                         HStack(spacing: 8) {
                             Button("Choose Logo...") { viewModel.selectLogo() }
-                                .controlSize(.small)
+                                .font(PocketTypography.controlMedium)
+                                .controlSize(.regular)
                                 .fixedSize(horizontal: true, vertical: false)
                                 .accessibilityLabel("Change logo image")
 
                             Button("Remove") { viewModel.removeLogo() }
-                                .controlSize(.small)
+                                .font(PocketTypography.controlMedium)
+                                .controlSize(.regular)
                                 .fixedSize(horizontal: true, vertical: false)
                                 .accessibilityLabel("Remove logo")
                         }
@@ -136,7 +138,7 @@ extension QRCodeStudioView.StudioInspectorCard {
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .center, spacing: 10) {
                         Text("Image Fit")
-                            .font(.caption)
+                            .font(PocketTypography.fieldLabel)
                             .foregroundColor(.secondary)
                             .lineLimit(1)
 
@@ -145,9 +147,9 @@ extension QRCodeStudioView.StudioInspectorCard {
                         imageFitModeControl
                     }
 
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: 6) {
                         Text("Image Fit")
-                            .font(.caption)
+                            .font(PocketTypography.fieldLabel)
                             .foregroundColor(.secondary)
                             .lineLimit(1)
 
@@ -157,26 +159,26 @@ extension QRCodeStudioView.StudioInspectorCard {
 
                 // Non-blocking inline aspect guide for non-square custom images
                 if viewModel.isCenterImageNonSquare, let ratio = viewModel.centerImageAspectLabel {
-                    HStack(alignment: .top, spacing: 7) {
+                    HStack(alignment: .top, spacing: 8) {
                         Image(systemName: "info.circle")
-                            .font(.caption)
+                            .font(PocketTypography.meta)
                             .foregroundColor(.secondary)
                             .padding(.top, 1)
 
                         Text(nonSquareGuideMessage(for: ratio))
-                            .font(.caption)
+                            .font(PocketTypography.helper)
                             .foregroundColor(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 7)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
                     .background(
-                        RoundedRectangle(cornerRadius: 7)
+                        RoundedRectangle(cornerRadius: 8)
                             .fill(colorScheme == .light ? Color.black.opacity(0.04) : Color.white.opacity(0.06))
                     )
                     .overlay(
-                        RoundedRectangle(cornerRadius: 7)
+                        RoundedRectangle(cornerRadius: 8)
                             .strokeBorder(
                                 colorScheme == .light ? Color.black.opacity(0.20) : adaptiveBorderColor.opacity(0.55),
                                 lineWidth: 0.75
@@ -187,9 +189,9 @@ extension QRCodeStudioView.StudioInspectorCard {
         } else {
             HStack(alignment: .center, spacing: 12) {
                 Image(systemName: "photo.badge.plus")
-                    .font(.system(size: 18))
+                    .font(.system(size: 19))
                     .foregroundColor(.secondary)
-                    .frame(width: 44, height: 44)
+                    .frame(width: 48, height: 48)
                     .background(Color(nsColor: .textBackgroundColor))
                     .cornerRadius(8)
                     .overlay(
@@ -197,20 +199,21 @@ extension QRCodeStudioView.StudioInspectorCard {
                             .strokeBorder(adaptiveBorderColor, lineWidth: 1)
                     )
 
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 3) {
                     Text("Logo")
-                        .font(.subheadline.weight(.medium))
+                        .font(PocketTypography.sectionTitle)
                     Text("Add a PNG or JPEG center emblem")
-                        .font(.caption)
+                        .font(PocketTypography.helper)
                         .foregroundColor(.secondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
 
                 Spacer(minLength: 8)
 
                 Button("Choose Logo...") { viewModel.selectLogo() }
-                    .controlSize(.small)
+                    .font(PocketTypography.controlMedium)
+                    .controlSize(.regular)
                     .fixedSize(horizontal: true, vertical: false)
                     .accessibilityLabel("Choose logo image")
             }
@@ -244,12 +247,12 @@ extension QRCodeStudioView.StudioInspectorCard {
     private var centerMarkOptionsSection: some View {
         let scalePercentage = Int((viewModel.centerScale * 100).rounded())
 
-        return VStack(alignment: .leading, spacing: isCompactHeight ? 8 : 10) {
+        return VStack(alignment: .leading, spacing: isCompactHeight ? 10 : 12) {
             // Backing Shape Selector: None | Circle | Rounded
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .center, spacing: 10) {
                     Text("Backing")
-                        .font(.caption)
+                        .font(PocketTypography.fieldLabel)
                         .foregroundColor(.secondary)
                         .lineLimit(1)
 
@@ -258,9 +261,9 @@ extension QRCodeStudioView.StudioInspectorCard {
                     backingShapeControl
                 }
 
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 6) {
                     Text("Backing")
-                        .font(.caption)
+                        .font(PocketTypography.fieldLabel)
                         .foregroundColor(.secondary)
                         .lineLimit(1)
 
@@ -269,16 +272,16 @@ extension QRCodeStudioView.StudioInspectorCard {
             }
 
             // Safe Size Slider (12% to 26%)
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 5) {
                 HStack {
                     Text("Size")
-                        .font(.caption)
+                        .font(PocketTypography.fieldLabel)
                         .foregroundColor(.secondary)
 
                     Spacer()
 
                     Text("\(scalePercentage)%")
-                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        .font(PocketTypography.monoMeta)
                         .foregroundColor(.secondary)
                 }
 
@@ -294,13 +297,13 @@ extension QRCodeStudioView.StudioInspectorCard {
                         }
                     }
                 )
-                .controlSize(.small)
+                .controlSize(.regular)
                 .accessibilityLabel("Center mark size")
                 .accessibilityValue("\(scalePercentage) percent")
             }
 
             // Auto-Boost Error Correction Toggle + Status Caption
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 4) {
                 Toggle(
                     isOn: discreteStyleBinding(
                         \.autoBoostErrorCorrectionForCenterMark,
@@ -308,7 +311,7 @@ extension QRCodeStudioView.StudioInspectorCard {
                     )
                 ) {
                     Text("Auto-Boost EC (High 30%)")
-                        .font(.caption)
+                        .font(PocketTypography.fieldLabel)
                         .lineLimit(1)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -317,7 +320,7 @@ extension QRCodeStudioView.StudioInspectorCard {
                 .accessibilityLabel("Auto-boost error correction to high")
 
                 Text(autoBoostStatusCaption)
-                    .font(.caption2)
+                    .font(PocketTypography.helper)
                     .foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }

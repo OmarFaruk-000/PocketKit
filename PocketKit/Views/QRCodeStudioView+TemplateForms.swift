@@ -37,12 +37,12 @@ private struct QRTemplateCardScaffold<FormContent: View>: View {
 
     var body: some View {
         if fillsAvailableHeight {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 12) {
                 if expandsFormContent {
                     GeometryReader { proxy in
                         ScrollView(.vertical, showsIndicators: true) {
                             formContent()
-                                .padding(.horizontal, 14)
+                                .padding(.horizontal, 16)
                                 .padding(.vertical, 3)
                                 .frame(
                                     maxWidth: .infinity,
@@ -56,7 +56,7 @@ private struct QRTemplateCardScaffold<FormContent: View>: View {
                 } else {
                     ScrollView(.vertical, showsIndicators: true) {
                         formContent()
-                            .padding(.horizontal, 14)
+                            .padding(.horizontal, 16)
                             .padding(.vertical, 3)
                     }
                     .scrollBounceBehavior(.basedOnSize)
@@ -67,34 +67,34 @@ private struct QRTemplateCardScaffold<FormContent: View>: View {
                     compatibilityStrip
                     footerRow
                 }
-                .padding(.horizontal, 14)
+                .padding(.horizontal, 16)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         } else {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 12) {
                 formContent()
                 compatibilityStrip
                 footerRow
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 16)
         }
     }
 
     private var compatibilityStrip: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 7) {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
             Image(systemName: compatibilitySymbol)
-                .font(.system(size: 11, weight: .medium))
+                .font(PocketTypography.meta)
                 .foregroundStyle(.secondary)
-                .frame(width: 14, alignment: .center)
+                .frame(width: 15, alignment: .center)
 
             Text(compatibilityText)
-                .font(.caption)
+                .font(PocketTypography.helper)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 11)
-        .padding(.vertical, 9)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
         .background(subtleSurfaceBackground)
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(
@@ -108,6 +108,8 @@ private struct QRTemplateCardScaffold<FormContent: View>: View {
     private var footerRow: some View {
         HStack {
             Button("Clear", action: onClear)
+                .font(PocketTypography.controlMedium)
+                .fixedSize(horizontal: true, vertical: false)
                 .disabled(!canClear)
                 .accessibilityLabel(clearAccessibilityLabel)
             Spacer()
@@ -132,16 +134,16 @@ private struct QRTemplateMultilineField: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 5) {
             Text(label)
-                .font(.caption)
+                .font(PocketTypography.fieldLabel)
                 .foregroundStyle(.secondary)
 
             TextEditor(text: $text)
-                .font(.body)
+                .font(PocketTypography.control)
                 .textFieldStyle(.plain)
                 .frame(minHeight: minHeight, maxHeight: maxHeight)
-                .padding(6)
+                .padding(8)
                 .background(Color(nsColor: .textBackgroundColor))
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 .overlay(
@@ -172,7 +174,7 @@ struct QREmailTemplateFormView: View {
             canClear: viewModel.hasEmailFormInput,
             onClear: { viewModel.clearEmailFields() }
         ) {
-            VStack(alignment: .leading, spacing: 9) {
+            VStack(alignment: .leading, spacing: 11) {
                 TextField("To (e.g. hello@example.com)", text: $viewModel.emailTo)
                     .accessibilityLabel("Email recipient To")
 
@@ -195,6 +197,7 @@ struct QREmailTemplateFormView: View {
                     accessibilityLabel: "Email body"
                 )
             }
+            .font(PocketTypography.control)
             .textFieldStyle(.roundedBorder)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
@@ -225,7 +228,7 @@ struct QRPhoneSMSTemplateFormView: View {
             canClear: viewModel.hasPhoneSMSFormInput,
             onClear: { viewModel.clearPhoneSMSFields() }
         ) {
-            VStack(alignment: .leading, spacing: 9) {
+            VStack(alignment: .leading, spacing: 11) {
                 LiquidGlassSegmentedControl(
                     selection: $viewModel.phoneActionMode,
                     items: QRPhoneActionMode.allCases,
@@ -249,12 +252,13 @@ struct QRPhoneSMSTemplateFormView: View {
                     )
                 } else if let sanitized = sanitizedPreviewNumber {
                     Text("Normalized dial target: \(sanitized)")
-                        .font(.system(.caption, design: .monospaced))
+                        .font(PocketTypography.monoMeta)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
             }
+            .font(PocketTypography.control)
             .textFieldStyle(.roundedBorder)
             .frame(
                 maxWidth: .infinity,
@@ -295,29 +299,29 @@ struct QREventTemplateFormView: View {
     private func dateSummaryRow(title: String, field: QREventDateField, date: Date) -> some View {
         HStack(alignment: .center, spacing: 8) {
             Text(title)
-                .font(.caption.weight(.medium))
+                .font(PocketTypography.fieldLabel)
                 .foregroundStyle(.secondary)
-                .frame(width: 36, alignment: .leading)
+                .frame(width: 40, alignment: .leading)
 
             Button {
                 activeDateField = field
             } label: {
                 HStack(spacing: 6) {
                     Text(formattedSummary(for: date))
-                        .font(.subheadline)
+                        .font(PocketTypography.control)
                         .monospacedDigit()
                         .foregroundStyle(.primary)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.85)
+                        .minimumScaleFactor(0.88)
 
                     Spacer(minLength: 4)
 
                     Image(systemName: "calendar")
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(.secondary)
                 }
                 .padding(.horizontal, 10)
-                .padding(.vertical, 6)
+                .padding(.vertical, 7)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color(nsColor: .textBackgroundColor))
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
@@ -369,17 +373,17 @@ struct QREventTemplateFormView: View {
             canClear: viewModel.hasEventFormInput,
             onClear: { viewModel.clearEventFields() }
         ) {
-            VStack(alignment: .leading, spacing: 9) {
+            VStack(alignment: .leading, spacing: 11) {
                 TextField("Event Title", text: $viewModel.eventTitle)
                     .accessibilityLabel("Event title")
 
                 TextField("Location (Optional)", text: $viewModel.eventLocation)
                     .accessibilityLabel("Event location")
 
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 9) {
                     Toggle(isOn: $viewModel.eventIsAllDay) {
                         Text("All-Day Event")
-                            .font(.subheadline)
+                            .font(PocketTypography.control)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .toggleStyle(.switch)
@@ -390,7 +394,7 @@ struct QREventTemplateFormView: View {
 
                     dateSummaryRow(title: "End", field: .end, date: viewModel.eventEndDate)
                 }
-                .padding(10)
+                .padding(12)
                 .background(subtleSurfaceBackground)
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .overlay(
@@ -406,6 +410,7 @@ struct QREventTemplateFormView: View {
                     accessibilityLabel: "Event description"
                 )
             }
+            .font(PocketTypography.control)
             .textFieldStyle(.roundedBorder)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
@@ -431,26 +436,26 @@ struct QRLocationTemplateFormView: View {
             canClear: viewModel.hasLocationFormInput,
             onClear: { viewModel.clearLocationFields() }
         ) {
-            VStack(alignment: .leading, spacing: 9) {
+            VStack(alignment: .leading, spacing: 11) {
                 HStack(alignment: .top, spacing: 8) {
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: 5) {
                         Text("Latitude (-90 to 90)")
-                            .font(.caption)
+                            .font(PocketTypography.fieldLabel)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
-                            .minimumScaleFactor(0.9)
+                            .minimumScaleFactor(0.88)
 
                         TextField("23.8103", text: $viewModel.locationLatitude)
                             .accessibilityLabel("Location latitude")
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
 
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: 5) {
                         Text("Longitude (-180 to 180)")
-                            .font(.caption)
+                            .font(PocketTypography.fieldLabel)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
-                            .minimumScaleFactor(0.9)
+                            .minimumScaleFactor(0.88)
 
                         TextField("90.4125", text: $viewModel.locationLongitude)
                             .accessibilityLabel("Location longitude")
@@ -461,11 +466,11 @@ struct QRLocationTemplateFormView: View {
                 if let validationMessage = viewModel.locationCoordinateValidationMessage {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.system(size: 11, weight: .medium))
+                            .font(PocketTypography.meta)
                             .foregroundStyle(.orange)
 
                         Text(validationMessage)
-                            .font(.caption)
+                            .font(PocketTypography.helper)
                             .foregroundStyle(.orange)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -488,6 +493,7 @@ struct QRLocationTemplateFormView: View {
                 // remaining height above the Compatibility Info Strip.
                 QRLocationMapPreview(viewModel: viewModel)
             }
+            .font(PocketTypography.control)
             .textFieldStyle(.roundedBorder)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
@@ -509,7 +515,7 @@ struct QRWhatsAppTemplateFormView: View {
             canClear: viewModel.hasWhatsAppFormInput,
             onClear: { viewModel.clearWhatsAppFields() }
         ) {
-            VStack(alignment: .leading, spacing: 9) {
+            VStack(alignment: .leading, spacing: 11) {
                 TextField(
                     "Phone Number with country code (e.g. +1 (555) 012-3456)",
                     text: $viewModel.whatsappPhoneNumber
@@ -524,6 +530,7 @@ struct QRWhatsAppTemplateFormView: View {
                     accessibilityLabel: "WhatsApp message"
                 )
             }
+            .font(PocketTypography.control)
             .textFieldStyle(.roundedBorder)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
@@ -563,7 +570,7 @@ struct QRSocialTemplateFormView: View {
     }
 
     private let gridColumns: [GridItem] = Array(
-        repeating: GridItem(.flexible(), spacing: 8),
+        repeating: GridItem(.flexible(), spacing: 9),
         count: 3
     )
 
@@ -623,9 +630,9 @@ struct QRSocialTemplateFormView: View {
             canClear: viewModel.hasSocialFormInput,
             onClear: { viewModel.clearSocialFields() }
         ) {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 14) {
                 // A. 3×3 Offline Vector Brand Logo Grid
-                LazyVGrid(columns: gridColumns, spacing: 8) {
+                LazyVGrid(columns: gridColumns, spacing: 9) {
                     ForEach(QRSocialPlatform.allCases) { platform in
                         SocialPlatformGridTile(
                             platform: platform,
@@ -640,21 +647,21 @@ struct QRSocialTemplateFormView: View {
                 }
 
                 // B. Smart Prefixed Handle Field + 1-Click Paste
-                VStack(alignment: .leading, spacing: 5) {
+                VStack(alignment: .leading, spacing: 6) {
                     Text("Username / Handle")
-                        .font(.caption)
+                        .font(PocketTypography.fieldLabel)
                         .foregroundStyle(.secondary)
 
-                    HStack(spacing: 6) {
+                    HStack(spacing: 8) {
                         HStack(spacing: 0) {
                             Text(viewModel.socialPlatform.urlDisplayPrefix)
-                                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                                .font(PocketTypography.monoMeta)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                                 .truncationMode(.head)
                                 .minimumScaleFactor(0.85)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 6)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 7)
                                 .background(prefixChipBackground)
 
                             Rectangle()
@@ -667,10 +674,10 @@ struct QRSocialTemplateFormView: View {
                                 text: $viewModel.socialHandle
                             )
                             .textFieldStyle(.plain)
-                            .font(.body)
+                            .font(PocketTypography.control)
                             .focused($isHandleFieldFocused)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 6)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .accessibilityLabel("\(viewModel.socialPlatform.label) username or handle")
                         }
@@ -689,9 +696,9 @@ struct QRSocialTemplateFormView: View {
                         } label: {
                             Label("Paste", systemImage: "doc.on.clipboard")
                                 .labelStyle(.titleAndIcon)
-                                .font(.caption.weight(.medium))
+                                .font(PocketTypography.controlMedium)
                         }
-                        .controlSize(.small)
+                        .controlSize(.regular)
                         .fixedSize(horizontal: true, vertical: false)
                         .help("Paste handle or profile URL from clipboard")
                         .accessibilityLabel("Paste handle or profile URL from clipboard")
@@ -700,65 +707,21 @@ struct QRSocialTemplateFormView: View {
 
                 // C. Polished Generated Link Preview Card + Copy Link & Open
                 if !viewModel.encodedSocialPayload.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(alignment: .center, spacing: 6) {
-                            SocialBrandIcon(
-                                platform: viewModel.socialPlatform,
-                                color: uiBrandAccentColor(for: viewModel.socialPlatform)
-                            )
-                            .frame(width: 14, height: 14)
-
-                            Text("Generated Link")
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.9)
-
-                            Spacer(minLength: 4)
-
-                            HStack(spacing: 5) {
-                                Button {
-                                    copyGeneratedLink()
-                                } label: {
-                                    Label(
-                                        didCopyLink ? "Copied" : "Copy Link",
-                                        systemImage: didCopyLink ? "checkmark" : "doc.on.doc"
-                                    )
-                                    .labelStyle(.titleAndIcon)
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(didCopyLink ? Color.green : Color.primary)
-                                }
-                                .buttonStyle(.bordered)
-                                .controlSize(.mini)
-                                .fixedSize(horizontal: true, vertical: false)
-                                .accessibilityLabel("Copy generated \(viewModel.socialPlatform.shortName) link")
-
-                                if let url = validGeneratedSocialURL {
-                                    Button {
-                                        _ = NSWorkspace.shared.open(url)
-                                    } label: {
-                                        Label("Open", systemImage: "arrow.up.right.square")
-                                            .labelStyle(.titleAndIcon)
-                                            .font(.caption.weight(.medium))
-                                    }
-                                    .buttonStyle(.bordered)
-                                    .controlSize(.mini)
-                                    .fixedSize(horizontal: true, vertical: false)
-                                    .help("Open generated \(viewModel.socialPlatform.shortName) link in your browser to verify")
-                                    .accessibilityLabel("Open generated \(viewModel.socialPlatform.shortName) link in browser")
-                                }
-                            }
+                    VStack(alignment: .leading, spacing: 8) {
+                        ViewThatFits(in: .horizontal) {
+                            generatedLinkHeaderRow(compact: false)
+                            generatedLinkHeaderRow(compact: true)
                         }
 
                         Text(viewModel.encodedSocialPayload)
-                            .font(.system(.caption, design: .monospaced))
+                            .font(PocketTypography.monoMeta)
                             .foregroundStyle(.primary)
                             .textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
                     .background(subtleSurfaceBackground)
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .overlay(
@@ -768,21 +731,20 @@ struct QRSocialTemplateFormView: View {
                 }
 
                 // D. Compact Offline Quick Brand Kit Panel (3 Undoable 1-Click Actions)
-                VStack(alignment: .leading, spacing: 8) {
-                    VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
                         Text("Quick Brand Kit")
-                            .font(.caption.weight(.semibold))
+                            .font(PocketTypography.sectionTitle)
                             .foregroundStyle(.primary)
                             .lineLimit(1)
 
                         Text("One-click styling for \(viewModel.socialPlatform.shortName) — Undo anytime with ⌘Z")
-                            .font(.caption)
+                            .font(PocketTypography.helper)
                             .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.82)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
 
-                    HStack(spacing: 6) {
+                    HStack(spacing: 8) {
                         QuickBrandKitActionButton(
                             title: "Brand Color",
                             isRecentlyApplied: appliedKitAction == .brandColor,
@@ -794,7 +756,7 @@ struct QRSocialTemplateFormView: View {
                         } icon: {
                             Circle()
                                 .fill(viewModel.socialPlatform.brandForegroundColor)
-                                .frame(width: 13, height: 13)
+                                .frame(width: 14, height: 14)
                                 .overlay(
                                     Circle()
                                         .strokeBorder(
@@ -818,7 +780,7 @@ struct QRSocialTemplateFormView: View {
                                 platform: viewModel.socialPlatform,
                                 color: uiBrandAccentColor(for: viewModel.socialPlatform)
                             )
-                            .frame(width: 15, height: 15)
+                            .frame(width: 16, height: 16)
                         }
 
                         QuickBrandKitActionButton(
@@ -831,14 +793,14 @@ struct QRSocialTemplateFormView: View {
                             triggerKitFeedback(.quickCaption)
                         } icon: {
                             Image(systemName: "text.below.photo")
-                                .font(.system(size: 13, weight: .medium))
+                                .font(.system(size: 13.5, weight: .medium))
                                 .foregroundStyle(uiBrandAccentColor(for: viewModel.socialPlatform))
                         }
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 9)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 11)
                 .background(subtleSurfaceBackground)
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .overlay(
@@ -859,6 +821,57 @@ struct QRSocialTemplateFormView: View {
             copyFeedbackTask = nil
             kitFeedbackTask?.cancel()
             kitFeedbackTask = nil
+        }
+    }
+
+    private func generatedLinkHeaderRow(compact: Bool) -> some View {
+        HStack(alignment: .center, spacing: 6) {
+            SocialBrandIcon(
+                platform: viewModel.socialPlatform,
+                color: uiBrandAccentColor(for: viewModel.socialPlatform)
+            )
+            .frame(width: 15, height: 15)
+
+            Text("Generated Link")
+                .font(compact ? PocketTypography.meta : PocketTypography.fieldLabel)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+
+            Spacer(minLength: 4)
+
+            HStack(spacing: 6) {
+                Button {
+                    copyGeneratedLink()
+                } label: {
+                    Label(
+                        didCopyLink ? "Copied" : "Copy Link",
+                        systemImage: didCopyLink ? "checkmark" : "doc.on.doc"
+                    )
+                    .labelStyle(.titleAndIcon)
+                    .font(compact ? PocketTypography.meta : PocketTypography.fieldLabel)
+                    .foregroundStyle(didCopyLink ? Color.green : Color.primary)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .fixedSize(horizontal: true, vertical: false)
+                .accessibilityLabel("Copy generated \(viewModel.socialPlatform.shortName) link")
+
+                if let url = validGeneratedSocialURL {
+                    Button {
+                        _ = NSWorkspace.shared.open(url)
+                    } label: {
+                        Label("Open", systemImage: "arrow.up.right.square")
+                            .labelStyle(.titleAndIcon)
+                            .font(compact ? PocketTypography.meta : PocketTypography.fieldLabel)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .help("Open generated \(viewModel.socialPlatform.shortName) link in your browser to verify")
+                    .accessibilityLabel("Open generated \(viewModel.socialPlatform.shortName) link in browser")
+                }
+            }
         }
     }
 
@@ -967,36 +980,36 @@ private struct QuickBrandKitActionButton<Icon: View>: View {
 
     var body: some View {
         Button(action: action) {
-            VStack(spacing: 5) {
+            VStack(spacing: 6) {
                 ZStack {
                     if isRecentlyApplied {
                         Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 13.5, weight: .semibold))
+                            .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(.green)
                     } else {
                         icon()
                     }
                 }
-                .frame(width: 16, height: 16)
+                .frame(width: 17, height: 17)
 
                 Text(title)
-                    .font(.caption.weight(.medium))
+                    .font(PocketTypography.controlMedium)
                     .foregroundStyle(.primary)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.84)
+                    .minimumScaleFactor(0.82)
             }
             .frame(maxWidth: .infinity)
             .padding(.horizontal, 6)
-            .padding(.vertical, 8)
+            .padding(.vertical, 9)
             .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(buttonBackground)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .strokeBorder(buttonBorder, lineWidth: 1)
             )
-            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .buttonStyle(.plain)
         .onHover { hovering in
@@ -1068,19 +1081,19 @@ private struct SocialPlatformGridTile: View {
 
     var body: some View {
         Button(action: onSelect) {
-            VStack(spacing: 5) {
+            VStack(spacing: 6) {
                 SocialBrandIcon(platform: platform, color: iconColor)
-                    .frame(width: 20, height: 20)
+                    .frame(width: 21, height: 21)
 
                 Text(platform.shortName)
-                    .font(.caption.weight(isSelected ? .semibold : .medium))
+                    .font(isSelected ? PocketTypography.controlMedium.weight(.semibold) : PocketTypography.controlMedium)
                     .foregroundStyle(isSelected ? .primary : .secondary)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.85)
+                    .minimumScaleFactor(0.84)
             }
             .frame(maxWidth: .infinity)
             .padding(.horizontal, 6)
-            .padding(.vertical, 9)
+            .padding(.vertical, 10)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(tileBackground)
@@ -1384,4 +1397,3 @@ private struct SocialBrandIcon: View {
             }
     }
 }
-
