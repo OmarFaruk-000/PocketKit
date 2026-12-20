@@ -318,14 +318,14 @@ extension QRCodeViewModel {
         case .sms:
             applySMSPayload(
                 QRSMSPayload(
-                    phoneNumber: "+880 1712-345678",
+                    phoneNumber: "+1 (212) 555-0173",
                     message: "Hi! Checking in from PocketKit QR Code Studio."
                 )
             )
 
         case .phone:
             applyPhonePayload(
-                QRPhonePayload(phoneNumber: "+880 1712-345678")
+                QRPhonePayload(phoneNumber: "+1 (212) 555-0142")
             )
 
         case .event:

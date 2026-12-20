@@ -42,11 +42,11 @@ struct ContentView: View {
     // bi-directional sync without recreating or resetting Studio state.
     @State private var qrViewModel = QRCodeViewModel()
 
-    // Disclosure state is session-only (@State): QR Code Studio starts expanded
-    // so its templates are immediately discoverable when the sidebar opens;
-    // Developer Tools starts collapsed. Manual toggles during the session are
-    // preserved; ⌘Q + reopen starts clean.
-    @State private var isQRStudioExpanded: Bool = true
+    // Disclosure state is session-only (@State): QR Code Studio and Developer
+    // Tools both start collapsed (URL / Text remains the default active
+    // template). Manual toggles during the session are preserved; ⌘Q + reopen
+    // starts clean.
+    @State private var isQRStudioExpanded: Bool = false
     @State private var isDevToolsExpanded: Bool = false
     @State private var isJSONExpanded: Bool = false
     @State private var isBase64Expanded: Bool = false

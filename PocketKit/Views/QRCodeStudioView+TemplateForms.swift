@@ -13,6 +13,10 @@ import SwiftUI
 
 private struct QRTemplateCardScaffold<FormContent: View>: View {
     let fillsAvailableHeight: Bool
+    /// When `true`, the form content is stretched to at least the visible scroll
+    /// height so a flexible child (multi-line editor / map) can fill the space down
+    /// to the Compatibility Info Strip; content still scrolls safely when taller.
+    var expandsFormContent: Bool = false
     let compatibilityText: String
     let compatibilitySymbol: String
     let clearAccessibilityLabel: String
@@ -33,13 +37,30 @@ private struct QRTemplateCardScaffold<FormContent: View>: View {
     var body: some View {
         if fillsAvailableHeight {
             VStack(alignment: .leading, spacing: 10) {
-                ScrollView(.vertical, showsIndicators: true) {
-                    formContent()
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 3)
+                if expandsFormContent {
+                    GeometryReader { proxy in
+                        ScrollView(.vertical, showsIndicators: true) {
+                            formContent()
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 3)
+                                .frame(
+                                    maxWidth: .infinity,
+                                    minHeight: proxy.size.height,
+                                    alignment: .top
+                                )
+                        }
+                        .scrollBounceBehavior(.basedOnSize)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                } else {
+                    ScrollView(.vertical, showsIndicators: true) {
+                        formContent()
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 3)
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 }
-                .scrollBounceBehavior(.basedOnSize)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
 
                 VStack(alignment: .leading, spacing: 10) {
                     compatibilityStrip
@@ -128,6 +149,9 @@ private struct QRTemplateMultilineField: View {
                 )
                 .accessibilityLabel(accessibilityLabel)
         }
+        // Let the editor container absorb leftover vertical space so no empty gap
+        // remains above the Compatibility Info Strip.
+        .frame(maxWidth: .infinity, maxHeight: maxHeight == .infinity ? .infinity : nil, alignment: .top)
     }
 }
 
@@ -140,6 +164,7 @@ struct QREmailTemplateFormView: View {
     var body: some View {
         QRTemplateCardScaffold(
             fillsAvailableHeight: fillsAvailableHeight,
+            expandsFormContent: true,
             compatibilityText: "iOS & Android Camera Ready • Opens default Mail app",
             compatibilitySymbol: "camera.viewfinder",
             clearAccessibilityLabel: "Clear email fields",
@@ -164,12 +189,13 @@ struct QREmailTemplateFormView: View {
                 QRTemplateMultilineField(
                     label: "Body (Optional)",
                     text: $viewModel.emailBody,
-                    minHeight: 74,
-                    maxHeight: 128,
+                    minHeight: 110,
+                    maxHeight: .infinity,
                     accessibilityLabel: "Email body"
                 )
             }
             .textFieldStyle(.roundedBorder)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
     }
 }
@@ -183,6 +209,7 @@ struct QRSMSTemplateFormView: View {
     var body: some View {
         QRTemplateCardScaffold(
             fillsAvailableHeight: fillsAvailableHeight,
+            expandsFormContent: true,
             compatibilityText: "iOS & Android Camera Ready • Pre-fills Messages app",
             compatibilitySymbol: "camera.viewfinder",
             clearAccessibilityLabel: "Clear SMS fields",
@@ -190,18 +217,19 @@ struct QRSMSTemplateFormView: View {
             onClear: { viewModel.clearSMSFields() }
         ) {
             VStack(alignment: .leading, spacing: 9) {
-                TextField("Phone Number (e.g. +8801712345678)", text: $viewModel.smsPhoneNumber)
+                TextField("Phone Number (e.g. +1 (555) 012-3456)", text: $viewModel.smsPhoneNumber)
                     .accessibilityLabel("SMS phone number")
 
                 QRTemplateMultilineField(
                     label: "Message (Optional)",
                     text: $viewModel.smsMessage,
-                    minHeight: 88,
-                    maxHeight: 148,
+                    minHeight: 110,
+                    maxHeight: .infinity,
                     accessibilityLabel: "SMS message"
                 )
             }
             .textFieldStyle(.roundedBorder)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
     }
 }
@@ -230,7 +258,7 @@ struct QRPhoneTemplateFormView: View {
             onClear: { viewModel.clearPhoneFields() }
         ) {
             VStack(alignment: .leading, spacing: 8) {
-                TextField("Phone Number (e.g. +8801712345678)", text: $viewModel.phoneNumber)
+                TextField("Phone Number (e.g. +1 (555) 012-3456)", text: $viewModel.phoneNumber)
                     .accessibilityLabel("Phone number")
 
                 if let sanitized = sanitizedPreviewNumber {
@@ -262,13 +290,88 @@ struct QREventTemplateFormView: View {
         colorScheme == .light ? Color.black.opacity(0.18) : Color.white.opacity(0.10)
     }
 
-    private var datePickerComponents: DatePickerComponents {
-        viewModel.eventIsAllDay ? [.date] : [.date, .hourAndMinute]
+    @State private var activeDateField: QREventDateField?
+
+    private var summaryRowBorder: Color {
+        colorScheme == .light ? Color.black.opacity(0.28) : Color.white.opacity(0.20)
+    }
+
+    private func formattedSummary(for date: Date) -> String {
+        date.formatted(date: .abbreviated, time: viewModel.eventIsAllDay ? .omitted : .shortened)
+    }
+
+    /// Clickable Start/End summary row that opens the spacious Date & Time picker sheet.
+    private func dateSummaryRow(title: String, field: QREventDateField, date: Date) -> some View {
+        HStack(alignment: .center, spacing: 8) {
+            Text(title)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 36, alignment: .leading)
+
+            Button {
+                activeDateField = field
+            } label: {
+                HStack(spacing: 6) {
+                    Text(formattedSummary(for: date))
+                        .font(.subheadline)
+                        .monospacedDigit()
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+
+                    Spacer(minLength: 4)
+
+                    Image(systemName: "calendar")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color(nsColor: .textBackgroundColor))
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(summaryRowBorder, lineWidth: 1)
+                )
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(field == .start ? "Event start date and time" : "Event end date and time")
+            .accessibilityValue(formattedSummary(for: date))
+            .accessibilityHint("Opens the date and time picker")
+        }
+    }
+
+    @ViewBuilder
+    private func datePickerSheet(for field: QREventDateField) -> some View {
+        switch field {
+        case .start:
+            QREventDateTimePickerSheet(
+                field: .start,
+                initialDate: viewModel.eventStartDate,
+                isAllDay: viewModel.eventIsAllDay,
+                minimumDate: nil
+            ) { newDate in
+                viewModel.eventStartDate = newDate
+            }
+        case .end:
+            QREventDateTimePickerSheet(
+                field: .end,
+                initialDate: viewModel.eventEndDate,
+                isAllDay: viewModel.eventIsAllDay,
+                minimumDate: viewModel.eventStartDate
+            ) { newDate in
+                // The view model clamps `End` to `>= Start`.
+                viewModel.eventEndDate = newDate
+            }
+        }
     }
 
     var body: some View {
         QRTemplateCardScaffold(
             fillsAvailableHeight: fillsAvailableHeight,
+            expandsFormContent: true,
             compatibilityText: "iOS & Android Camera Ready • Adds event to Calendar",
             compatibilitySymbol: "camera.viewfinder",
             clearAccessibilityLabel: "Clear event fields",
@@ -292,44 +395,9 @@ struct QREventTemplateFormView: View {
                     .controlSize(.small)
                     .accessibilityLabel("All-day event")
 
-                    HStack(alignment: .center, spacing: 8) {
-                        Text("Start")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 36, alignment: .leading)
+                    dateSummaryRow(title: "Start", field: .start, date: viewModel.eventStartDate)
 
-                        Spacer(minLength: 4)
-
-                        DatePicker(
-                            "Start",
-                            selection: $viewModel.eventStartDate,
-                            displayedComponents: datePickerComponents
-                        )
-                        .labelsHidden()
-                        .datePickerStyle(.field)
-                        .controlSize(.small)
-                        .accessibilityLabel("Event start date")
-                    }
-
-                    HStack(alignment: .center, spacing: 8) {
-                        Text("End")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 36, alignment: .leading)
-
-                        Spacer(minLength: 4)
-
-                        DatePicker(
-                            "End",
-                            selection: $viewModel.eventEndDate,
-                            in: viewModel.eventStartDate...,
-                            displayedComponents: datePickerComponents
-                        )
-                        .labelsHidden()
-                        .datePickerStyle(.field)
-                        .controlSize(.small)
-                        .accessibilityLabel("Event end date")
-                    }
+                    dateSummaryRow(title: "End", field: .end, date: viewModel.eventEndDate)
                 }
                 .padding(10)
                 .background(subtleSurfaceBackground)
@@ -342,12 +410,16 @@ struct QREventTemplateFormView: View {
                 QRTemplateMultilineField(
                     label: "Description (Optional)",
                     text: $viewModel.eventDescription,
-                    minHeight: 64,
-                    maxHeight: 112,
+                    minHeight: 110,
+                    maxHeight: .infinity,
                     accessibilityLabel: "Event description"
                 )
             }
             .textFieldStyle(.roundedBorder)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        }
+        .sheet(item: $activeDateField) { field in
+            datePickerSheet(for: field)
         }
     }
 }
@@ -361,6 +433,7 @@ struct QRLocationTemplateFormView: View {
     var body: some View {
         QRTemplateCardScaffold(
             fillsAvailableHeight: fillsAvailableHeight,
+            expandsFormContent: true,
             compatibilityText: viewModel.locationFormat.compatibilitySummary,
             compatibilitySymbol: viewModel.locationFormat.compatibilitySymbol,
             clearAccessibilityLabel: "Clear location fields",
@@ -419,8 +492,13 @@ struct QRLocationTemplateFormView: View {
                 }
                 .pickerStyle(.menu)
                 .accessibilityLabel("Location QR format")
+
+                // Interactive map (online) / calm placeholder (offline) filling the
+                // remaining height above the Compatibility Info Strip.
+                QRLocationMapPreview(viewModel: viewModel)
             }
             .textFieldStyle(.roundedBorder)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
     }
 }
