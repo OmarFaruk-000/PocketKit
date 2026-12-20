@@ -3,8 +3,8 @@
 //  PocketKit
 //
 //  Pure, deterministic wire encoders, validators, sanitizers, and smart reverse-parsers
-//  for all offline QR Code Studio templates (`Wi-Fi`, `Contact`, `Email`, `SMS`,
-//  `Phone`, `Event`, `Location`, and `URL / Text`).
+//  for all offline QR Code Studio templates (`Wi-Fi`, `Contact`, `Email`, `Phone / SMS`,
+//  `Event`, `Location`, `WhatsApp`, `Social`, and `URL / Text`).
 //
 
 import Foundation
@@ -14,7 +14,7 @@ extension QRCodeService {
 
     /// Pure, deterministic reverse-parser converting a decoded QR string into
     /// a structured template payload (`Wi-Fi`, `Contact`, `Event`, `Email`,
-    /// `SMS`, `Phone`, `Location`) or falling back to `.urlOrText`.
+    /// `Phone / SMS`, `Location`, `WhatsApp`, `Social`) or falling back to `.urlOrText`.
     nonisolated static func parseRawPayload(_ raw: String) -> QRDecodedImportPayload {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
@@ -56,12 +56,12 @@ extension QRCodeService {
             return email
         }
 
-        // 5. SMS (`SMSTO:` or `sms:` prefix, case-insensitive)
+        // 5. SMS (`SMSTO:` or `sms:` prefix, case-insensitive) -> unified `.phoneSMS` (`.sms`)
         if let sms = parseSMSPayload(trimmed) {
             return sms
         }
 
-        // 6. Phone (`tel:` prefix, case-insensitive)
+        // 6. Phone (`tel:` prefix, case-insensitive) -> unified `.phoneSMS` (`.call`)
         if let phone = parsePhonePayload(trimmed) {
             return phone
         }
@@ -71,7 +71,17 @@ extension QRCodeService {
             return location
         }
 
-        // 8. Fallback: URL / Text
+        // 8. WhatsApp (`wa.me/<digits>` or `api.whatsapp.com/send?phone=<digits>...`)
+        if let whatsapp = parseWhatsAppPayload(trimmed) {
+            return whatsapp
+        }
+
+        // 9. Social (single-profile links across 9 supported platforms)
+        if let social = parseSocialPayload(trimmed) {
+            return social
+        }
+
+        // 10. Fallback: URL / Text
         return .urlOrText(raw)
     }
 
@@ -243,13 +253,19 @@ extension QRCodeService {
         return hasLeadingPlus ? "+\(digits)" : digits
     }
 
-    nonisolated static func encodeSMSPayload(_ sms: QRSMSPayload) -> String {
-        let sanitizedNumber = sanitizePhoneNumber(sms.phoneNumber)
+    nonisolated static func encodePhoneSMSPayload(_ payload: QRPhoneSMSPayload) -> String {
+        let sanitizedNumber = sanitizePhoneNumber(payload.phoneNumber)
         guard !sanitizedNumber.isEmpty else { return "" }
-        let normalizedMessage = sms.message
-            .replacingOccurrences(of: "\r\n", with: "\n")
-            .replacingOccurrences(of: "\r", with: "\n")
-        return "SMSTO:\(sanitizedNumber):\(normalizedMessage)"
+
+        switch payload.action {
+        case .call:
+            return "tel:\(sanitizedNumber)"
+        case .sms:
+            let normalizedMessage = payload.message
+                .replacingOccurrences(of: "\r\n", with: "\n")
+                .replacingOccurrences(of: "\r", with: "\n")
+            return "SMSTO:\(sanitizedNumber):\(normalizedMessage)"
+        }
     }
 
     private nonisolated static func parseSMSPayload(_ trimmed: String) -> QRDecodedImportPayload? {
@@ -272,7 +288,13 @@ extension QRCodeService {
             let normalizedMessage = rawMessage
                 .replacingOccurrences(of: "\r\n", with: "\n")
                 .replacingOccurrences(of: "\r", with: "\n")
-            return .sms(QRSMSPayload(phoneNumber: sanitizedNumber, message: normalizedMessage))
+            return .phoneSMS(
+                QRPhoneSMSPayload(
+                    action: .sms,
+                    phoneNumber: sanitizedNumber,
+                    message: normalizedMessage
+                )
+            )
         }
 
         // 2. URI `sms:<number>?body=<encoded>` / `sms:<number>` (and legacy `sms:<number>&body=...`)
@@ -310,16 +332,16 @@ extension QRCodeService {
                 break
             }
 
-            return .sms(QRSMSPayload(phoneNumber: sanitizedNumber, message: message))
+            return .phoneSMS(
+                QRPhoneSMSPayload(
+                    action: .sms,
+                    phoneNumber: sanitizedNumber,
+                    message: message
+                )
+            )
         }
 
         return nil
-    }
-
-    nonisolated static func encodePhonePayload(_ phone: QRPhonePayload) -> String {
-        let sanitizedNumber = sanitizePhoneNumber(phone.phoneNumber)
-        guard !sanitizedNumber.isEmpty else { return "" }
-        return "tel:\(sanitizedNumber)"
     }
 
     private nonisolated static func parsePhonePayload(_ trimmed: String) -> QRDecodedImportPayload? {
@@ -339,7 +361,13 @@ extension QRCodeService {
         let sanitizedNumber = sanitizePhoneNumber(decodedNumber)
         guard !sanitizedNumber.isEmpty else { return nil }
 
-        return .phone(QRPhonePayload(phoneNumber: sanitizedNumber))
+        return .phoneSMS(
+            QRPhoneSMSPayload(
+                action: .call,
+                phoneNumber: sanitizedNumber,
+                message: ""
+            )
+        )
     }
 
     // MARK: - Event (`VCALENDAR` / `VEVENT` — RFC 5545)
@@ -1094,6 +1122,428 @@ extension QRCodeService {
             return loweredPath == "/maps" || loweredPath.hasPrefix("/maps/")
         }
         return false
+    }
+
+    // MARK: - WhatsApp (Click-to-Chat — `https://wa.me/...`)
+
+    /// Extracts ASCII digits only for WhatsApp Click-to-Chat links, stripping a leading
+    /// international call prefix `"00"` when more than 2 digits exist.
+    nonisolated static func sanitizeWhatsAppDigits(_ raw: String) -> String {
+        var digits = ""
+        digits.reserveCapacity(raw.count)
+        for ch in raw where ch.isASCII && ch.isNumber {
+            digits.append(ch)
+        }
+        if digits.hasPrefix("00"), digits.count > 2 {
+            digits = String(digits.dropFirst(2))
+        }
+        return digits
+    }
+
+    nonisolated static func encodeWhatsAppPayload(_ whatsapp: QRWhatsAppPayload) -> String {
+        let digits = sanitizeWhatsAppDigits(whatsapp.phoneNumber)
+        guard !digits.isEmpty else { return "" }
+
+        let normalizedMessage = whatsapp.message
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        let hasMessage = !normalizedMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+
+        guard hasMessage else {
+            return "https://wa.me/\(digits)"
+        }
+        return "https://wa.me/\(digits)?text=\(rfc3986PercentEncode(normalizedMessage))"
+    }
+
+    private nonisolated static func parseWhatsAppPayload(_ trimmed: String) -> QRDecodedImportPayload? {
+        guard let urlParts = splitHTTPURLComponents(trimmed) else {
+            return nil
+        }
+
+        let host = urlParts.host
+        let segments = urlParts.path
+            .split(separator: "/", omittingEmptySubsequences: true)
+            .map(String.init)
+
+        // 1. `wa.me/<digits>` (with optional `?text=`)
+        if host == "wa.me" || host == "www.wa.me" {
+            guard segments.count == 1 else { return nil }
+            let rawSegment = segments[0]
+            let decodedSegment = (rawSegment.removingPercentEncoding ?? rawSegment)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !decodedSegment.isEmpty,
+                  !decodedSegment.contains(where: { $0.isLetter }) else {
+                return nil
+            }
+            let digits = sanitizeWhatsAppDigits(decodedSegment)
+            guard !digits.isEmpty else { return nil }
+
+            var message = ""
+            for pair in parseRawQueryPairs(urlParts.rawQuery) where pair.key == "text" {
+                let decoded = pair.rawValue.removingPercentEncoding ?? pair.rawValue
+                message = decoded
+                    .replacingOccurrences(of: "\r\n", with: "\n")
+                    .replacingOccurrences(of: "\r", with: "\n")
+                break
+            }
+
+            return .whatsapp(
+                QRWhatsAppPayload(
+                    phoneNumber: "+\(digits)",
+                    message: message
+                )
+            )
+        }
+
+        // 2. `api.whatsapp.com/send?phone=<digits>&text=...`
+        if host == "api.whatsapp.com" {
+            guard segments.count == 1,
+                  segments[0].caseInsensitiveCompare("send") == .orderedSame else {
+                return nil
+            }
+
+            var rawPhone: String?
+            var message = ""
+            for pair in parseRawQueryPairs(urlParts.rawQuery) {
+                switch pair.key {
+                case "phone":
+                    if rawPhone == nil {
+                        rawPhone = pair.rawValue.removingPercentEncoding ?? pair.rawValue
+                    }
+                case "text":
+                    let decoded = pair.rawValue.removingPercentEncoding ?? pair.rawValue
+                    message = decoded
+                        .replacingOccurrences(of: "\r\n", with: "\n")
+                        .replacingOccurrences(of: "\r", with: "\n")
+                default:
+                    break
+                }
+            }
+
+            guard let phoneValue = rawPhone?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !phoneValue.isEmpty,
+                  !phoneValue.contains(where: { $0.isLetter }) else {
+                return nil
+            }
+            let digits = sanitizeWhatsAppDigits(phoneValue)
+            guard !digits.isEmpty else { return nil }
+
+            return .whatsapp(
+                QRWhatsAppPayload(
+                    phoneNumber: "+\(digits)",
+                    message: message
+                )
+            )
+        }
+
+        return nil
+    }
+
+    // MARK: - Social (Unified 9-Platform Profile Link Builder)
+
+    private nonisolated static func acceptedHosts(for platform: QRSocialPlatform) -> Set<String> {
+        switch platform {
+        case .linkedin:
+            return ["linkedin.com", "www.linkedin.com", "m.linkedin.com"]
+        case .github:
+            return ["github.com", "www.github.com"]
+        case .instagram:
+            return ["instagram.com", "www.instagram.com", "m.instagram.com"]
+        case .x:
+            return ["x.com", "www.x.com", "mobile.x.com", "twitter.com", "www.twitter.com", "mobile.twitter.com"]
+        case .threads:
+            return ["threads.com", "www.threads.com", "threads.net", "www.threads.net"]
+        case .reddit:
+            return ["reddit.com", "www.reddit.com", "old.reddit.com", "m.reddit.com", "np.reddit.com"]
+        case .youtube:
+            return ["youtube.com", "www.youtube.com", "m.youtube.com"]
+        case .facebook:
+            return ["facebook.com", "www.facebook.com", "m.facebook.com", "fb.com", "www.fb.com"]
+        case .telegram:
+            return ["t.me", "www.t.me", "telegram.me", "www.telegram.me", "telegram.dog", "www.telegram.dog"]
+        }
+    }
+
+    private nonisolated static func looksLikeSocialDomainURL(
+        _ text: String,
+        for platform: QRSocialPlatform
+    ) -> Bool {
+        let firstPart = text
+            .split(whereSeparator: { $0 == "/" || $0 == "?" || $0 == "#" })
+            .first
+            .map(String.init)?
+            .lowercased() ?? ""
+        return acceptedHosts(for: platform).contains(firstPart)
+    }
+
+    private nonisolated static func extractHandleFromPastedPlatformURL(
+        _ urlString: String,
+        for platform: QRSocialPlatform
+    ) -> String? {
+        guard let urlParts = splitHTTPURLComponents(urlString),
+              acceptedHosts(for: platform).contains(urlParts.host) else {
+            return nil
+        }
+
+        let segments = urlParts.path
+            .split(separator: "/", omittingEmptySubsequences: true)
+            .map(String.init)
+        guard !segments.isEmpty else { return nil }
+
+        switch platform {
+        case .linkedin:
+            if segments.count >= 2, segments[0].caseInsensitiveCompare("in") == .orderedSame {
+                return segments[1]
+            }
+            return nil
+
+        case .reddit:
+            if segments.count >= 2,
+               (segments[0].caseInsensitiveCompare("user") == .orderedSame
+                || segments[0].caseInsensitiveCompare("u") == .orderedSame) {
+                return segments[1]
+            }
+            return nil
+
+        case .threads, .youtube:
+            let first = segments[0]
+            if first.hasPrefix("@") {
+                return String(first.dropFirst())
+            }
+            return first
+
+        case .github, .instagram, .x, .facebook, .telegram:
+            return segments[0]
+        }
+    }
+
+    /// Normalizes a Social handle by trimming whitespace, stripping leading `@` and
+    /// leading/trailing `/`, removing Reddit `u/` or `user/` prefixes, and extracting
+    /// the clean handle if the user pasted a full URL for the selected platform.
+    nonisolated static func normalizeSocialHandle(
+        _ raw: String,
+        for platform: QRSocialPlatform
+    ) -> String {
+        var candidate = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !candidate.isEmpty else { return "" }
+
+        let lowered = candidate.lowercased()
+        let urlToInspect: String?
+        if lowered.hasPrefix("http://") || lowered.hasPrefix("https://") {
+            urlToInspect = candidate
+        } else if looksLikeSocialDomainURL(candidate, for: platform) {
+            urlToInspect = "https://\(candidate)"
+        } else {
+            urlToInspect = nil
+        }
+
+        if let urlString = urlToInspect {
+            guard let extracted = extractHandleFromPastedPlatformURL(urlString, for: platform) else {
+                return ""
+            }
+            candidate = extracted
+        }
+
+        let slashAndSpace = CharacterSet(charactersIn: "/").union(.whitespacesAndNewlines)
+        candidate = candidate.trimmingCharacters(in: slashAndSpace)
+
+        switch platform {
+        case .reddit:
+            if candidate.count >= 5,
+               candidate.prefix(5).caseInsensitiveCompare("user/") == .orderedSame {
+                candidate = String(candidate.dropFirst(5))
+            } else if candidate.count >= 2,
+                      candidate.prefix(2).caseInsensitiveCompare("u/") == .orderedSame {
+                candidate = String(candidate.dropFirst(2))
+            }
+        case .linkedin:
+            if candidate.count >= 3,
+               candidate.prefix(3).caseInsensitiveCompare("in/") == .orderedSame {
+                candidate = String(candidate.dropFirst(3))
+            }
+        case .github, .instagram, .x, .threads, .youtube, .facebook, .telegram:
+            break
+        }
+
+        candidate = candidate.trimmingCharacters(in: slashAndSpace)
+        while candidate.hasPrefix("@") {
+            candidate.removeFirst()
+        }
+        candidate = candidate.trimmingCharacters(in: slashAndSpace)
+
+        if let decoded = candidate.removingPercentEncoding {
+            candidate = decoded.trimmingCharacters(in: slashAndSpace)
+        }
+
+        guard !candidate.isEmpty,
+              !candidate.contains("/"),
+              !candidate.contains(where: { $0.isWhitespace }) else {
+            return ""
+        }
+        return candidate
+    }
+
+    nonisolated static func encodeSocialPayload(_ social: QRSocialPayload) -> String {
+        let normalizedHandle = normalizeSocialHandle(social.handle, for: social.platform)
+        guard !normalizedHandle.isEmpty else { return "" }
+        let encodedHandle = rfc3986PercentEncode(normalizedHandle)
+        return social.platform.profileURL(forNormalizedHandle: encodedHandle)
+    }
+
+    private nonisolated static let reservedGitHubSegments: Set<String> = [
+        "about", "apps", "collections", "contact", "customer-stories", "enterprise",
+        "events", "explore", "features", "issues", "join", "login", "marketplace",
+        "new", "notifications", "organizations", "orgs", "pricing", "pulls",
+        "readme", "resources", "search", "security", "settings", "signup",
+        "site", "solutions", "sponsors", "topics", "trending"
+    ]
+
+    private nonisolated static let reservedInstagramSegments: Set<String> = [
+        "about", "accounts", "challenge", "developer", "direct", "directory",
+        "explore", "legal", "lite", "p", "reel", "reels", "session", "stories", "tv"
+    ]
+
+    private nonisolated static let reservedXSegments: Set<String> = [
+        "about", "compose", "download", "explore", "hashtag", "home", "i",
+        "intent", "jobs", "login", "messages", "notifications", "privacy",
+        "search", "settings", "share", "signup", "tos"
+    ]
+
+    private nonisolated static let reservedFacebookSegments: Set<String> = [
+        "about", "bookmarks", "events", "friends", "fundraisers", "gaming",
+        "groups", "hashtag", "help", "login", "login.php", "marketplace",
+        "messages", "notifications", "pages", "people", "permalink.php", "pg",
+        "photo", "photo.php", "photos", "policies", "privacy", "profile.php",
+        "reel", "reels", "reg", "search", "settings", "share.php", "sharer.php",
+        "stories", "videos", "watch"
+    ]
+
+    private nonisolated static let reservedTelegramSegments: Set<String> = [
+        "addemoji", "addlist", "addstickers", "addtheme", "bg", "boost", "c",
+        "giftcode", "invoice", "iv", "joinchat", "login", "nft", "proxy", "s",
+        "setlanguage", "share", "socks"
+    ]
+
+    private nonisolated static func parseSocialPayload(_ trimmed: String) -> QRDecodedImportPayload? {
+        guard let urlParts = splitHTTPURLComponents(trimmed) else {
+            return nil
+        }
+
+        let host = urlParts.host
+        let segments = urlParts.path
+            .split(separator: "/", omittingEmptySubsequences: true)
+            .map(String.init)
+        guard !segments.isEmpty else { return nil }
+
+        func cleanDecodedHandle(_ rawSegment: String, stripLeadingAt: Bool = false) -> String? {
+            var decoded = (rawSegment.removingPercentEncoding ?? rawSegment)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if stripLeadingAt {
+                guard decoded.hasPrefix("@") else { return nil }
+                decoded.removeFirst()
+            } else if decoded.hasPrefix("@") {
+                decoded.removeFirst()
+            }
+            guard !decoded.isEmpty,
+                  !decoded.contains("/"),
+                  !decoded.contains(where: { $0.isWhitespace }) else {
+                return nil
+            }
+            return decoded
+        }
+
+        // 1. LinkedIn: `linkedin.com/in/<handle>` (exactly 2 segments)
+        if acceptedHosts(for: .linkedin).contains(host) {
+            guard segments.count == 2,
+                  segments[0].caseInsensitiveCompare("in") == .orderedSame,
+                  let handle = cleanDecodedHandle(segments[1]) else {
+                return nil
+            }
+            return .social(QRSocialPayload(platform: .linkedin, handle: handle))
+        }
+
+        // 2. GitHub: `github.com/<handle>` (exactly 1 non-reserved segment)
+        if acceptedHosts(for: .github).contains(host) {
+            guard segments.count == 1,
+                  let handle = cleanDecodedHandle(segments[0]),
+                  !reservedGitHubSegments.contains(handle.lowercased()) else {
+                return nil
+            }
+            return .social(QRSocialPayload(platform: .github, handle: handle))
+        }
+
+        // 3. Instagram: `instagram.com/<handle>` (exactly 1 non-reserved segment)
+        if acceptedHosts(for: .instagram).contains(host) {
+            guard segments.count == 1,
+                  let handle = cleanDecodedHandle(segments[0]),
+                  !reservedInstagramSegments.contains(handle.lowercased()) else {
+                return nil
+            }
+            return .social(QRSocialPayload(platform: .instagram, handle: handle))
+        }
+
+        // 4. X (Twitter): `x.com/<handle>` or `twitter.com/<handle>` (exactly 1 non-reserved segment)
+        if acceptedHosts(for: .x).contains(host) {
+            guard segments.count == 1,
+                  let handle = cleanDecodedHandle(segments[0]),
+                  !reservedXSegments.contains(handle.lowercased()) else {
+                return nil
+            }
+            return .social(QRSocialPayload(platform: .x, handle: handle))
+        }
+
+        // 5. Threads: `threads.com/@<handle>` or `threads.net/@<handle>` (exactly 1 `@`-prefixed segment)
+        if acceptedHosts(for: .threads).contains(host) {
+            guard segments.count == 1,
+                  let handle = cleanDecodedHandle(segments[0], stripLeadingAt: true) else {
+                return nil
+            }
+            return .social(QRSocialPayload(platform: .threads, handle: handle))
+        }
+
+        // 6. Reddit: `reddit.com/user/<handle>` or `reddit.com/u/<handle>` (exactly 2 segments)
+        if acceptedHosts(for: .reddit).contains(host) {
+            guard segments.count == 2,
+                  (segments[0].caseInsensitiveCompare("user") == .orderedSame
+                   || segments[0].caseInsensitiveCompare("u") == .orderedSame),
+                  let handle = cleanDecodedHandle(segments[1]) else {
+                return nil
+            }
+            return .social(QRSocialPayload(platform: .reddit, handle: handle))
+        }
+
+        // 7. YouTube: `youtube.com/@<handle>` (exactly 1 `@`-prefixed segment)
+        if acceptedHosts(for: .youtube).contains(host) {
+            guard segments.count == 1,
+                  let handle = cleanDecodedHandle(segments[0], stripLeadingAt: true) else {
+                return nil
+            }
+            return .social(QRSocialPayload(platform: .youtube, handle: handle))
+        }
+
+        // 8. Facebook: `facebook.com/<handle>` or `fb.com/<handle>` (exactly 1 non-reserved segment)
+        if acceptedHosts(for: .facebook).contains(host) {
+            guard segments.count == 1,
+                  let handle = cleanDecodedHandle(segments[0]),
+                  !reservedFacebookSegments.contains(handle.lowercased()),
+                  !handle.lowercased().hasSuffix(".php") else {
+                return nil
+            }
+            return .social(QRSocialPayload(platform: .facebook, handle: handle))
+        }
+
+        // 9. Telegram: `t.me/<handle>` (exactly 1 non-reserved, non-invite segment)
+        if acceptedHosts(for: .telegram).contains(host) {
+            guard segments.count == 1,
+                  !segments[0].hasPrefix("+"),
+                  let handle = cleanDecodedHandle(segments[0]),
+                  !reservedTelegramSegments.contains(handle.lowercased()) else {
+                return nil
+            }
+            return .social(QRSocialPayload(platform: .telegram, handle: handle))
+        }
+
+        return nil
     }
 
     // MARK: - Wi-Fi Reverse-Parser

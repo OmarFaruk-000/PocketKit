@@ -26,8 +26,7 @@ enum ToolSection: String, CaseIterable, Identifiable {
 
 extension QRType {
     /// Ordered QR template items shown under `QR Code Studio` in the sidebar.
-    /// Adding future templates (`Email`, `SMS`, `Event`, `Location`, etc.) to `QRType`
-    /// automatically surfaces them in the sidebar navigation.
+    /// Adding future templates to `QRType` automatically surfaces them in the sidebar navigation.
     static var sidebarTemplates: [QRType] {
         Self.allCases
     }
@@ -39,10 +38,11 @@ extension QRType {
         case .wifi: return "Wi-Fi"
         case .vcard: return "Contact"
         case .email: return "Email"
-        case .sms: return "SMS"
-        case .phone: return "Phone"
+        case .phoneSMS: return "Phone / SMS"
         case .event: return "Event"
         case .location: return "Location"
+        case .whatsapp: return "WhatsApp"
+        case .social: return "Social"
         }
     }
 

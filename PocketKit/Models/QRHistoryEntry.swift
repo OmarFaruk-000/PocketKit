@@ -25,10 +25,11 @@ enum QRHistoryPayloadSnapshot: Codable, Sendable, Equatable {
     )
     case contact(QRContactPayload)
     case email(QREmailPayload)
-    case sms(QRSMSPayload)
-    case phone(QRPhonePayload)
+    case phoneSMS(QRPhoneSMSPayload)
     case event(QREventPayload)
     case location(QRLocationPayload)
+    case whatsapp(QRWhatsAppPayload)
+    case social(QRSocialPayload)
 
     nonisolated var qrType: QRType {
         switch self {
@@ -40,14 +41,16 @@ enum QRHistoryPayloadSnapshot: Codable, Sendable, Equatable {
             return .vcard
         case .email:
             return .email
-        case .sms:
-            return .sms
-        case .phone:
-            return .phone
+        case .phoneSMS:
+            return .phoneSMS
         case .event:
             return .event
         case .location:
             return .location
+        case .whatsapp:
+            return .whatsapp
+        case .social:
+            return .social
         }
     }
 
@@ -61,14 +64,16 @@ enum QRHistoryPayloadSnapshot: Codable, Sendable, Equatable {
             return "person.crop.rectangle"
         case .email:
             return "envelope"
-        case .sms:
-            return "message"
-        case .phone:
-            return "phone"
+        case .phoneSMS(let phoneSMS):
+            return phoneSMS.action == .sms ? "message" : "phone"
         case .event:
             return "calendar"
         case .location:
             return "mappin.and.ellipse"
+        case .whatsapp:
+            return "bubble.left.and.bubble.right"
+        case .social:
+            return "at"
         }
     }
 
@@ -80,7 +85,7 @@ enum QRHistoryPayloadSnapshot: Codable, Sendable, Equatable {
         case .wifi(_, let encryption, _, _, _):
             let trimmed = encryption.trimmingCharacters(in: .whitespacesAndNewlines)
             return !trimmed.isEmpty && trimmed.caseInsensitiveCompare("None") != .orderedSame
-        case .urlOrText, .contact, .email, .sms, .phone, .event, .location:
+        case .urlOrText, .contact, .email, .phoneSMS, .event, .location, .whatsapp, .social:
             return false
         }
     }
@@ -90,10 +95,14 @@ enum QRHistoryPayloadSnapshot: Codable, Sendable, Equatable {
         case wifi
         case contact
         case email
+        case phoneSMS
+        // Legacy pre-Phase-2 raw values preserved for 100% backward-compatible decoding.
         case sms
         case phone
         case event
         case location
+        case whatsapp
+        case social
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -134,7 +143,8 @@ enum QRHistoryPayloadSnapshot: Codable, Sendable, Equatable {
         case bcc
         case subject
         case body
-        // SMS & Phone template keys
+        // Phone / SMS & WhatsApp template keys
+        case phoneAction
         case phoneNumber
         case message
         // Event template keys
@@ -149,6 +159,9 @@ enum QRHistoryPayloadSnapshot: Codable, Sendable, Equatable {
         case longitude
         case locationLabel
         case locationFormat
+        // Social template keys
+        case socialPlatform
+        case socialHandle
     }
 
     nonisolated init(from decoder: Decoder) throws {
@@ -270,14 +283,42 @@ enum QRHistoryPayloadSnapshot: Codable, Sendable, Equatable {
                 )
             )
 
-        case .sms:
+        case .phoneSMS:
+            let actionRaw = try container.decodeIfPresent(String.self, forKey: .phoneAction)
+                ?? QRPhoneActionMode.call.rawValue
+            let action = QRPhoneActionMode.from(rawValue: actionRaw) ?? .call
             let phoneNumber = try container.decodeIfPresent(String.self, forKey: .phoneNumber) ?? ""
             let message = try container.decodeIfPresent(String.self, forKey: .message) ?? ""
-            self = .sms(QRSMSPayload(phoneNumber: phoneNumber, message: message))
+            self = .phoneSMS(
+                QRPhoneSMSPayload(
+                    action: action,
+                    phoneNumber: phoneNumber,
+                    message: message
+                )
+            )
+
+        case .sms:
+            // Legacy `"sms"` History JSON decodes seamlessly into unified `.phoneSMS` (`.sms`).
+            let phoneNumber = try container.decodeIfPresent(String.self, forKey: .phoneNumber) ?? ""
+            let message = try container.decodeIfPresent(String.self, forKey: .message) ?? ""
+            self = .phoneSMS(
+                QRPhoneSMSPayload(
+                    action: .sms,
+                    phoneNumber: phoneNumber,
+                    message: message
+                )
+            )
 
         case .phone:
+            // Legacy `"phone"` History JSON decodes seamlessly into unified `.phoneSMS` (`.call`).
             let phoneNumber = try container.decodeIfPresent(String.self, forKey: .phoneNumber) ?? ""
-            self = .phone(QRPhonePayload(phoneNumber: phoneNumber))
+            self = .phoneSMS(
+                QRPhoneSMSPayload(
+                    action: .call,
+                    phoneNumber: phoneNumber,
+                    message: ""
+                )
+            )
 
         case .event:
             let defaultRange = QREventPayload.defaultDateRange()
@@ -311,6 +352,28 @@ enum QRHistoryPayloadSnapshot: Codable, Sendable, Equatable {
                     longitude: longitude,
                     label: label,
                     format: format
+                )
+            )
+
+        case .whatsapp:
+            let phoneNumber = try container.decodeIfPresent(String.self, forKey: .phoneNumber) ?? ""
+            let message = try container.decodeIfPresent(String.self, forKey: .message) ?? ""
+            self = .whatsapp(
+                QRWhatsAppPayload(
+                    phoneNumber: phoneNumber,
+                    message: message
+                )
+            )
+
+        case .social:
+            let platformRaw = try container.decodeIfPresent(String.self, forKey: .socialPlatform)
+                ?? QRSocialPlatform.linkedin.rawValue
+            let platform = QRSocialPlatform.from(rawValue: platformRaw) ?? .linkedin
+            let handle = try container.decodeIfPresent(String.self, forKey: .socialHandle) ?? ""
+            self = .social(
+                QRSocialPayload(
+                    platform: platform,
+                    handle: handle
                 )
             )
         }
@@ -401,16 +464,13 @@ enum QRHistoryPayloadSnapshot: Codable, Sendable, Equatable {
                 try container.encode(email.body, forKey: .body)
             }
 
-        case .sms(let sms):
-            try container.encode(Kind.sms.rawValue, forKey: .kind)
-            try container.encode(sms.phoneNumber, forKey: .phoneNumber)
-            if !sms.message.isEmpty {
-                try container.encode(sms.message, forKey: .message)
+        case .phoneSMS(let phoneSMS):
+            try container.encode(Kind.phoneSMS.rawValue, forKey: .kind)
+            try container.encode(phoneSMS.action.rawValue, forKey: .phoneAction)
+            try container.encode(phoneSMS.phoneNumber, forKey: .phoneNumber)
+            if phoneSMS.action == .sms, !phoneSMS.message.isEmpty {
+                try container.encode(phoneSMS.message, forKey: .message)
             }
-
-        case .phone(let phone):
-            try container.encode(Kind.phone.rawValue, forKey: .kind)
-            try container.encode(phone.phoneNumber, forKey: .phoneNumber)
 
         case .event(let event):
             try container.encode(Kind.event.rawValue, forKey: .kind)
@@ -433,6 +493,18 @@ enum QRHistoryPayloadSnapshot: Codable, Sendable, Equatable {
                 try container.encode(location.label, forKey: .locationLabel)
             }
             try container.encode(location.format.rawValue, forKey: .locationFormat)
+
+        case .whatsapp(let whatsapp):
+            try container.encode(Kind.whatsapp.rawValue, forKey: .kind)
+            try container.encode(whatsapp.phoneNumber, forKey: .phoneNumber)
+            if !whatsapp.message.isEmpty {
+                try container.encode(whatsapp.message, forKey: .message)
+            }
+
+        case .social(let social):
+            try container.encode(Kind.social.rawValue, forKey: .kind)
+            try container.encode(social.platform.rawValue, forKey: .socialPlatform)
+            try container.encode(social.handle, forKey: .socialHandle)
         }
     }
 }
@@ -550,13 +622,12 @@ struct QRHistoryEntry: Identifiable, Codable, Sendable, Equatable {
             let recipient = Self.singleLineTrimmed(email.to)
             return recipient.isEmpty ? "Email" : recipient
 
-        case .sms(let sms):
-            let phone = Self.singleLineTrimmed(sms.phoneNumber)
-            return phone.isEmpty ? "SMS" : phone
-
-        case .phone(let phone):
-            let number = Self.singleLineTrimmed(phone.phoneNumber)
-            return number.isEmpty ? "Phone" : number
+        case .phoneSMS(let phoneSMS):
+            let number = Self.singleLineTrimmed(phoneSMS.phoneNumber)
+            if !number.isEmpty {
+                return number
+            }
+            return phoneSMS.action == .sms ? "SMS" : "Phone"
 
         case .event(let event):
             let title = Self.singleLineTrimmed(event.title)
@@ -573,6 +644,25 @@ struct QRHistoryEntry: Identifiable, Codable, Sendable, Equatable {
                 return "\(lat), \(lon)"
             }
             return "Location"
+
+        case .whatsapp(let whatsapp):
+            let phone = Self.singleLineTrimmed(whatsapp.phoneNumber)
+            return phone.isEmpty ? "WhatsApp" : phone
+
+        case .social(let social):
+            let normalized = QRCodeService.normalizeSocialHandle(social.handle, for: social.platform)
+            if !normalized.isEmpty {
+                switch social.platform {
+                case .reddit:
+                    return "u/\(normalized)"
+                case .threads, .youtube:
+                    return "@\(normalized)"
+                case .linkedin, .github, .instagram, .x, .facebook, .telegram:
+                    return normalized
+                }
+            }
+            let fallback = Self.singleLineTrimmed(social.handle)
+            return fallback.isEmpty ? social.platform.label : fallback
         }
     }
 
@@ -641,21 +731,23 @@ struct QRHistoryEntry: Identifiable, Codable, Sendable, Equatable {
             }
             return "Email"
 
-        case .sms(let sms):
-            let message = Self.singleLineTrimmed(sms.message)
-            if !message.isEmpty {
-                return "SMS • \(message)"
+        case .phoneSMS(let phoneSMS):
+            switch phoneSMS.action {
+            case .call:
+                if !trimmedCaption.isEmpty {
+                    return "Phone • \(trimmedCaption)"
+                }
+                return "Phone Call"
+            case .sms:
+                let message = Self.singleLineTrimmed(phoneSMS.message)
+                if !message.isEmpty {
+                    return "SMS • \(message)"
+                }
+                if !trimmedCaption.isEmpty {
+                    return "SMS • \(trimmedCaption)"
+                }
+                return "SMS Message"
             }
-            if !trimmedCaption.isEmpty {
-                return "SMS • \(trimmedCaption)"
-            }
-            return "SMS Message"
-
-        case .phone:
-            if !trimmedCaption.isEmpty {
-                return "Phone • \(trimmedCaption)"
-            }
-            return "Phone Call"
 
         case .event(let event):
             let dateSummary: String
@@ -693,6 +785,22 @@ struct QRHistoryEntry: Identifiable, Codable, Sendable, Equatable {
                 return "\(formatShort) • \(trimmedCaption)"
             }
             return formatShort
+
+        case .whatsapp(let whatsapp):
+            let message = Self.singleLineTrimmed(whatsapp.message)
+            if !message.isEmpty {
+                return "WhatsApp • \(message)"
+            }
+            if !trimmedCaption.isEmpty {
+                return "WhatsApp • \(trimmedCaption)"
+            }
+            return "WhatsApp Chat"
+
+        case .social(let social):
+            if !trimmedCaption.isEmpty {
+                return "\(social.platform.label) • \(trimmedCaption)"
+            }
+            return "\(social.platform.label) Profile"
         }
     }
 

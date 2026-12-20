@@ -23,7 +23,7 @@ extension QRCodeViewModel {
             return !wifiSSID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         case .vcard:
             return currentContactPayload.hasAnyContent
-        case .email, .sms, .phone, .event, .location:
+        case .email, .phoneSMS, .event, .location, .whatsapp, .social:
             return !encodedTemplatePayload(for: selectedType).isEmpty
         }
     }
@@ -139,7 +139,7 @@ extension QRCodeViewModel {
             }
             lines.append("END:VCARD")
             return lines.joined(separator: "\r\n")
-        case .email, .sms, .phone, .event, .location:
+        case .email, .phoneSMS, .event, .location, .whatsapp, .social:
             return encodedTemplatePayload(for: selectedType)
         }
     }

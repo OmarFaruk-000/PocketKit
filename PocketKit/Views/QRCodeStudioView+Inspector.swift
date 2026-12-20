@@ -18,6 +18,7 @@ extension QRCodeStudioView {
         @Bindable var viewModel: QRCodeViewModel
         @Binding var selectedTab: InspectorTab
         let isCompactHeight: Bool
+        var fillsAvailableHeight: Bool = false
 
         @Environment(\.colorScheme) var colorScheme
         @State var isSavePresetPopoverPresented: Bool = false
@@ -57,6 +58,9 @@ extension QRCodeStudioView {
         }
 
         var body: some View {
+            let horizontalPadding: CGFloat = isCompactHeight ? 12 : 14
+            let verticalPadding: CGFloat = isCompactHeight ? 12 : 14
+
             VStack(alignment: .leading, spacing: isCompactHeight ? 10 : 12) {
                 // Inspector Header + Native Liquid Glass Tab Switcher
                 ViewThatFits(in: .horizontal) {
@@ -66,18 +70,13 @@ extension QRCodeStudioView {
 
                 Divider()
 
-                // Tab Body
-                switch selectedTab {
-                case .style:
-                    styleTabContent
-                case .center:
-                    centerTabContent
-                case .caption:
-                    captionTabContent
-                }
+                // Natural full-height Tab Body (parent right-column ScrollView handles scrolling)
+                inspectorTabBody
             }
-            .padding(isCompactHeight ? 12 : 14)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, horizontalPadding)
+            .padding(.vertical, verticalPadding)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .fixedSize(horizontal: false, vertical: true)
             .background(adaptiveCardBackground)
             .cornerRadius(12)
             .overlay(
@@ -144,6 +143,18 @@ extension QRCodeStudioView {
                 } else {
                     Text("This custom style preset will be permanently removed. This action cannot be undone.")
                 }
+            }
+        }
+
+        @ViewBuilder
+        private var inspectorTabBody: some View {
+            switch selectedTab {
+            case .style:
+                styleTabContent
+            case .center:
+                centerTabContent
+            case .caption:
+                captionTabContent
             }
         }
 
