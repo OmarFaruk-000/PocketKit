@@ -18,6 +18,10 @@ private struct QRTemplateCardScaffold<FormContent: View>: View {
     /// height so a flexible child (multi-line editor / map) can fill the space down
     /// to the Compatibility Info Strip; content still scrolls safely when taller.
     var expandsFormContent: Bool = false
+    /// When `false`, the form fills the available height directly without a nested
+    /// `GeometryReader` + `ScrollView` wrapper so embedded `MapKit` views resize
+    /// synchronously during full-screen zoom/unzoom transitions.
+    var scrollsContent: Bool = true
     let compatibilityText: String
     let compatibilitySymbol: String
     let clearAccessibilityLabel: String
@@ -38,7 +42,12 @@ private struct QRTemplateCardScaffold<FormContent: View>: View {
     var body: some View {
         if fillsAvailableHeight {
             VStack(alignment: .leading, spacing: 12) {
-                if expandsFormContent {
+                if !scrollsContent {
+                    formContent()
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 3)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                } else if expandsFormContent {
                     GeometryReader { proxy in
                         ScrollView(.vertical, showsIndicators: true) {
                             formContent()
@@ -81,7 +90,7 @@ private struct QRTemplateCardScaffold<FormContent: View>: View {
     }
 
     private var compatibilityStrip: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        HStack(alignment: .center, spacing: 8) {
             Image(systemName: compatibilitySymbol)
                 .font(PocketTypography.meta)
                 .foregroundStyle(.secondary)
@@ -90,7 +99,9 @@ private struct QRTemplateCardScaffold<FormContent: View>: View {
             Text(compatibilityText)
                 .font(PocketTypography.helper)
                 .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                .truncationMode(.tail)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 12)
@@ -430,6 +441,7 @@ struct QRLocationTemplateFormView: View {
         QRTemplateCardScaffold(
             fillsAvailableHeight: fillsAvailableHeight,
             expandsFormContent: true,
+            scrollsContent: false,
             compatibilityText: viewModel.locationFormat.compatibilitySummary,
             compatibilitySymbol: viewModel.locationFormat.compatibilitySymbol,
             clearAccessibilityLabel: "Clear location fields",

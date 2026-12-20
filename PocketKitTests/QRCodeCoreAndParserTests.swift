@@ -31,6 +31,9 @@ final class QRCodeCoreAndParserTests: XCTestCase {
             historyStore: QRHistoryStore(
                 baseDirectoryURL: tempRoot.appendingPathComponent("QRHistory", isDirectory: true)
             ),
+            folderStore: QRFolderStore(
+                fileURL: tempRoot.appendingPathComponent("qr-folders.json", isDirectory: false)
+            ),
             userDefaults: defaults
         )
         viewModel.isSuppressingGeneration = true
@@ -2441,6 +2444,203 @@ final class QRCodeCoreAndParserTests: XCTestCase {
         vm.restoreHistoryEntry(persisted[0])
         XCTAssertEqual(vm.inputMode, .social)
         XCTAssertEqual(vm.currentSocialPayload, socialSample)
+    }
+
+    // MARK: - 22. Offline Saved QR Folders (Persistence, CRUD, Move & Full Restore Fidelity)
+
+    @MainActor
+    func testSavedQRFolderStoreDiskPersistenceAndCorruptFallback() throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PocketKitFolderStoreTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let fileURL = tempRoot.appendingPathComponent("qr-folders.json", isDirectory: false)
+        let store = QRFolderStore(fileURL: fileURL)
+
+        // Missing file loads cleanly as empty
+        XCTAssertTrue(store.loadFolders().isEmpty)
+
+        // Corrupt JSON recovers cleanly as empty
+        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        try Data("{ invalid json".utf8).write(to: fileURL, options: .atomic)
+        XCTAssertTrue(store.loadFolders().isEmpty)
+
+        // Atomic write & reload round-trip preserves folders and items
+        let (vm, vmTempRoot, vmSuiteName) = makeIsolatedViewModel()
+        defer { cleanupIsolatedViewModel(tempRoot: vmTempRoot, suiteName: vmSuiteName) }
+
+        let sampleEntry = QRHistoryEntry(
+            payload: .urlOrText(content: "https://pocketkit.app"),
+            captionText: "PocketKit",
+            designSnapshot: vm.captureDesignSnapshot(includeCenterMark: false, logoAssetID: nil)
+        )
+        let item = QRSavedQRItem(
+            title: "PocketKit Home",
+            createdAt: Date(timeIntervalSince1970: 1_750_000_000),
+            updatedAt: Date(timeIntervalSince1970: 1_750_000_100),
+            entry: sampleEntry
+        )
+        let folder = QRFolder(
+            name: "Launch Links",
+            createdAt: Date(timeIntervalSince1970: 1_749_999_000),
+            items: [item]
+        )
+
+        try store.saveFolders([folder])
+        let reloaded = QRFolderStore(fileURL: fileURL).loadFolders()
+        XCTAssertEqual(reloaded, [folder])
+    }
+
+    @MainActor
+    func testSavedFoldersCRUDMoveReloadAndFullRestoreFidelity() throws {
+        let (vm, tempRoot, suiteName) = makeIsolatedViewModel()
+        defer { cleanupIsolatedViewModel(tempRoot: tempRoot, suiteName: suiteName) }
+
+        // Whitespace-only folder names are rejected
+        XCTAssertNil(vm.createFolder(name: "   \n\t  "))
+        XCTAssertTrue(vm.folders.isEmpty)
+
+        // Create and rename folders
+        let cardsFolder = try XCTUnwrap(vm.createFolder(name: "  Business Cards  "))
+        let wifiFolder = try XCTUnwrap(vm.createFolder(name: "Wi-Fi Spots"))
+        XCTAssertEqual(cardsFolder.name, "Business Cards")
+        XCTAssertEqual(vm.folders.count, 2)
+
+        vm.renameFolder(id: cardsFolder.id, newName: "   ")
+        XCTAssertEqual(vm.folders[0].name, "Business Cards")
+
+        vm.renameFolder(id: cardsFolder.id, newName: "Client Profiles")
+        XCTAssertEqual(vm.folders[0].name, "Client Profiles")
+
+        // Customize a Social QR with custom color, dot modules, non-square eyes, caption, quiet zone, resolution & center logo
+        let socialPayload = QRSocialPayload(platform: .github, handle: "pocketkit")
+        let nonSquareEye = QRFinderEyeStyle.allCases.first(where: { $0 != .square }) ?? .square
+        let customLogo = try makeProgrammaticLogoImage(size: 128)
+
+        vm.selectedType = .social
+        vm.applySocialPayload(socialPayload)
+        vm.foregroundColor = Color(red: 0.14, green: 0.32, blue: 0.68)
+        vm.moduleStyle = .dots
+        vm.finderEyeStyle = nonSquareEye
+        vm.captionText = "Follow @pocketkit"
+        vm.margin = 4
+        vm.outputDimension = 2048
+        vm.logo = customLogo
+
+        let savedSocial = try XCTUnwrap(
+            vm.saveCurrentQR(toFolder: cardsFolder.id, customTitle: "GitHub Card")
+        )
+        XCTAssertEqual(savedSocial.title, "GitHub Card")
+        XCTAssertEqual(savedSocial.qrType, .social)
+        XCTAssertEqual(vm.folders[0].items.count, 1)
+        XCTAssertNotNil(savedSocial.entry.designSnapshot.centerMark.logoAssetID)
+
+        // Customize a Wi-Fi QR and verify smart default title + strict password privacy redaction
+        vm.selectedType = .wifi
+        vm.clearWiFiFields()
+        vm.wifiSSID = "StudioGuest5G"
+        vm.wifiPassword = "TopSecretFolderPassword!"
+        vm.wifiSecurityType = .wpa3
+        vm.wifiIsHidden = true
+        vm.captionText = "Guest Wi-Fi"
+
+        let savedWiFi = try XCTUnwrap(vm.saveCurrentQR(toFolder: wifiFolder.id))
+        XCTAssertEqual(savedWiFi.title, "StudioGuest5G")
+        XCTAssertEqual(savedWiFi.qrType, .wifi)
+        XCTAssertEqual(vm.folders[1].items.count, 1)
+
+        let rawFoldersJSON = try String(contentsOf: vm.folderStore.fileURL, encoding: .utf8)
+        XCTAssertTrue(rawFoldersJSON.contains("StudioGuest5G"))
+        XCTAssertFalse(
+            rawFoldersJSON.contains("TopSecretFolderPassword!"),
+            "Wi-Fi passwords must NEVER be serialized to qr-folders.json"
+        )
+
+        // Rename saved item and move it between folders
+        vm.renameSavedQR(itemID: savedSocial.id, inFolder: cardsFolder.id, newTitle: "Official GitHub")
+        XCTAssertEqual(vm.folders[0].items.first?.title, "Official GitHub")
+
+        vm.moveSavedQR(itemID: savedSocial.id, from: cardsFolder.id, to: wifiFolder.id)
+        XCTAssertTrue(vm.folders[0].items.isEmpty)
+        XCTAssertEqual(vm.folders[1].items.count, 2)
+        XCTAssertEqual(vm.folders[1].items.first?.id, savedSocial.id)
+
+        // Clearing History must NEVER delete logo PNGs still referenced by saved folder items
+        vm.clearAllHistory()
+
+        // Reload fresh from disk into a brand new QRCodeViewModel
+        let defaults = UserDefaults(suiteName: suiteName) ?? .standard
+        let reloadedVM = QRCodeViewModel(
+            presetStore: vm.presetStore,
+            historyStore: vm.historyStore,
+            folderStore: vm.folderStore,
+            userDefaults: defaults
+        )
+        reloadedVM.isSuppressingGeneration = true
+        reloadedVM.generationCounter &+= 1
+        reloadedVM.verificationTask?.cancel()
+        reloadedVM.verificationTask = nil
+
+        XCTAssertEqual(reloadedVM.folders.count, 2)
+        XCTAssertEqual(reloadedVM.folders[0].name, "Client Profiles")
+        XCTAssertEqual(reloadedVM.folders[1].name, "Wi-Fi Spots")
+        XCTAssertEqual(reloadedVM.folders[1].items.count, 2)
+
+        let reloadedSocial = try XCTUnwrap(
+            reloadedVM.folders[1].items.first(where: { $0.id == savedSocial.id })
+        )
+        let reloadedWiFi = try XCTUnwrap(
+            reloadedVM.folders[1].items.first(where: { $0.id == savedWiFi.id })
+        )
+
+        // Reset reloadedVM to unrelated state, then restore the saved Social QR and verify full fidelity
+        reloadedVM.selectedType = .urlText
+        reloadedVM.inputText = "https://unrelated.example"
+        reloadedVM.foregroundColor = .black
+        reloadedVM.moduleStyle = .sharp
+        reloadedVM.finderEyeStyle = .square
+        reloadedVM.captionText = ""
+        reloadedVM.margin = 2
+        reloadedVM.outputDimension = 512
+
+        reloadedVM.openSavedQR(reloadedSocial)
+        XCTAssertEqual(reloadedVM.selectedType, .social)
+        XCTAssertEqual(reloadedVM.currentSocialPayload, socialPayload)
+        XCTAssertEqual(reloadedVM.moduleStyle, .dots)
+        XCTAssertEqual(reloadedVM.finderEyeStyle, nonSquareEye)
+        XCTAssertEqual(reloadedVM.captionText, "Follow @pocketkit")
+        XCTAssertEqual(reloadedVM.margin, 4)
+        XCTAssertEqual(reloadedVM.outputDimension, 2048)
+        XCTAssertEqual(reloadedVM.centerMarkType, .image)
+        XCTAssertNotNil(reloadedVM.activeCenterImage)
+
+        let restoredColor = reloadedVM.captureDesignSnapshot(includeCenterMark: false, logoAssetID: nil).foregroundColor
+        let expectedColor = savedSocial.entry.designSnapshot.foregroundColor
+        XCTAssertEqual(restoredColor.red, expectedColor.red, accuracy: 0.01)
+        XCTAssertEqual(restoredColor.green, expectedColor.green, accuracy: 0.01)
+        XCTAssertEqual(restoredColor.blue, expectedColor.blue, accuracy: 0.01)
+
+        // Restore the saved Wi-Fi QR and verify fields + redacted password reset
+        reloadedVM.wifiPassword = "StalePassword"
+        reloadedVM.openSavedQR(reloadedWiFi)
+        XCTAssertEqual(reloadedVM.selectedType, .wifi)
+        XCTAssertEqual(reloadedVM.wifiSSID, "StudioGuest5G")
+        XCTAssertEqual(reloadedVM.wifiSecurityType, .wpa3)
+        XCTAssertTrue(reloadedVM.wifiIsHidden)
+        XCTAssertEqual(reloadedVM.wifiPassword, "")
+        XCTAssertEqual(reloadedVM.captionText, "Guest Wi-Fi")
+
+        // Delete item and folder, then verify disk state matches
+        reloadedVM.deleteSavedQR(itemID: reloadedSocial.id, inFolder: wifiFolder.id)
+        XCTAssertEqual(reloadedVM.folders[1].items.count, 1)
+
+        reloadedVM.deleteFolder(id: cardsFolder.id)
+        XCTAssertEqual(reloadedVM.folders.count, 1)
+
+        let persistedAfterDelete = QRFolderStore(fileURL: reloadedVM.folderStore.fileURL).loadFolders()
+        XCTAssertEqual(persistedAfterDelete.count, 1)
+        XCTAssertEqual(persistedAfterDelete[0].id, wifiFolder.id)
+        XCTAssertEqual(persistedAfterDelete[0].items.count, 1)
     }
 }
 

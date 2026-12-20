@@ -1,6 +1,6 @@
 import SwiftUI
 
-enum ToolSection: String, CaseIterable, Identifiable {
+enum ToolSection: String, CaseIterable, Identifiable, Hashable, Sendable {
     case qrCode = "QR Code Studio"
     case unitConverter = "Unit Converter"
     case textTools = "Developer Tools"
@@ -21,6 +21,27 @@ enum ToolSection: String, CaseIterable, Identifiable {
         case .unitConverter: return "2"
         case .textTools: return "3"
         }
+    }
+}
+
+/// Active navigation destination in the main sidebar: either a built-in utility
+/// tool or a user-created saved QR folder.
+enum SidebarDestination: Hashable, Sendable {
+    case tool(ToolSection)
+    case folder(UUID)
+
+    nonisolated var toolSection: ToolSection? {
+        if case .tool(let section) = self {
+            return section
+        }
+        return nil
+    }
+
+    nonisolated var folderID: UUID? {
+        if case .folder(let id) = self {
+            return id
+        }
+        return nil
     }
 }
 

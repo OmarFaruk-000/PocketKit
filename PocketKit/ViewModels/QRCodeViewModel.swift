@@ -850,6 +850,11 @@ final class QRCodeViewModel {
     }
     var isHistoryPopoverPresented: Bool = false
 
+    // MARK: - Offline Saved QR Folders State Hooks (implemented in QRCodeViewModel+History.swift)
+
+    @ObservationIgnored let folderStore: QRFolderStore
+    var folders: [QRFolder] = []
+
     // MARK: - Batch QR Export State Hooks (implemented in QRCodeViewModel+Batch.swift)
 
     var isBatchSheetPresented: Bool = false
@@ -874,10 +879,12 @@ final class QRCodeViewModel {
     init(
         presetStore: QRStylePresetStore = QRStylePresetStore(),
         historyStore: QRHistoryStore = QRHistoryStore(),
+        folderStore: QRFolderStore = QRFolderStore(),
         userDefaults: UserDefaults = .standard
     ) {
         self.presetStore = presetStore
         self.historyStore = historyStore
+        self.folderStore = folderStore
         self.userDefaults = userDefaults
         if userDefaults.object(forKey: Self.historyEnabledDefaultsKey) != nil {
             self.isHistoryEnabled = userDefaults.bool(forKey: Self.historyEnabledDefaultsKey)
@@ -886,6 +893,7 @@ final class QRCodeViewModel {
         }
         self.customPresets = presetStore.loadPresets()
         self.historyEntries = historyStore.loadEntries()
+        self.folders = folderStore.loadFolders()
         generateQRCode()
     }
 
