@@ -215,3 +215,292 @@ struct QRHistoryStore: Sendable {
         return nil
     }
 }
+
+// MARK: - Saved QR Folders Data Model & Offline Persistence
+
+/// A single QR code saved inside a user folder, wrapping a full `QRHistoryEntry`
+/// snapshot so template fields, colors, gradients, module/eye styles, center mark,
+/// caption, quiet zone, error correction, and export resolution round-trip cleanly.
+struct QRSavedQRItem: Codable, Identifiable, Hashable, Sendable {
+    let id: UUID
+    var title: String
+    let createdAt: Date
+    var updatedAt: Date
+    var entry: QRHistoryEntry
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case title
+        case createdAt
+        case updatedAt
+        case entry
+    }
+
+    nonisolated init(
+        id: UUID = UUID(),
+        title: String,
+        createdAt: Date = Date(),
+        updatedAt: Date = Date(),
+        entry: QRHistoryEntry
+    ) {
+        self.id = id
+        self.title = title
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+        self.entry = entry
+    }
+
+    nonisolated init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decode(UUID.self, forKey: .id)
+        self.title = try container.decode(String.self, forKey: .title)
+        self.createdAt = try container.decode(Date.self, forKey: .createdAt)
+        self.updatedAt = try container.decodeIfPresent(Date.self, forKey: .updatedAt) ?? self.createdAt
+        self.entry = try container.decode(QRHistoryEntry.self, forKey: .entry)
+    }
+
+    nonisolated func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(title, forKey: .title)
+        try container.encode(createdAt, forKey: .createdAt)
+        try container.encode(updatedAt, forKey: .updatedAt)
+        try container.encode(entry, forKey: .entry)
+    }
+
+    /// Template type represented by this saved QR item's payload snapshot.
+    nonisolated var qrType: QRType {
+        switch entry.payload {
+        case .urlOrText: return .urlText
+        case .wifi: return .wifi
+        case .contact: return .vcard
+        case .email: return .email
+        case .phoneSMS: return .phoneSMS
+        case .event: return .event
+        case .location: return .location
+        case .whatsapp: return .whatsapp
+        case .social: return .social
+        }
+    }
+
+    static func == (lhs: QRSavedQRItem, rhs: QRSavedQRItem) -> Bool {
+        lhs.id == rhs.id
+            && lhs.title == rhs.title
+            && lhs.createdAt == rhs.createdAt
+            && lhs.updatedAt == rhs.updatedAt
+            && lhs.entry.id == rhs.entry.id
+            && lhs.entry.payload == rhs.entry.payload
+            && lhs.entry.captionText == rhs.entry.captionText
+            && Self.designSnapshotsEqual(lhs.entry.designSnapshot, rhs.entry.designSnapshot)
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
+        hasher.combine(title)
+        hasher.combine(createdAt)
+        hasher.combine(updatedAt)
+        hasher.combine(entry.id)
+        hasher.combine(entry.captionText)
+    }
+
+    private nonisolated static func designSnapshotsEqual(
+        _ lhs: QRDesignSnapshot,
+        _ rhs: QRDesignSnapshot
+    ) -> Bool {
+        func colorsEqual(_ a: QRColorRGBA, _ b: QRColorRGBA) -> Bool {
+            a.red == b.red && a.green == b.green && a.blue == b.blue && a.alpha == b.alpha
+        }
+
+        return colorsEqual(lhs.foregroundColor, rhs.foregroundColor)
+            && colorsEqual(lhs.backgroundColor, rhs.backgroundColor)
+            && lhs.isTransparentBackground == rhs.isTransparentBackground
+            && lhs.useGradient == rhs.useGradient
+            && colorsEqual(lhs.gradientEndColor, rhs.gradientEndColor)
+            && lhs.gradientDirection == rhs.gradientDirection
+            && lhs.moduleStyle == rhs.moduleStyle
+            && lhs.finderEyeStyle == rhs.finderEyeStyle
+            && lhs.correctionLevel == rhs.correctionLevel
+            && lhs.outputDimension == rhs.outputDimension
+            && lhs.margin == rhs.margin
+            && lhs.centerMark.type == rhs.centerMark.type
+            && lhs.centerMark.symbolName == rhs.centerMark.symbolName
+            && colorsEqual(lhs.centerMark.symbolColor, rhs.centerMark.symbolColor)
+            && lhs.centerMark.logoAssetID == rhs.centerMark.logoAssetID
+            && lhs.centerMark.backingShape == rhs.centerMark.backingShape
+            && lhs.centerMark.scale == rhs.centerMark.scale
+            && lhs.centerMark.autoBoostErrorCorrection == rhs.centerMark.autoBoostErrorCorrection
+            && lhs.centerMark.centerImageFitMode == rhs.centerMark.centerImageFitMode
+            && lhs.captionStyle.position == rhs.captionStyle.position
+            && lhs.captionStyle.fontStyle == rhs.captionStyle.fontStyle
+            && lhs.captionStyle.weight == rhs.captionStyle.weight
+            && lhs.captionStyle.size == rhs.captionStyle.size
+            && lhs.captionStyle.useCustomColor == rhs.captionStyle.useCustomColor
+            && colorsEqual(lhs.captionStyle.customColor, rhs.captionStyle.customColor)
+    }
+}
+
+/// User-created folder organizing saved QR codes offline on disk.
+struct QRFolder: Codable, Identifiable, Hashable, Sendable {
+    let id: UUID
+    var name: String
+    let createdAt: Date
+    var items: [QRSavedQRItem]
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case createdAt
+        case items
+    }
+
+    nonisolated init(
+        id: UUID = UUID(),
+        name: String,
+        createdAt: Date = Date(),
+        items: [QRSavedQRItem] = []
+    ) {
+        self.id = id
+        self.name = name
+        self.createdAt = createdAt
+        self.items = items
+    }
+
+    nonisolated init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decode(UUID.self, forKey: .id)
+        self.name = try container.decode(String.self, forKey: .name)
+        self.createdAt = try container.decode(Date.self, forKey: .createdAt)
+        self.items = try container.decodeIfPresent([QRSavedQRItem].self, forKey: .items) ?? []
+    }
+
+    nonisolated func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(name, forKey: .name)
+        try container.encode(createdAt, forKey: .createdAt)
+        try container.encode(items, forKey: .items)
+    }
+}
+
+/// Offline atomic JSON persistence store for saved QR folders
+/// (`Application Support/PocketKit/qr-folders.json`) and lightweight cached gallery
+/// PNG previews (`QRFolderThumbnails/<itemID>.png`).
+struct QRFolderStore: Sendable {
+    nonisolated static let foldersFilename = "qr-folders.json"
+    nonisolated static let thumbnailsDirectoryName = "QRFolderThumbnails"
+
+    nonisolated static var defaultFileURL: URL {
+        let appSupport = FileManager.default.urls(
+            for: .applicationSupportDirectory,
+            in: .userDomainMask
+        ).first ?? FileManager.default.temporaryDirectory
+
+        return appSupport
+            .appendingPathComponent("PocketKit", isDirectory: true)
+            .appendingPathComponent(Self.foldersFilename, isDirectory: false)
+    }
+
+    let fileURL: URL
+    let thumbnailsDirectoryURL: URL
+
+    nonisolated init(fileURL: URL = QRFolderStore.defaultFileURL) {
+        self.fileURL = fileURL
+        self.thumbnailsDirectoryURL = fileURL
+            .deletingLastPathComponent()
+            .appendingPathComponent(Self.thumbnailsDirectoryName, isDirectory: true)
+    }
+
+    /// Loads saved folders from disk, returning an empty array gracefully if the file
+    /// does not exist or contains corrupt data.
+    nonisolated func loadFolders() -> [QRFolder] {
+        guard FileManager.default.fileExists(atPath: fileURL.path),
+              let data = try? Data(contentsOf: fileURL),
+              !data.isEmpty else {
+            return []
+        }
+
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return (try? decoder.decode([QRFolder].self, from: data)) ?? []
+    }
+
+    /// Atomically persists folders to disk using ISO-8601 dates.
+    nonisolated func saveFolders(_ folders: [QRFolder]) throws {
+        let parentDirectory = fileURL.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: parentDirectory, withIntermediateDirectories: true)
+
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+
+        let data = try encoder.encode(folders)
+        try data.write(to: fileURL, options: .atomic)
+    }
+
+    // MARK: - Cached Gallery PNG Previews
+
+    /// Writes a rendered QR PNG preview atomically to `QRFolderThumbnails/<itemID>.png`.
+    nonisolated func saveThumbnailPNG(_ pngData: Data, for itemID: UUID) {
+        do {
+            try FileManager.default.createDirectory(
+                at: thumbnailsDirectoryURL,
+                withIntermediateDirectories: true
+            )
+            let url = thumbnailFileURL(for: itemID)
+            try pngData.write(to: url, options: .atomic)
+        } catch {
+            // Non-fatal: gallery falls back to live CoreImage preview if cache write fails.
+        }
+    }
+
+    /// Reads the cached PNG bytes for a saved QR item, if present.
+    nonisolated func loadThumbnailPNG(for itemID: UUID) -> Data? {
+        let url = thumbnailFileURL(for: itemID)
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            return nil
+        }
+        return try? Data(contentsOf: url)
+    }
+
+    /// Loads the cached `NSImage` preview for a saved QR item, if present.
+    nonisolated func loadThumbnailImage(for itemID: UUID) -> NSImage? {
+        guard let data = loadThumbnailPNG(for: itemID) else {
+            return nil
+        }
+        return NSImage(data: data)
+    }
+
+    /// Removes the cached PNG thumbnail for a deleted saved QR item.
+    nonisolated func deleteThumbnail(for itemID: UUID) {
+        let url = thumbnailFileURL(for: itemID)
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            return
+        }
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    /// Prunes any orphaned thumbnail PNGs that no longer belong to any saved item.
+    nonisolated func pruneUnusedThumbnails(keeping activeItemIDs: Set<UUID>) {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: thumbnailsDirectoryURL.path),
+              let contents = try? fm.contentsOfDirectory(
+                at: thumbnailsDirectoryURL,
+                includingPropertiesForKeys: nil,
+                options: [.skipsHiddenFiles]
+              ) else {
+            return
+        }
+
+        let activeNames = Set(activeItemIDs.map(\.uuidString))
+        for fileURL in contents where fileURL.pathExtension.caseInsensitiveCompare("png") == .orderedSame {
+            let stem = fileURL.deletingPathExtension().lastPathComponent
+            if !activeNames.contains(stem) {
+                try? fm.removeItem(at: fileURL)
+            }
+        }
+    }
+
+    private nonisolated func thumbnailFileURL(for itemID: UUID) -> URL {
+        thumbnailsDirectoryURL.appendingPathComponent("\(itemID.uuidString).png", isDirectory: false)
+    }
+}

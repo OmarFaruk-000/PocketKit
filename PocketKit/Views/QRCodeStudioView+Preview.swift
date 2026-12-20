@@ -13,39 +13,24 @@ import AppKit
 import UniformTypeIdentifiers
 
 extension QRCodeStudioView {
-    /// Computes a generous, crisp square QR preview dimension that fills the
-    /// scrollable Preview card nicely (targeting ~270–312pt on standard desktop
-    /// widths) while scaling down smoothly (min 200pt, width-clamped) so 960×600
-    /// stays completely crisp and non-clipping.
-    private func previewImageSize(
-        availableWidth: CGFloat,
-        availableHeight: CGFloat
-    ) -> CGFloat {
-        let maxSafeWidth = max(180, availableWidth - 48)
-        let widthTarget = availableWidth - 60
-        let heightTarget = max(216, (availableHeight - 160) * 0.54)
-        let ideal = min(312, max(200, min(widthTarget, heightTarget)))
-        return min(ideal, maxSafeWidth).rounded(.down)
-    }
-
-    // Live QR Preview Card: Import button, QR image, WCAG contrast badge, metadata pills, export actions, and drop target
+    // Live QR Preview Card: Import button, Save to Folder menu, QR image, WCAG contrast badge, metadata pills, export actions, and drop target
     func previewCard(
-        columnWidth: CGFloat,
-        availableHeight: CGFloat,
-        isCompactHeight: Bool,
-        fixedImageSize: CGFloat?,
-        fillsAvailableHeight: Bool
+        isCompactHeight: Bool = false,
+        fixedImageSize: CGFloat? = nil,
+        fillsAvailableHeight: Bool = false
     ) -> some View {
-        let imageSize = fixedImageSize ?? previewImageSize(
-            availableWidth: columnWidth,
-            availableHeight: availableHeight
-        )
+        let maxImageSize = fixedImageSize ?? 380
         let cardPadding: CGFloat = isCompactHeight ? 14 : 18
         let innerSpacing: CGFloat = isCompactHeight ? 11 : 14
         let useCrispNearestInterpolation = viewModel.moduleStyle == .sharp
             && viewModel.finderEyeStyle == .square
             && !viewModel.hasActiveCenterMark
             && !viewModel.hasActiveCaption
+        let actionBarStyle: (spacing: CGFloat, controlSize: ControlSize, labelFont: Font) = (
+            spacing: 7,
+            controlSize: .regular,
+            labelFont: PocketTypography.controlMedium
+        )
 
         return QRPreviewDropCard(
             viewModel: viewModel,
@@ -61,58 +46,57 @@ extension QRCodeStudioView {
                 let imageAspectRatio: CGFloat = qrImage.size.height > 0
                     ? qrImage.size.width / qrImage.size.height
                     : 1.0
-                let fittedWidth: CGFloat = imageAspectRatio >= 1.0 ? imageSize : imageSize * imageAspectRatio
-                let fittedHeight: CGFloat = imageAspectRatio >= 1.0 ? imageSize / imageAspectRatio : imageSize
-
                 let qrPreviewCornerRadius: CGFloat = viewModel.isTransparentBackground ? 8 : 0
 
-                ZStack {
-                    if viewModel.isTransparentBackground {
-                        TransparencyCheckerboardView()
-                            .frame(width: fittedWidth, height: fittedHeight)
-                            .clipShape(RoundedRectangle(cornerRadius: qrPreviewCornerRadius))
+                let qrPreviewArtwork = Image(nsImage: qrImage)
+                    .interpolation(useCrispNearestInterpolation ? .none : .high)
+                    .resizable()
+                    .aspectRatio(imageAspectRatio, contentMode: .fit)
+                    .background {
+                        if viewModel.isTransparentBackground {
+                            TransparencyCheckerboardView()
+                        }
                     }
+                    .clipShape(RoundedRectangle(cornerRadius: qrPreviewCornerRadius))
+                    .overlay {
+                        // UI-only 1pt hairline border framing the QR preview container
+                        // (never baked into exported PNG, SVG, PDF, print, or clipboard images).
+                        RoundedRectangle(cornerRadius: qrPreviewCornerRadius)
+                            .strokeBorder(qrPreviewHairlineBorderColor, lineWidth: 1)
+                            .allowsHitTesting(false)
+                    }
+                    .accessibilityLabel("QR Code preview")
+                    .accessibilityValue("QR Code generated with \(viewModel.selectedType.rawValue) type")
 
-                    let qrPreviewImage = Image(nsImage: qrImage)
-                        .interpolation(useCrispNearestInterpolation ? .none : .high)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .frame(width: fittedWidth, height: fittedHeight)
-                        .clipShape(RoundedRectangle(cornerRadius: qrPreviewCornerRadius))
-                        .accessibilityLabel("QR Code preview")
-                        .accessibilityValue("QR Code generated with \(viewModel.selectedType.rawValue) type")
-
-                    if let draggableItem = viewModel.shareableQRPNG {
-                        qrPreviewImage
-                            .draggable(draggableItem) {
-                                dragThumbnailPreview(
-                                    image: qrImage,
-                                    aspectRatio: imageAspectRatio,
-                                    useCrispNearestInterpolation: useCrispNearestInterpolation
-                                )
+                Color.clear
+                    .aspectRatio(1, contentMode: .fit)
+                    .overlay {
+                        ZStack {
+                            if let draggableItem = viewModel.shareableQRPNG {
+                                qrPreviewArtwork
+                                    .draggable(draggableItem) {
+                                        dragThumbnailPreview(
+                                            image: qrImage,
+                                            aspectRatio: imageAspectRatio,
+                                            useCrispNearestInterpolation: useCrispNearestInterpolation
+                                        )
+                                    }
+                                    .help("Drag QR image to Finder, Notes, Messages, or Figma")
+                            } else {
+                                qrPreviewArtwork
                             }
-                            .help("Drag QR image to Finder, Notes, Messages, or Figma")
-                    } else {
-                        qrPreviewImage
-                    }
 
-                    // UI-only 1pt hairline border framing the QR preview container
-                    // (never baked into exported PNG, SVG, PDF, print, or clipboard images).
-                    RoundedRectangle(cornerRadius: qrPreviewCornerRadius)
-                        .strokeBorder(qrPreviewHairlineBorderColor, lineWidth: 1)
-                        .frame(width: fittedWidth, height: fittedHeight)
-                        .allowsHitTesting(false)
-
-                    if viewModel.isGenerating {
-                        ProgressView()
-                            .controlSize(.large)
-                            .frame(width: 60, height: 60)
-                            .background(Color(nsColor: .controlBackgroundColor).opacity(0.9))
-                            .cornerRadius(10)
-                            .accessibilityLabel("Generating QR code")
+                            if viewModel.isGenerating {
+                                ProgressView()
+                                    .controlSize(.large)
+                                    .frame(width: 60, height: 60)
+                                    .background(Color(nsColor: .controlBackgroundColor).opacity(0.9))
+                                    .cornerRadius(10)
+                                    .accessibilityLabel("Generating QR code")
+                            }
+                        }
                     }
-                }
-                .frame(width: imageSize, height: imageSize)
+                    .frame(maxWidth: maxImageSize)
 
                 // Honest Vision-Verified Scan Status Badge
                 HStack(spacing: 6) {
@@ -138,53 +122,46 @@ extension QRCodeStudioView {
                 .accessibilityValue(viewModel.scanStatusDisplayText)
 
                 // Compact Metadata Pills (EC, resolution, interactive raw payload bytes)
-                ViewThatFits(in: .horizontal) {
-                    metadataPillsRow(spacing: 8, horizontalPadding: 9)
-                    metadataPillsRow(spacing: 6, horizontalPadding: 7)
-                }
+                metadataPillsRow(
+                    spacing: 7,
+                    horizontalPadding: 8
+                )
             } else {
-                VStack(spacing: 12) {
-                    if viewModel.isGenerating {
-                        ProgressView()
-                            .controlSize(.large)
-                            .frame(width: 60, height: 60)
-                            .background(Color(nsColor: .controlBackgroundColor).opacity(0.9))
-                            .cornerRadius(10)
-                            .accessibilityLabel("Generating QR code")
-                    } else {
-                        Text("Enter details to generate live QR")
-                            .font(PocketTypography.control)
-                            .foregroundColor(.secondary)
+                Color.clear
+                    .aspectRatio(1, contentMode: .fit)
+                    .overlay {
+                        VStack(spacing: 12) {
+                            if viewModel.isGenerating {
+                                ProgressView()
+                                    .controlSize(.large)
+                                    .frame(width: 60, height: 60)
+                                    .background(Color(nsColor: .controlBackgroundColor).opacity(0.9))
+                                    .cornerRadius(10)
+                                    .accessibilityLabel("Generating QR code")
+                            } else {
+                                Text("Enter details to generate live QR")
+                                    .font(PocketTypography.control)
+                                    .foregroundColor(.secondary)
+                            }
+                            if let message = viewModel.validationMessage {
+                                Text(message)
+                                    .font(PocketTypography.helper)
+                                    .foregroundColor(.orange)
+                                    .multilineTextAlignment(.center)
+                                    .padding(.horizontal, 12)
+                            }
+                        }
                     }
-                    if let message = viewModel.validationMessage {
-                        Text(message)
-                            .font(PocketTypography.helper)
-                            .foregroundColor(.orange)
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal, 12)
-                    }
-                }
-                .frame(maxWidth: .infinity, minHeight: imageSize)
+                    .frame(maxWidth: maxImageSize)
             }
 
-            // Single-row Export Action Buttons (comfortably proportioned, zero truncation at 960×600)
-            ViewThatFits(in: .horizontal) {
-                actionButtonsRow(
-                    spacing: isCompactHeight ? 8 : 10,
-                    controlSize: .large,
-                    labelFont: PocketTypography.controlMedium
-                )
-                actionButtonsRow(
-                    spacing: 7,
-                    controlSize: .regular,
-                    labelFont: PocketTypography.controlMedium
-                )
-                actionButtonsRow(
-                    spacing: 5,
-                    controlSize: .small,
-                    labelFont: PocketTypography.fieldLabel
-                )
-            }
+            // Single-row Export Action Buttons (deterministic sizing avoids ViewThatFits
+            // multi-pass probing and ShareLink/Menu teardown during live sidebar resize)
+            actionButtonsRow(
+                spacing: actionBarStyle.spacing,
+                controlSize: actionBarStyle.controlSize,
+                labelFont: actionBarStyle.labelFont
+            )
         }
         .sheet(isPresented: $viewModel.isBatchSheetPresented) {
             QRBatchExportSheet(viewModel: viewModel)
@@ -576,6 +553,7 @@ private struct QRPreviewDropCard<Content: View>: View {
     @State private var isDropTargeted: Bool = false
     @State private var showClearHistoryAlert: Bool = false
     @State private var historyEntryPendingDeletion: QRHistoryEntry?
+    @State private var showNewFolderAndSaveSheet: Bool = false
     @Environment(\.colorScheme) private var colorScheme
 
     private var undoTooltip: String {
@@ -659,6 +637,50 @@ private struct QRPreviewDropCard<Content: View>: View {
                                 historyEntryPendingDeletion = entry
                             }
                         )
+                    }
+
+                    if viewModel.folders.isEmpty {
+                        Button {
+                            showNewFolderAndSaveSheet = true
+                        } label: {
+                            Label("Save", systemImage: "bookmark")
+                                .font(PocketTypography.fieldLabel)
+                                .labelStyle(.titleAndIcon)
+                        }
+                        .controlSize(.regular)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .disabled(!viewModel.isPayloadValid)
+                        .help(viewModel.isPayloadValid ? "New Folder & Save" : "Enter QR content to save")
+                        .accessibilityLabel("Save QR code to new folder")
+                    } else {
+                        Menu {
+                            Section("Save to Folder") {
+                                ForEach(viewModel.folders) { folder in
+                                    Button {
+                                        viewModel.saveCurrentQR(toFolder: folder.id)
+                                    } label: {
+                                        Label(folder.name, systemImage: "folder")
+                                    }
+                                }
+                            }
+
+                            Divider()
+
+                            Button {
+                                showNewFolderAndSaveSheet = true
+                            } label: {
+                                Label("New Folder & Save...", systemImage: "folder.badge.plus")
+                            }
+                        } label: {
+                            Label("Save", systemImage: "bookmark")
+                                .font(PocketTypography.fieldLabel)
+                                .labelStyle(.titleAndIcon)
+                        }
+                        .controlSize(.regular)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .disabled(!viewModel.isPayloadValid)
+                        .help(viewModel.isPayloadValid ? "Save QR Code to Folder" : "Enter QR content to save")
+                        .accessibilityLabel("Save QR code to folder")
                     }
 
                     Menu {
@@ -750,6 +772,20 @@ private struct QRPreviewDropCard<Content: View>: View {
             }
         } message: { entry in
             Text("\"\(QRHistoryPopoverView.truncatedAlertTitle(entry.displayTitle))\" will be permanently removed from your QR history. This action cannot be undone.")
+        }
+        .sheet(isPresented: $showNewFolderAndSaveSheet) {
+            QRNamePromptSheet(
+                title: "New Folder & Save",
+                subtitle: "Create a folder and save this QR code inside it offline.",
+                fieldLabel: "Folder Name",
+                placeholder: "Business Cards",
+                initialValue: "",
+                confirmLabel: "Create & Save"
+            ) { folderName in
+                if let folder = viewModel.createFolder(name: folderName) {
+                    viewModel.saveCurrentQR(toFolder: folder.id)
+                }
+            }
         }
     }
 

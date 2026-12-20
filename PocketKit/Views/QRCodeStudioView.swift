@@ -106,23 +106,34 @@ struct QRCodeStudioView: View {
     }
 
     var body: some View {
-        GeometryReader { geometry in
-            let measuredSize: CGSize? = (geometry.size.width > 0 && geometry.size.height > 0)
-                ? geometry.size
-                : nil
+        let outerPadding: CGFloat = 18
+        let columnSpacing: CGFloat = 14
 
-            Group {
-                // Keep the two-column Studio Workspace side-by-side down to 680pt
-                // (so 960x600 with the sidebar expanded stays two-column).
-                if geometry.size.width < 680 {
-                    compactLayout(size: geometry.size)
-                } else {
-                    wideLayout(size: geometry.size)
-                }
+        GeometryReader { geometry in
+            let usableWidth = max(0, geometry.size.width - (outerPadding * 2) - columnSpacing)
+            let minLeftWidth: CGFloat = 310
+            let minRightWidth: CGFloat = 406
+            let desiredRight = usableWidth * 0.45
+            let rightWidth: CGFloat = usableWidth >= (minLeftWidth + minRightWidth)
+                ? min(max(desiredRight, minRightWidth), usableWidth - minLeftWidth)
+                : desiredRight
+            let leftWidth = max(0, usableWidth - rightWidth)
+
+            HStack(alignment: .top, spacing: columnSpacing) {
+                // Left Column (~55%): Full-Height Content Card (flush top & bottom)
+                leftWorkspaceContent(fillsAvailableHeight: true)
+                    .padding(.vertical, outerPadding)
+                    .frame(width: leftWidth, height: geometry.size.height, alignment: .topLeading)
+
+                // Right Column (~45%): Single Smooth ScrollView (Preview + Full-Height Inspector + Export Resolution)
+                rightWorkspaceColumn(verticalPadding: outerPadding)
+                    .frame(width: rightWidth, height: geometry.size.height, alignment: .top)
             }
-            .environment(\.qrStudioHostSize, measuredSize)
+            .padding(.horizontal, outerPadding)
+            .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
         }
-        .frame(minWidth: 680, minHeight: 540)
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+        .background(Color(nsColor: .controlBackgroundColor))
         .focusedSceneValue(\.qrStudioCommandTarget, commandTarget)
         .onAppear {
             exportSize = viewModel.outputDimension
@@ -140,114 +151,9 @@ struct QRCodeStudioView: View {
         }
     }
 
-    // MARK: - Responsive Geometry Helpers
-
-    /// Computes responsive left/right column widths targeting a 55% / 45% split
-    /// across the inner usable width while clamping the right column to a safe
-    /// non-truncating minimum width and preserving comfortable width for the
-    /// left form workspace at 960×600 with the sidebar expanded.
-    private func wideColumnWidths(
-        for totalWidth: CGFloat,
-        horizontalPadding: CGFloat,
-        columnSpacing: CGFloat
-    ) -> (left: CGFloat, right: CGFloat) {
-        let usableWidth = max(0, totalWidth - horizontalPadding * 2 - columnSpacing)
-        let minLeftWidth: CGFloat = 310
-        let minRightWidth: CGFloat = 406
-        let maxRightWidth = max(0, usableWidth - minLeftWidth)
-        let rightWidth = min(max(usableWidth * 0.45, minRightWidth), maxRightWidth).rounded(.down)
-        let leftWidth = max(0, usableWidth - rightWidth)
-        return (left: leftWidth, right: rightWidth)
-    }
-
-    // MARK: - Wide Layout (2-Column Studio Workspace)
-
-    private func wideLayout(size: CGSize) -> some View {
-        let isCompactHeight = size.height < 680
-        let isCompactSpacing = size.width < 840 || isCompactHeight
-        let outerPadding: CGFloat = isCompactSpacing ? 14 : 20
-        let columnSpacing: CGFloat = isCompactSpacing ? 14 : 16
-        let columnWidths = wideColumnWidths(
-            for: size.width,
-            horizontalPadding: outerPadding,
-            columnSpacing: columnSpacing
-        )
-        let innerHeight = max(0, size.height - outerPadding * 2)
-
-        return HStack(alignment: .top, spacing: columnSpacing) {
-            // Left Column (~55%): Full-Height Content Card (flush top & bottom)
-            leftWorkspaceContent(
-                isCompactHeight: isCompactHeight,
-                fillsAvailableHeight: true
-            )
-            .frame(width: columnWidths.left, height: innerHeight, alignment: .top)
-            .padding(.vertical, outerPadding)
-
-            // Right Column (~45%): Single Smooth ScrollView (Preview + Full-Height Inspector + Export Resolution)
-            rightWorkspaceColumn(
-                columnWidth: columnWidths.right,
-                availableHeight: size.height,
-                verticalPadding: outerPadding,
-                isCompactHeight: isCompactHeight
-            )
-            .frame(width: columnWidths.right)
-            .frame(maxHeight: .infinity)
-        }
-        .padding(.horizontal, outerPadding)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(Color(nsColor: .controlBackgroundColor))
-    }
-
-    // MARK: - Compact Layout (Stacked Fallback < 680pt)
-
-    private func compactLayout(size: CGSize) -> some View {
-        ScrollView(.vertical, showsIndicators: true) {
-            VStack(spacing: 16) {
-                leftWorkspaceContent(
-                    isCompactHeight: true,
-                    fillsAvailableHeight: false
-                )
-                .padding(.horizontal, 14)
-                .padding(.top, 14)
-
-                Divider()
-                    .padding(.horizontal, 14)
-
-                VStack(alignment: .center, spacing: 14) {
-                    previewCard(
-                        columnWidth: max(0, size.width - 28),
-                        availableHeight: size.height,
-                        isCompactHeight: true,
-                        fixedImageSize: 220,
-                        fillsAvailableHeight: false
-                    )
-
-                    StudioInspectorCard(
-                        viewModel: viewModel,
-                        selectedTab: $selectedInspectorTab,
-                        isCompactHeight: true
-                    )
-                    .fixedSize(horizontal: false, vertical: true)
-
-                    ExportResolutionCard(
-                        viewModel: viewModel,
-                        exportSize: $exportSize,
-                        isCompactHeight: true
-                    )
-                    .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(.horizontal, 14)
-                .padding(.bottom, 16)
-            }
-        }
-        .background(Color(nsColor: .controlBackgroundColor))
-        .overlay(feedbackOverlay)
-    }
-
     // MARK: - Left Column: Full-Height Content Workspace
 
     private func leftWorkspaceContent(
-        isCompactHeight: Bool,
         fillsAvailableHeight: Bool
     ) -> some View {
         DynamicInputCard(
@@ -264,19 +170,12 @@ struct QRCodeStudioView: View {
     // MARK: - Right Column: Single Smooth ScrollView (Preview + Full-Height Inspector + Export Resolution)
 
     private func rightWorkspaceColumn(
-        columnWidth: CGFloat,
-        availableHeight: CGFloat,
-        verticalPadding: CGFloat,
-        isCompactHeight: Bool
+        verticalPadding: CGFloat
     ) -> some View {
-        let cardSpacing: CGFloat = isCompactHeight ? 14 : 16
-
-        return ScrollView(.vertical, showsIndicators: true) {
-            VStack(alignment: .center, spacing: cardSpacing) {
+        ScrollView(.vertical, showsIndicators: true) {
+            VStack(alignment: .center, spacing: 16) {
                 previewCard(
-                    columnWidth: columnWidth,
-                    availableHeight: availableHeight,
-                    isCompactHeight: isCompactHeight,
+                    isCompactHeight: false,
                     fixedImageSize: nil,
                     fillsAvailableHeight: false
                 )
@@ -285,14 +184,14 @@ struct QRCodeStudioView: View {
                 StudioInspectorCard(
                     viewModel: viewModel,
                     selectedTab: $selectedInspectorTab,
-                    isCompactHeight: isCompactHeight
+                    isCompactHeight: false
                 )
                 .fixedSize(horizontal: false, vertical: true)
 
                 ExportResolutionCard(
                     viewModel: viewModel,
                     exportSize: $exportSize,
-                    isCompactHeight: isCompactHeight
+                    isCompactHeight: false
                 )
                 .fixedSize(horizontal: false, vertical: true)
             }
@@ -300,8 +199,7 @@ struct QRCodeStudioView: View {
             .padding(.vertical, verticalPadding)
         }
         .scrollBounceBehavior(.basedOnSize)
-        .frame(width: columnWidth)
-        .frame(maxHeight: .infinity, alignment: .top)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Color(nsColor: .controlBackgroundColor))
         .overlay(feedbackOverlay)
     }
