@@ -9,12 +9,51 @@ import SwiftUI
 import CoreImage
 import CoreImage.CIFilterBuiltins
 import AppKit
+import ImageIO
+import Vision
+
+struct QRScanVerificationResult: Equatable, Sendable {
+    let isDecodable: Bool
+    let decodedPayload: String?
+    let matchesExpectedPayload: Bool
+
+    var isVerified: Bool {
+        isDecodable && matchesExpectedPayload
+    }
+}
 
 final class QRCodeService {
     static let shared = QRCodeService()
     private let context = CIContext()
 
+    // Optically calibrated Dots & Circle finder geometry shared 1:1 by CoreGraphics PNG and SVG
+    static let dotModuleDiameterFraction: CGFloat = 0.95
+    static let circleFinderOuterRadiusModules: CGFloat = 3.5
+    static let circleFinderRingWidthModules: CGFloat = 1.08
+    static let circleFinderPupilDiameterModules: CGFloat = 3.15
+
+    /// Fraction of the QR canvas width occupied by the default logo overlay
+    /// (retained for backward compatibility with existing tests).
+    static let maxLogoOverlayFraction: CGFloat = 0.22
+
     private init() {}
+
+    enum ResolvedCenterMark {
+        case customImage(CGImage)
+        case symbol(CGImage)
+
+        var cgImage: CGImage {
+            switch self {
+            case .customImage(let image), .symbol(let image):
+                return image
+            }
+        }
+
+        var isSymbol: Bool {
+            if case .symbol = self { return true }
+            return false
+        }
+    }
 
     func generate(
         payload: String,
@@ -23,156 +62,122 @@ final class QRCodeService {
         backgroundColor: Color,
         dimension: CGFloat,
         margin: CGFloat = 2,
-        logo: NSImage? = nil
+        logo: NSImage? = nil,
+        style: QRStyleOptions = .default,
+        autoBoostErrorCorrection: Bool = true
     ) -> (image: NSImage?, data: Data?, svgString: String?) {
         guard !payload.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return (nil, nil, nil)
         }
 
+        let pixelDimension = Int(dimension.rounded())
+        guard pixelDimension > 0 else { return (nil, nil, nil) }
+
+        let fgNSColor = NSColor(foregroundColor).usingColorSpace(.sRGB) ?? .black
+        let centerMark = resolveCenterMark(
+            logo: logo,
+            symbolName: style.centerSymbolName,
+            tintColor: fgNSColor,
+            dimension: dimension,
+            scale: style.centerScale
+        )
+
         let data = Data(payload.utf8)
         let filter = CIFilter.qrCodeGenerator()
         filter.setValue(data, forKey: "inputMessage")
 
-        // Force high correction if logo is present
-        let effectiveLevel = logo != nil ? "H" : correctionLevel.rawValue
+        // Force high correction when a center mark is present and auto-boost is active
+        let effectiveLevel = (autoBoostErrorCorrection && centerMark != nil) ? "H" : correctionLevel.rawValue
         filter.setValue(effectiveLevel, forKey: "inputCorrectionLevel")
 
         guard let outputCIImage = filter.outputImage else { return (nil, nil, nil) }
 
-        // Colorize
-        let colorFilter = CIFilter.falseColor()
-        colorFilter.inputImage = outputCIImage
-        colorFilter.color0 = CIColor(color: NSColor(foregroundColor)) ?? .black
-        colorFilter.color1 = CIColor(color: NSColor(backgroundColor)) ?? .white
+        let matrix = getQRMatrix(outputCIImage: outputCIImage)
+        guard !matrix.isEmpty else { return (nil, nil, nil) }
 
-        guard let coloredImage = colorFilter.outputImage else { return (nil, nil, nil) }
-
-        // Crisp nearest-neighbor rendering: draw the native-resolution (1px/module)
-        // colored QR into the quiet-zone-inset rect with interpolation disabled, so
-        // module edges stay pixel-sharp at 512/1024/2048/4096px output sizes.
-        let moduleCount = outputCIImage.extent.width
-        let totalModules = moduleCount + margin * 2
-        guard let qrCGImage = context.createCGImage(coloredImage, from: coloredImage.extent) else { return (nil, nil, nil) }
-
-        let pixelDimension = Int(dimension.rounded())
-        let colorSpace = CGColorSpaceCreateDeviceRGB()
-        guard let ctx = CGContext(
-            data: nil,
-            width: pixelDimension,
-            height: pixelDimension,
-            bitsPerComponent: 8,
-            bytesPerRow: 0,
-            space: colorSpace,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else { return (NSImage(cgImage: qrCGImage, size: NSSize(width: dimension, height: dimension)), nil, nil) }
-
-        ctx.interpolationQuality = .none
-        let backgroundCG = (NSColor(backgroundColor).usingColorSpace(.sRGB) ?? .white).cgColor
-        ctx.setFillColor(backgroundCG)
-        ctx.fill(CGRect(x: 0, y: 0, width: pixelDimension, height: pixelDimension))
-
-        let moduleSize = dimension / totalModules
-        let qrRect = CGRect(
-            x: margin * moduleSize,
-            y: margin * moduleSize,
-            width: moduleCount * moduleSize,
-            height: moduleCount * moduleSize
+        let captionLayout = computeCaptionLayout(
+            for: style,
+            qrDimension: CGFloat(pixelDimension)
         )
-        ctx.draw(qrCGImage, in: qrRect)
 
-        // Composite Logo using CGContext (thread-safe, no lockFocus)
-        if let logo = logo {
-            let layout = logoLayout(dimension: dimension)
-
-            // Rounded backing pad matching the QR background color (total overlay <= 22%)
-            let padPath = CGPath(roundedRect: layout.padRect, cornerWidth: layout.cornerRadius, cornerHeight: layout.cornerRadius, transform: nil)
-            ctx.setFillColor(backgroundCG)
-            ctx.addPath(padPath)
-            ctx.fillPath()
-
-            if let logoCGImage = logo.cgImage(forProposedRect: nil, context: nil, hints: nil) {
-                ctx.saveGState()
-                let clipPath = CGPath(roundedRect: layout.logoRect, cornerWidth: layout.cornerRadius * 0.5, cornerHeight: layout.cornerRadius * 0.5, transform: nil)
-                ctx.addPath(clipPath)
-                ctx.clip()
-                ctx.interpolationQuality = .none
-                ctx.draw(logoCGImage, in: layout.logoRect)
-                ctx.restoreGState()
-            }
+        guard let finalCGImage = renderCGImage(
+            matrix: matrix,
+            foregroundColor: foregroundColor,
+            backgroundColor: backgroundColor,
+            dimension: dimension,
+            pixelDimension: pixelDimension,
+            margin: margin,
+            centerMark: centerMark,
+            captionLayout: captionLayout,
+            style: style
+        ) else {
+            return (nil, nil, nil)
         }
 
-        guard let finalCGImage = ctx.makeImage() else {
-            return (NSImage(cgImage: qrCGImage, size: NSSize(width: dimension, height: dimension)), nil, nil)
-        }
-        let finalImage = NSImage(cgImage: finalCGImage, size: NSSize(width: dimension, height: dimension))
-
+        let outputHeight = dimension + (captionLayout?.bandHeight ?? 0)
+        let finalImage = NSImage(cgImage: finalCGImage, size: NSSize(width: dimension, height: outputHeight))
         let rep = NSBitmapImageRep(cgImage: finalCGImage)
         let pngData = rep.representation(using: .png, properties: [:])
 
-        // Generate SVG
         let svgString = generateSVG(
-            matrix: getQRMatrix(outputCIImage: outputCIImage),
+            matrix: matrix,
             foregroundColor: foregroundColor,
             backgroundColor: backgroundColor,
             dimension: dimension,
             margin: margin,
-            logo: logo
+            centerMark: centerMark,
+            captionLayout: captionLayout,
+            style: style
         )
 
         return (finalImage, pngData, svgString)
     }
 
-    /// Fraction of the QR canvas width occupied by the *entire* logo overlay
-    /// (backing pad + logo). Kept <= 22% so finder/alignment patterns stay clear.
-    static let maxLogoOverlayFraction: CGFloat = 0.22
-
-    private struct LogoLayout {
-        let logoRect: CGRect
-        let padRect: CGRect
-        let cornerRadius: CGFloat
-    }
-
-    /// Single source of truth for logo size in both PNG and SVG pipelines.
-    private func logoLayout(dimension: CGFloat) -> LogoLayout {
-        let padSize = dimension * Self.maxLogoOverlayFraction
-        let padInset = padSize * 0.06
-        let padRect = CGRect(
-            x: (dimension - padSize) / 2,
-            y: (dimension - padSize) / 2,
-            width: padSize,
-            height: padSize
-        )
-        let logoRect = padRect.insetBy(dx: padInset, dy: padInset)
-        return LogoLayout(
-            logoRect: logoRect,
-            padRect: padRect,
-            cornerRadius: padSize * 0.18
-        )
-    }
+    // MARK: - QR Matrix Extraction (1px per module)
 
     private func getQRMatrix(outputCIImage: CIImage) -> [[Bool]] {
         let extent = outputCIImage.extent
         let width = Int(extent.width)
         let height = Int(extent.height)
+        guard width > 0, height > 0 else { return [] }
 
         var matrix: [[Bool]] = Array(repeating: Array(repeating: false, count: width), count: height)
 
-        // Render to bitmap to extract matrix
-        let tempContext = CIContext()
-        guard let cgImage = tempContext.createCGImage(outputCIImage, from: extent),
-              let data = cgImage.dataProvider?.data else {
+        guard let cgImage = context.createCGImage(outputCIImage, from: extent) else {
             return matrix
         }
 
-        let pixels = CFDataGetBytePtr(data)
-        let bytesPerRow = cgImage.bytesPerRow
+        // Render into a guaranteed 8-bit RGBA bitmap so pixel extraction is format-independent
+        let bytesPerRow = width * 4
+        var pixels = [UInt8](repeating: 255, count: height * bytesPerRow)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+
+        let rendered: Bool = pixels.withUnsafeMutableBytes { rawBuffer in
+            guard let baseAddress = rawBuffer.baseAddress,
+                  let bitmapCtx = CGContext(
+                      data: baseAddress,
+                      width: width,
+                      height: height,
+                      bitsPerComponent: 8,
+                      bytesPerRow: bytesPerRow,
+                      space: colorSpace,
+                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                  ) else {
+                return false
+            }
+            bitmapCtx.interpolationQuality = .none
+            bitmapCtx.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+
+        guard rendered else { return matrix }
 
         for y in 0..<height {
             for x in 0..<width {
                 let byteIndex = y * bytesPerRow + x * 4
-                let r = pixels?[byteIndex] ?? 255
-                let g = pixels?[byteIndex + 1] ?? 255
-                let b = pixels?[byteIndex + 2] ?? 255
+                let r = pixels[byteIndex]
+                let g = pixels[byteIndex + 1]
+                let b = pixels[byteIndex + 2]
                 let luminance = 0.2126 * Double(r) + 0.7152 * Double(g) + 0.0722 * Double(b)
                 matrix[y][x] = luminance < 128
             }
@@ -181,84 +186,7 @@ final class QRCodeService {
         return matrix
     }
 
-    private func generateSVG(
-        matrix: [[Bool]],
-        foregroundColor: Color,
-        backgroundColor: Color,
-        dimension: CGFloat,
-        margin: CGFloat,
-        logo: NSImage?
-    ) -> String {
-        let moduleCount = matrix.count
-        let totalModules = moduleCount + Int(margin * 2)
-        let moduleSize = dimension / CGFloat(totalModules)
-
-        let fgColor = NSColor(foregroundColor).usingColorSpace(.sRGB) ?? .black
-        let bgColor = NSColor(backgroundColor).usingColorSpace(.sRGB) ?? .white
-
-        let fgHex = String(format: "#%02X%02X%02X",
-            Int(fgColor.redComponent * 255),
-            Int(fgColor.greenComponent * 255),
-            Int(fgColor.blueComponent * 255)
-        )
-
-        let bgHex = String(format: "#%02X%02X%02X",
-            Int(bgColor.redComponent * 255),
-            Int(bgColor.greenComponent * 255),
-            Int(bgColor.blueComponent * 255)
-        )
-
-        var svg = """
-        <?xml version="1.0" encoding="UTF-8"?>
-        <svg width="\(dimension)" height="\(dimension)" viewBox="0 0 \(dimension) \(dimension)" xmlns="http://www.w3.org/2000/svg">
-          <rect width="\(dimension)" height="\(dimension)" fill="\(bgHex)"/>
-          <g>
-        """
-
-        // Generate path for QR modules
-        var pathData = ""
-        for y in 0..<moduleCount {
-            for x in 0..<moduleCount {
-                if matrix[y][x] {
-                    let px = CGFloat(x + Int(margin)) * moduleSize
-                    let py = CGFloat(y + Int(margin)) * moduleSize
-                    pathData += "M\(px),\(py)h\(moduleSize)v\(moduleSize)h\(-moduleSize)z "
-                }
-            }
-        }
-
-        svg += "    <path d=\"\(pathData)\" fill=\"\(fgHex)\"/>"
-
-        // Add logo if present — same layout as PNG (<= 22% overlay, background-colored
-        // rounded pad) so SVG exports match the PNG preview 1:1.
-        if let logo = logo {
-            let layout = logoLayout(dimension: dimension)
-            let base64 = logoToBase64(logo)
-            if !base64.isEmpty {
-                svg += """
-
-            <rect x="\(layout.padRect.origin.x)" y="\(layout.padRect.origin.y)" width="\(layout.padRect.width)" height="\(layout.padRect.height)" rx="\(layout.cornerRadius)" fill="\(bgHex)"/>
-            <image href="data:image/png;base64,\(base64)" x="\(layout.logoRect.origin.x)" y="\(layout.logoRect.origin.y)" width="\(layout.logoRect.width)" height="\(layout.logoRect.height)" preserveAspectRatio="xMidYMid meet"/>
-            """
-            }
-        }
-
-        svg += """
-          </g>
-        </svg>
-        """
-
-        return svg
-    }
-
-    private func logoToBase64(_ logo: NSImage) -> String {
-        guard let tiffData = logo.tiffRepresentation,
-              let bitmap = NSBitmapImageRep(data: tiffData),
-              let pngData = bitmap.representation(using: .png, properties: [:]) else {
-            return ""
-        }
-        return pngData.base64EncodedString()
-    }
+    // MARK: - Color Contrast & Luminance
 
     func calculateContrastRatio(foreground: Color, background: Color) -> Double {
         let fg = NSColor(foreground).usingColorSpace(.sRGB) ?? .black
@@ -287,9 +215,9 @@ final class QRCodeService {
 }
 
 extension QRCodeService {
-    /// Wi-Fi QR spec (ZXing): escape `\ ; , : "` in SSID/password.
+    /// Wi-Fi QR spec (ZXing): escape `\ ; , : "` in SSID/password/EAP identity fields.
     /// Order matters — backslash first.
-    static func escapeWifiString(_ string: String) -> String {
+    nonisolated static func escapeWifiString(_ string: String) -> String {
         string
             .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: ";", with: "\\;")
@@ -299,7 +227,7 @@ extension QRCodeService {
     }
 
     /// vCard 3.0 (RFC 2426 §4): escape backslash, semicolon, comma, line breaks.
-    static func escapeVCardString(_ string: String) -> String {
+    nonisolated static func escapeVCardString(_ string: String) -> String {
         string
             .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\r\n", with: "\\n")
@@ -311,27 +239,276 @@ extension QRCodeService {
 
     /// Safe UTF-8 byte budget per error-correction level. Keeps generated
     /// modules dense-but-scannable and gives a deterministic guardrail.
-    static func byteCapacity(for level: QRCorrectionLevel, hasLogo: Bool) -> Int {
+    nonisolated static func byteCapacity(for level: QRCorrectionLevel, hasLogo: Bool) -> Int {
         if hasLogo || level == .high { return 1250 }
         return 2200
+    }
+
+    /// Splits a single full-name string into `(firstName, lastName)`.
+    /// A single word becomes `firstName`; two or more words assign the last word
+    /// as `lastName` and preceding words as `firstName`.
+    nonisolated static func splitFullName(_ fullName: String) -> (firstName: String, lastName: String) {
+        let words = fullName.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        if words.isEmpty {
+            return ("", "")
+        } else if words.count == 1 {
+            return (words[0], "")
+        } else {
+            return (words.dropLast().joined(separator: " "), words.last ?? "")
+        }
     }
 
     /// RFC 2426 §3.1.1 `N` structured name: `N:Family;Given;Additional;Prefix;Suffix`.
     /// A single word is treated as given name (`N:;Word;;;`); two or more words
     /// split first name(s) as given and last word as family.
-    static func structuredNameLine(forFullName fullName: String) -> String {
-        let words = fullName.split(whereSeparator: { $0.isWhitespace }).map(String.init)
-        let family: String
-        let given: String
-        if words.count <= 1 {
-            family = ""
-            given = words.first ?? ""
-        } else {
-            family = words.last ?? ""
-            given = words.dropLast().joined(separator: " ")
-        }
-        let familyEscaped = escapeVCardString(family)
-        let givenEscaped = escapeVCardString(given)
+    nonisolated static func structuredNameLine(forFullName fullName: String) -> String {
+        let parts = splitFullName(fullName)
+        let familyEscaped = escapeVCardString(parts.lastName)
+        let givenEscaped = escapeVCardString(parts.firstName)
         return "N:\(familyEscaped);\(givenEscaped);;;"
+    }
+
+    /// Formats a `Date` as a Gregorian ISO-8601 `YYYY-MM-DD` string for vCard `BDAY`.
+    nonisolated static func formatVCardBirthday(_ date: Date) -> String {
+        let calendar = Calendar(identifier: .gregorian)
+        let components = calendar.dateComponents([.year, .month, .day], from: date)
+        let year = components.year ?? 2000
+        let month = components.month ?? 1
+        let day = components.day ?? 1
+        return String(format: "%04d-%02d-%02d", year, month, day)
+    }
+
+    /// Normalizes vCard `BDAY` values (`YYYY-MM-DD`, `YYYYMMDD`, or ISO-8601 prefix)
+    /// into a validated Gregorian `YYYY-MM-DD` string, or `""` when invalid.
+    nonisolated static func normalizeVCardBirthday(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+
+        let dateToken: String
+        if let tIndex = trimmed.firstIndex(where: { $0 == "T" || $0 == "t" || $0 == " " }) {
+            dateToken = String(trimmed[..<tIndex])
+        } else {
+            dateToken = trimmed
+        }
+
+        let year: Int
+        let month: Int
+        let day: Int
+
+        if dateToken.contains("-") {
+            let parts = dateToken.split(separator: "-", omittingEmptySubsequences: false)
+            guard parts.count == 3,
+                  parts[0].count == 4,
+                  let y = Int(parts[0]),
+                  let m = Int(parts[1]),
+                  let d = Int(parts[2]) else {
+                return ""
+            }
+            year = y
+            month = m
+            day = d
+        } else if dateToken.count == 8, dateToken.allSatisfy(\.isASCII), dateToken.allSatisfy(\.isNumber) {
+            let yStart = dateToken.startIndex
+            let mStart = dateToken.index(yStart, offsetBy: 4)
+            let dStart = dateToken.index(mStart, offsetBy: 2)
+            guard let y = Int(dateToken[yStart..<mStart]),
+                  let m = Int(dateToken[mStart..<dStart]),
+                  let d = Int(dateToken[dStart...]) else {
+                return ""
+            }
+            year = y
+            month = m
+            day = d
+        } else {
+            return ""
+        }
+
+        guard (1...9999).contains(year), (1...12).contains(month), (1...31).contains(day) else {
+            return ""
+        }
+        let calendar = Calendar(identifier: .gregorian)
+        var components = DateComponents()
+        components.year = year
+        components.month = month
+        components.day = day
+        components.hour = 12
+        guard let date = calendar.date(from: components) else {
+            return ""
+        }
+        let verified = calendar.dateComponents([.year, .month, .day], from: date)
+        guard verified.year == year, verified.month == month, verified.day == day else {
+            return ""
+        }
+        return String(format: "%04d-%02d-%02d", year, month, day)
+    }
+
+    /// Parses a Gregorian `YYYY-MM-DD` vCard `BDAY` string back into a local-noon `Date`.
+    nonisolated static func parseVCardBirthdayDate(_ raw: String) -> Date? {
+        let normalized = normalizeVCardBirthday(raw)
+        guard !normalized.isEmpty else { return nil }
+        let parts = normalized.split(separator: "-")
+        guard parts.count == 3,
+              let year = Int(parts[0]),
+              let month = Int(parts[1]),
+              let day = Int(parts[2]) else {
+            return nil
+        }
+        let calendar = Calendar(identifier: .gregorian)
+        var components = DateComponents()
+        components.year = year
+        components.month = month
+        components.day = day
+        components.hour = 12
+        return calendar.date(from: components)
+    }
+}
+
+// MARK: - QR Image Decoding (Reverse-Parsing lives in QRCodeService+Parser.swift)
+
+extension QRCodeService {
+    /// Extracts a `Sendable` `CGImage` from an `NSImage` for off-main-actor Vision decoding.
+    static func extractCGImageForDecoding(from image: NSImage) -> CGImage? {
+        if let direct = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            return direct
+        }
+        if let tiffData = image.tiffRepresentation,
+           let bitmap = NSBitmapImageRep(data: tiffData) {
+            return bitmap.cgImage
+        }
+        return nil
+    }
+
+    /// Decodes the first valid QR string payload from an `NSImage` using Apple Vision.
+    static func decodeQRPayload(from image: NSImage) -> String? {
+        guard let cgImage = extractCGImageForDecoding(from: image) else { return nil }
+        return decodeQRPayload(from: cgImage)
+    }
+
+    /// Thread-safe, `Sendable`-compliant Vision QR decoder reading directly from an image file URL
+    /// while respecting EXIF orientation metadata.
+    nonisolated static func decodeQRPayload(from url: URL) -> String? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else {
+            return nil
+        }
+        return decodeQRPayload(fromImageSource: source)
+    }
+
+    /// Thread-safe, `Sendable`-compliant Vision QR decoder reading directly from raw image data.
+    nonisolated static func decodeQRPayload(from data: Data) -> String? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else {
+            return nil
+        }
+        return decodeQRPayload(fromImageSource: source)
+    }
+
+    /// Thread-safe, `Sendable`-compliant Vision QR decoder extracting the first valid QR payload
+    /// from a `CGImage` (with automatic backdrop fallback for transparent QR PNGs).
+    nonisolated static func decodeQRPayload(
+        from cgImage: CGImage,
+        orientation: CGImagePropertyOrientation = .up
+    ) -> String? {
+        if let payload = detectQRPayload(in: cgImage, orientation: orientation) {
+            return payload
+        }
+
+        // Transparent QR PNGs (e.g. exported with transparent background) may need
+        // a solid contrast backdrop before Vision barcode detection can locate finders.
+        let hasAlpha: Bool
+        switch cgImage.alphaInfo {
+        case .first, .last, .premultipliedFirst, .premultipliedLast, .alphaOnly:
+            hasAlpha = true
+        default:
+            hasAlpha = false
+        }
+        guard hasAlpha else { return nil }
+
+        if let onWhite = compositeForDecoding(cgImage, whiteBackdrop: true),
+           let payload = detectQRPayload(in: onWhite, orientation: orientation) {
+            return payload
+        }
+        if let onBlack = compositeForDecoding(cgImage, whiteBackdrop: false),
+           let payload = detectQRPayload(in: onBlack, orientation: orientation) {
+            return payload
+        }
+        return nil
+    }
+
+    private nonisolated static func decodeQRPayload(fromImageSource source: CGImageSource) -> String? {
+        let options: [CFString: Any] = [
+            kCGImageSourceShouldCache: false
+        ]
+        guard let cgImage = CGImageSourceCreateImageAtIndex(source, 0, options as CFDictionary) else {
+            return nil
+        }
+
+        var orientation: CGImagePropertyOrientation = .up
+        if let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+           let rawOrientation = properties[kCGImagePropertyOrientation] as? UInt32,
+           let parsedOrientation = CGImagePropertyOrientation(rawValue: rawOrientation) {
+            orientation = parsedOrientation
+        }
+
+        return decodeQRPayload(from: cgImage, orientation: orientation)
+    }
+
+    private nonisolated static func detectQRPayload(
+        in cgImage: CGImage,
+        orientation: CGImagePropertyOrientation
+    ) -> String? {
+        let request = VNDetectBarcodesRequest()
+        request.symbologies = [.qr]
+
+        let handler = VNImageRequestHandler(cgImage: cgImage, orientation: orientation, options: [:])
+        do {
+            try handler.perform([request])
+        } catch {
+            return nil
+        }
+
+        guard let observations = request.results, !observations.isEmpty else {
+            return nil
+        }
+
+        for observation in observations {
+            guard observation.symbology == .qr,
+                  let payload = observation.payloadStringValue,
+                  !payload.isEmpty else {
+                continue
+            }
+            return payload
+        }
+        return nil
+    }
+
+    private nonisolated static func compositeForDecoding(
+        _ cgImage: CGImage,
+        whiteBackdrop: Bool
+    ) -> CGImage? {
+        let width = cgImage.width
+        let height = cgImage.height
+        guard width > 0, height > 0 else { return nil }
+
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return nil
+        }
+
+        let rect = CGRect(x: 0, y: 0, width: width, height: height)
+        if whiteBackdrop {
+            ctx.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+        } else {
+            ctx.setFillColor(red: 0, green: 0, blue: 0, alpha: 1)
+        }
+        ctx.fill(rect)
+        ctx.draw(cgImage, in: rect)
+        return ctx.makeImage()
     }
 }

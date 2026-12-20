@@ -27,7 +27,7 @@ struct JSONSyntaxError: Error, LocalizedError, CustomStringConvertible, Sendable
 
 final class DeveloperToolService: @unchecked Sendable {
     nonisolated static let shared = DeveloperToolService()
-    private init() {}
+    private nonisolated init() {}
 
     // MARK: - Legacy regex highlighter (kept for viewport use on small docs)
 

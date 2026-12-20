@@ -30,31 +30,67 @@ extension Notification.Name {
 }
 
 struct ContentView: View {
-    @State private var selectedTool: ToolSection? = .qrCode
+    @State private var selectedDestination: SidebarDestination = .tool(.qrCode)
     @State private var commandTarget: ToolSection?
 
     // Always start with sidebar collapsed (.detailOnly)
     @State private var columnVisibility: NavigationSplitViewVisibility = .detailOnly
     @State private var activeDevTool: DeveloperTool = .json
 
-    // Disclosure state is session-only (@State, default collapsed): every
-    // fresh launch shows only the 3 top-level rows. Manual toggles during
-    // the session are preserved; ⌘Q + reopen starts clean.
+    // Shared QR Code Studio view model so sidebar template selection and
+    // programmatic mode changes (Import decode, History restore, Saved Folders)
+    // stay in bi-directional sync without recreating or resetting Studio state.
+    @State private var qrViewModel = QRCodeViewModel()
+
+    // Disclosure state is session-only (@State): QR Code Studio and Developer
+    // Tools both start collapsed (URL / Text remains the default active
+    // template). Manual toggles during the session are preserved; ⌘Q + reopen
+    // starts clean.
+    @State private var isQRStudioExpanded: Bool = false
     @State private var isDevToolsExpanded: Bool = false
     @State private var isJSONExpanded: Bool = false
     @State private var isBase64Expanded: Bool = false
     @State private var isURLExpanded: Bool = false
+    @State private var isFoldersExpanded: Bool = true
+
+    // Saved Folders modal/alert state
+    @State private var showNewFolderSheet: Bool = false
+    @State private var folderPendingRename: QRFolder?
+    @State private var folderPendingDeletion: QRFolder?
+
+    private var selectedTool: ToolSection? {
+        selectedDestination.toolSection
+    }
+
+    private var isSidebarOpen: Bool {
+        columnVisibility != .detailOnly
+    }
 
     var body: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
             SidebarContent()
-                .navigationSplitViewColumnWidth(min: 230, ideal: 255, max: 290)
-                .background(.ultraThinMaterial)
+                .toolbar {
+                    if isSidebarOpen {
+                        if #available(macOS 26.0, *) {
+                            ToolbarSpacer(.flexible, placement: .primaryAction)
+                        }
+                        ToolbarItem(placement: .primaryAction) {
+                            Button {
+                                showNewFolderSheet = true
+                            } label: {
+                                Image(systemName: "folder.badge.plus")
+                            }
+                            .help("New Folder")
+                            .accessibilityLabel("New Folder")
+                        }
+                    }
+                }
         } detail: {
-            DetailContainer(selectedTool: $selectedTool)
+            DetailContainer()
+                .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
         }
-        .navigationSplitViewStyle(.balanced)
-        .frame(minWidth: 380, minHeight: 440)
+        .frame(minWidth: 1040, minHeight: 730)
+        .dismissTextFocusOnOutsideClick()
         .onAppear {
             // One-time cleanup of legacy persisted disclosure defaults from
             // earlier @AppStorage versions (no-op if keys are absent).
@@ -69,45 +105,200 @@ struct ContentView: View {
         }
         .onChange(of: commandTarget) { _, newValue in
             if let newValue {
-                selectedTool = newValue
+                selectedDestination = .tool(newValue)
                 commandTarget = nil
             }
+        }
+        .sheet(isPresented: $showNewFolderSheet) {
+            QRNamePromptSheet(
+                title: "New Folder",
+                subtitle: "Organize your saved QR codes offline on this Mac.",
+                fieldLabel: "Folder Name",
+                placeholder: "Business Cards",
+                initialValue: "",
+                confirmLabel: "Create"
+            ) { folderName in
+                if let created = qrViewModel.createFolder(name: folderName) {
+                    isFoldersExpanded = true
+                    selectedDestination = .folder(created.id)
+                }
+            }
+        }
+        .sheet(item: $folderPendingRename) { folder in
+            QRNamePromptSheet(
+                title: "Rename Folder",
+                subtitle: "Update the name for this offline QR folder.",
+                fieldLabel: "Folder Name",
+                placeholder: "Business Cards",
+                initialValue: folder.name,
+                confirmLabel: "Save"
+            ) { newName in
+                qrViewModel.renameFolder(id: folder.id, newName: newName)
+            }
+        }
+        .alert(
+            "Delete Folder?",
+            isPresented: Binding(
+                get: { folderPendingDeletion != nil },
+                set: { isPresented in
+                    if !isPresented {
+                        folderPendingDeletion = nil
+                    }
+                }
+            ),
+            presenting: folderPendingDeletion
+        ) { folder in
+            Button("Cancel", role: .cancel) {
+                folderPendingDeletion = nil
+            }
+            Button("Delete Folder", role: .destructive) {
+                deleteFolderAndUpdateSelection(folder)
+                folderPendingDeletion = nil
+            }
+        } message: { folder in
+            let itemLabel = folder.items.count == 1 ? "1 saved QR code" : "\(folder.items.count) saved QR codes"
+            Text("\"\(folder.name)\" contains \(itemLabel). Deleting it will permanently remove all saved items inside this folder.")
         }
     }
 
     @ViewBuilder
     private func SidebarContent() -> some View {
         ScrollView(.vertical, showsIndicators: true) {
-            VStack(alignment: .leading, spacing: 0) {
-                AppHeaderView()
-                    .padding(.horizontal, 16)
-                    .padding(.top, 52)
-                    .padding(.bottom, 24)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("UTILITIES")
+                    .font(PocketTypography.meta.weight(.semibold))
+                    .tracking(0.5)
+                    .foregroundColor(.secondary)
+                    .padding(.horizontal, 12)
+                    .padding(.top, 6)
+                    .padding(.bottom, 5)
 
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("UTILITIES")
-                        .font(.system(size: 10, weight: .bold))
+                qrStudioSection
+
+                SidebarRowView(tool: .unitConverter, isSelected: selectedTool == .unitConverter) {
+                    selectedDestination = .tool(.unitConverter)
+                }
+                .padding(.horizontal, 6)
+
+                developerToolsSection
+
+                if !qrViewModel.folders.isEmpty {
+                    foldersSidebarSection
+                        .padding(.top, 12)
+                }
+            }
+            .padding(.bottom, 16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    @ViewBuilder
+    private var foldersSidebarSection: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    isFoldersExpanded.toggle()
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Text("FOLDERS")
+                        .font(PocketTypography.meta.weight(.semibold))
+                        .tracking(0.5)
                         .foregroundColor(.secondary)
-                        .padding(.horizontal, 12)
-                        .padding(.top, 16)
-                        .padding(.bottom, 4)
 
-                    SidebarRowView(tool: .qrCode, isSelected: selectedTool == .qrCode) {
-                        selectedTool = .qrCode
+                    Spacer(minLength: 4)
+
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundColor(.secondary.opacity(0.75))
+                        .rotationEffect(.degrees(isFoldersExpanded ? 90 : 0))
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 4)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(isFoldersExpanded ? "Collapse Folders" : "Expand Folders")
+
+            if isFoldersExpanded {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(qrViewModel.folders) { folder in
+                        FolderSidebarRowView(
+                            folder: folder,
+                            isSelected: selectedDestination == .folder(folder.id),
+                            onSelect: {
+                                withAnimation(.easeInOut(duration: 0.16)) {
+                                    selectedDestination = .folder(folder.id)
+                                }
+                            },
+                            onRename: {
+                                folderPendingRename = folder
+                            },
+                            onDelete: {
+                                if folder.items.isEmpty {
+                                    deleteFolderAndUpdateSelection(folder)
+                                } else {
+                                    folderPendingDeletion = folder
+                                }
+                            }
+                        )
                     }
-                    .padding(.horizontal, 6)
+                }
+                .padding(.horizontal, 6)
+            }
+        }
+    }
 
-                    SidebarRowView(tool: .unitConverter, isSelected: selectedTool == .unitConverter) {
-                        selectedTool = .unitConverter
+    private func deleteFolderAndUpdateSelection(_ folder: QRFolder) {
+        if selectedDestination == .folder(folder.id) {
+            selectedDestination = .tool(.qrCode)
+        }
+        qrViewModel.deleteFolder(id: folder.id)
+    }
+
+    @ViewBuilder
+    private var qrStudioSection: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            QRStudioTopLevelRow(
+                isExpanded: isQRStudioExpanded,
+                isSelected: selectedTool == .qrCode && !isQRStudioExpanded,
+                onChevron: {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        isQRStudioExpanded.toggle()
                     }
-                    .padding(.horizontal, 6)
+                },
+                onActivate: {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        if selectedTool == .qrCode {
+                            isQRStudioExpanded.toggle()
+                        } else {
+                            selectedDestination = .tool(.qrCode)
+                        }
+                    }
+                }
+            )
 
-                    developerToolsSection
+            if isQRStudioExpanded {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(QRType.sidebarTemplates) { template in
+                        QRTemplateRowView(
+                            template: template,
+                            isSelected: selectedTool == .qrCode && qrViewModel.selectedType == template
+                        ) {
+                            qrViewModel.selectedType = template
+                            if selectedTool != .qrCode {
+                                withAnimation(.easeInOut(duration: 0.2)) {
+                                    selectedDestination = .tool(.qrCode)
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
-        .frame(maxHeight: .infinity, alignment: .top)
-        .ignoresSafeArea(.all, edges: .top)
+        .padding(.horizontal, 6)
     }
 
     @ViewBuilder
@@ -121,7 +312,7 @@ struct ContentView: View {
                     // Preserve manual expand/collapse: label activates
                     // Developer Tools without touching its expanded state.
                     withAnimation(.easeInOut(duration: 0.2)) {
-                        selectedTool = .textTools
+                        selectedDestination = .tool(.textTools)
                     }
                 }
             )
@@ -135,7 +326,7 @@ struct ContentView: View {
                                // Preserve manual state: select only, no auto-expand.
                                activeDevTool = .json
                                withAnimation(.easeInOut(duration: 0.2)) {
-                                   selectedTool = .textTools
+                                   selectedDestination = .tool(.textTools)
                                }
                                NotificationCenter.default.post(name: .devToolSelectJson, object: nil)
                            }) {
@@ -150,7 +341,7 @@ struct ContentView: View {
                                // Preserve manual state: select only, no auto-expand.
                                activeDevTool = .base64
                                withAnimation(.easeInOut(duration: 0.2)) {
-                                   selectedTool = .textTools
+                                   selectedDestination = .tool(.textTools)
                                }
                                NotificationCenter.default.post(name: .devToolSelectBase64, object: nil)
                            }) {
@@ -165,7 +356,7 @@ struct ContentView: View {
                                // Preserve manual state: select only, no auto-expand.
                                activeDevTool = .url
                                withAnimation(.easeInOut(duration: 0.2)) {
-                                   selectedTool = .textTools
+                                   selectedDestination = .tool(.textTools)
                                }
                                NotificationCenter.default.post(name: .devToolSelectUrl, object: nil)
                            }) {
@@ -239,7 +430,7 @@ struct ContentView: View {
         activeDevTool = sub
 
         withAnimation(.easeInOut(duration: 0.2)) {
-            selectedTool = .textTools
+            selectedDestination = .tool(.textTools)
         }
         switch sub {
         case .json: NotificationCenter.default.post(name: .devToolSelectJson, object: nil)
@@ -260,7 +451,7 @@ struct ContentView: View {
             // Preserve manual expand/collapse: select + set mode only.
             activeDevTool = .url
             withAnimation(.easeInOut(duration: 0.2)) {
-                selectedTool = .textTools
+                selectedDestination = .tool(.textTools)
             }
             NotificationCenter.default.post(name: .devToolSelectUrl, object: nil)
             DispatchQueue.main.async {
@@ -270,25 +461,190 @@ struct ContentView: View {
     }
 
     @ViewBuilder
-    private func DetailContainer(selectedTool: Binding<ToolSection?>) -> some View {
-        if let tool = selectedTool.wrappedValue {
+    private func DetailContainer() -> some View {
+        switch selectedDestination {
+        case .tool(let tool):
             selectedToolView(tool)
-        } else {
-            ContentUnavailableView("Select a Tool", systemImage: "macwindow.badge.plus")
+        case .folder(let folderID):
+            if let folder = qrViewModel.folders.first(where: { $0.id == folderID }) {
+                QRFolderGalleryView(
+                    viewModel: qrViewModel,
+                    folder: folder,
+                    onOpenInStudio: { item in
+                        qrViewModel.openSavedQR(item)
+                        selectedDestination = .tool(.qrCode)
+                    },
+                    onCreateNewQR: {
+                        selectedDestination = .tool(.qrCode)
+                    }
+                )
+            } else {
+                QRCodeStudioView(viewModel: qrViewModel)
+            }
         }
     }
 
     @ViewBuilder
     private func selectedToolView(_ tool: ToolSection) -> some View {
         switch tool {
-        case .qrCode: QRCodeStudioView()
+        case .qrCode: QRCodeStudioView(viewModel: qrViewModel)
         case .unitConverter: UnitConverterView()
         case .textTools: TextToolView()
         }
     }
 }
 
-// Sidebar Row Views (unchanged from previous working state, just adding activeDevTool state management for highlighting)
+// MARK: - Saved Folder Sidebar Row
+
+private struct FolderSidebarRowView: View {
+    let folder: QRFolder
+    let isSelected: Bool
+    let onSelect: () -> Void
+    let onRename: () -> Void
+    let onDelete: () -> Void
+
+    @State private var isHovered: Bool = false
+
+    var body: some View {
+        Button(action: onSelect) {
+            HStack(spacing: 8) {
+                Image(systemName: "folder")
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundColor(isSelected ? .white : .secondary)
+                    .frame(width: 18, alignment: .center)
+
+                Text(folder.name)
+                    .font(isSelected ? PocketTypography.controlMedium.weight(.semibold) : PocketTypography.control)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+
+                Spacer(minLength: 4)
+
+                Text("\(folder.items.count)")
+                    .font(PocketTypography.monoMeta)
+                    .foregroundColor(isSelected ? .white.opacity(0.88) : .secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1.5)
+                    .background(
+                        Capsule()
+                            .fill(isSelected ? Color.white.opacity(0.20) : Color.primary.opacity(0.07))
+                    )
+            }
+            .contentShape(Rectangle())
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(isSelected ? Color.accentColor : (isHovered ? Color.primary.opacity(0.08) : Color.clear))
+            )
+        }
+        .buttonStyle(.plain)
+        .foregroundColor(isSelected ? .white : .primary)
+        .onHover { isHovered = $0 }
+        .contextMenu {
+            Button {
+                onRename()
+            } label: {
+                Label("Rename Folder...", systemImage: "pencil")
+            }
+
+            Divider()
+
+            Button(role: .destructive) {
+                onDelete()
+            } label: {
+                Label("Delete Folder", systemImage: "trash")
+            }
+        }
+        .accessibilityLabel("\(folder.name) folder, \(folder.items.count) items")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+// Sidebar Row Views
+
+struct QRStudioTopLevelRow: View {
+    let isExpanded: Bool
+    let isSelected: Bool
+    let onChevron: () -> Void
+    let onActivate: () -> Void
+    @State private var isHovered = false
+    @State private var isChevronHovered = false
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Button(action: onChevron) {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(isSelected ? .white.opacity(0.85) : .secondary)
+                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(isChevronHovered ? Color.primary.opacity(0.08) : Color.clear)
+                    )
+            }
+            .buttonStyle(.plain)
+            .onHover { isChevronHovered = $0 }
+            .accessibilityLabel(isExpanded ? "Collapse QR Code Studio" : "Expand QR Code Studio")
+
+            Button(action: onActivate) {
+                HStack(spacing: 10) {
+                    Image(systemName: ToolSection.qrCode.icon)
+                        .font(.system(size: 14))
+                    Text(ToolSection.qrCode.rawValue)
+                        .font(isSelected ? PocketTypography.controlMedium.weight(.semibold) : PocketTypography.controlMedium)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.9)
+                    Spacer()
+                }
+                .contentShape(Rectangle())
+            }.buttonStyle(.plain)
+        }
+        .padding(.horizontal, 2)
+        .padding(.vertical, 5)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(isSelected ? Color.accentColor : (isHovered ? Color.primary.opacity(0.08) : Color.clear)))
+        .foregroundColor(isSelected ? .white : .primary)
+        .onHover { isHovered = $0 }
+    }
+}
+
+struct QRTemplateRowView: View {
+    let template: QRType
+    let isSelected: Bool
+    let onSelect: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: onSelect) {
+            HStack(spacing: 8) {
+                Image(systemName: template.sidebarIcon)
+                    .font(.system(size: 13))
+                    .frame(width: 18, alignment: .center)
+                Text(template.displayTitle)
+                    .font(isSelected ? PocketTypography.controlMedium.weight(.semibold) : PocketTypography.control)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.88)
+                Spacer()
+            }
+            .contentShape(Rectangle())
+            .padding(.leading, 28)
+            .padding(.trailing, 8)
+            .padding(.vertical, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(isSelected ? Color.accentColor : (isHovered ? Color.primary.opacity(0.08) : Color.clear))
+            )
+        }
+        .buttonStyle(.plain)
+        .foregroundColor(isSelected ? .white : .primary)
+        .onHover { isHovered = $0 }
+        .animation(.easeInOut(duration: 0.16), value: isSelected)
+        .accessibilityLabel("\(template.displayTitle) QR template")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
 
 struct DevToolsTopLevelRow: View {
     let isExpanded: Bool
@@ -302,8 +658,8 @@ struct DevToolsTopLevelRow: View {
         HStack(spacing: 0) {
             Button(action: onChevron) {
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundColor(.secondary)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(isSelected ? .white.opacity(0.85) : .secondary)
                     .rotationEffect(.degrees(isExpanded ? 90 : 0))
                     .frame(width: 24, height: 24)
                     .contentShape(Rectangle())
@@ -321,14 +677,16 @@ struct DevToolsTopLevelRow: View {
                     Image(systemName: ToolSection.textTools.icon)
                         .font(.system(size: 14))
                     Text(ToolSection.textTools.rawValue)
-                        .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                        .font(isSelected ? PocketTypography.controlMedium.weight(.semibold) : PocketTypography.controlMedium)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.9)
                     Spacer()
                 }
                 .contentShape(Rectangle())
             }.buttonStyle(.plain)
         }
         .padding(.horizontal, 2)
-        .padding(.vertical, 4)
+        .padding(.vertical, 5)
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(isSelected ? Color.accentColor : (isHovered ? Color.primary.opacity(0.08) : Color.clear)))
         .foregroundColor(isSelected ? .white : .primary)
         .onHover { isHovered = $0 }
@@ -348,7 +706,7 @@ struct SubToolRowView: View {
         HStack(spacing: 0) {
             Button(action: onChevron) {
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: 11, weight: .semibold))
                     .foregroundColor(isSelected ? .white.opacity(0.85) : .secondary)
                     .rotationEffect(.degrees(isExpanded ? 90 : 0))
                     .frame(width: 24, height: 24)
@@ -367,9 +725,9 @@ struct SubToolRowView: View {
                     Image(systemName: tool.icon)
                         .font(.system(size: 13))
                     Text(tool.rawValue)
-                        .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                        .font(isSelected ? PocketTypography.controlMedium.weight(.semibold) : PocketTypography.control)
                         .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
+                        .minimumScaleFactor(0.88)
                     Spacer()
                 }
                 .contentShape(Rectangle())
@@ -377,7 +735,7 @@ struct SubToolRowView: View {
         }
         .padding(.leading, 10)
         .padding(.trailing, 6)
-        .padding(.vertical, 4)
+        .padding(.vertical, 5)
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(isSelected ? Color.accentColor : (isHovered ? Color.primary.opacity(0.08) : Color.clear)))
         .foregroundColor(isSelected ? .white : .primary)
         .onHover { isHovered = $0 }
@@ -394,11 +752,16 @@ struct ActionRowView: View {
         Button(action: action) {
             HStack(spacing: 8) {
                 Image(systemName: symbol)
-                    .font(.system(size: 11)).foregroundColor(.secondary).frame(width: 18)
-                Text(label).font(.system(size: 12, weight: .regular))
+                    .font(.system(size: 12))
+                    .foregroundColor(.secondary)
+                    .frame(width: 18)
+                Text(label)
+                    .font(PocketTypography.fieldLabel.weight(.regular))
+                    .lineLimit(1)
                 Spacer()
             }
-            .padding(.horizontal, 10).padding(.vertical, 4)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
             .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(isHovered ? Color.primary.opacity(0.06) : Color.clear))
         }
         .buttonStyle(.plain)
@@ -419,13 +782,35 @@ struct UrlModeRowView: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 8) {
-                ZStack { if isActive { Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)).foregroundColor(.accentColor) } }.frame(width: 14)
-                Image(systemName: symbol).font(.system(size: 11)).foregroundColor(.secondary).frame(width: 18)
-                Text(label).font(.system(size: 12, weight: isActive ? .semibold : .regular)).foregroundColor(isActive ? .primary : .primary.opacity(0.85))
+                ZStack {
+                    if isActive {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundColor(.accentColor)
+                    }
+                }
+                .frame(width: 14)
+
+                Image(systemName: symbol)
+                    .font(.system(size: 12))
+                    .foregroundColor(.secondary)
+                    .frame(width: 18)
+
+                Text(label)
+                    .font(isActive ? PocketTypography.fieldLabel.weight(.semibold) : PocketTypography.fieldLabel.weight(.regular))
+                    .foregroundColor(isActive ? .primary : .primary.opacity(0.85))
+                    .lineLimit(1)
+
                 Spacer()
-                if isActive { Circle().fill(Color.accentColor).frame(width: 6, height: 6) }
+
+                if isActive {
+                    Circle()
+                        .fill(Color.accentColor)
+                        .frame(width: 6, height: 6)
+                }
             }
-            .padding(.horizontal, 10).padding(.vertical, 4)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
             .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(isHovered ? Color.primary.opacity(0.06) : Color.clear))
         }
         .buttonStyle(.plain)
@@ -443,32 +828,19 @@ struct SidebarRowView: View {
         Button(action: action) {
             HStack(spacing: 12) {
                 Image(systemName: tool.icon).font(.system(size: 14))
-                Text(tool.rawValue).font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                Text(tool.rawValue)
+                    .font(isSelected ? PocketTypography.controlMedium.weight(.semibold) : PocketTypography.controlMedium)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.9)
                 Spacer()
             }
-            .padding(.horizontal, 12).padding(.vertical, 6)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
             .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(isSelected ? Color.accentColor : (isHovered ? Color.primary.opacity(0.08) : Color.clear)))
         }
         .buttonStyle(.plain)
         .foregroundColor(isSelected ? .white : .primary)
         .onHover { isHovered = $0 }
-    }
-}
-
-struct AppHeaderView: View {
-    var body: some View {
-        HStack(spacing: 12) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(LinearGradient(colors: [.accentColor, .accentColor.opacity(0.8)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .frame(width: 36, height: 36)
-                Image(systemName: "square.grid.2x2.fill").font(.system(size: 18, weight: .semibold)).foregroundColor(.white)
-            }
-            VStack(alignment: .leading, spacing: 0) {
-                Text("PocketKit").font(.system(size: 16, weight: .bold))
-                Text("Zero Dependencies • Offline").font(.system(size: 10, weight: .medium)).foregroundColor(.secondary)
-            }
-        }
     }
 }
 

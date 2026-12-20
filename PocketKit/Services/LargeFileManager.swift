@@ -12,7 +12,7 @@ import Foundation
 /// detached tasks. The <25 MB Standard Mode path never touches this type.
 final class LargeFileManager: @unchecked Sendable {
     nonisolated static let shared = LargeFileManager()
-    private init() {}
+    private nonisolated init() {}
 
     struct DocumentBuffer: Sendable {
         let bytes: Data

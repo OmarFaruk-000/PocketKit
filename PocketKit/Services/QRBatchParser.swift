@@ -1,0 +1,736 @@
+//
+//  QRBatchParser.swift
+//  PocketKit
+//
+
+import Foundation
+
+/// Pure, deterministic RFC-4180 CSV & line-by-line batch input parser with full
+/// Unicode / Bengali (`বাংলা`) grapheme safety and case-insensitive macOS filename deduplication.
+struct QRBatchParser: Sendable {
+    /// Maximum UTF-8 byte capacity for a Version 40 (Low EC) binary QR symbol.
+    nonisolated static let maxQRPayloadUTF8Bytes: Int = 2953
+
+    /// Maximum extended grapheme cluster count (`Character`) for sanitized base filenames.
+    nonisolated static let maxFilenameCharacters: Int = 60
+
+    private nonisolated static let payloadHeaderNames: Set<String> = [
+        "payload", "url", "text", "content", "data", "link", "qr"
+    ]
+
+    private nonisolated static let filenameHeaderNames: Set<String> = [
+        "filename", "file", "name", "slug", "id"
+    ]
+
+    private nonisolated static let captionHeaderNames: Set<String> = [
+        "caption", "label", "title"
+    ]
+
+    private nonisolated static let forbiddenFilenameCharacters: Set<Character> = [
+        "/", ":", "\\", "*", "?", "\"", "<", ">", "|", "\n", "\r", "\t", "\u{2028}", "\u{2029}"
+    ]
+
+    private nonisolated static let knownExportExtensions: Set<String> = [
+        "png", "svg", "pdf"
+    ]
+
+    nonisolated init() {}
+
+    // MARK: - Public Entry Point
+
+    /// Parses raw user text or file contents as either RFC-4180 CSV (with or without headers)
+    /// or line-by-line payloads, validating UTF-8 byte capacity and producing sanitized,
+    /// case-insensitively deduplicated macOS base filenames.
+    nonisolated static func parse(_ rawInput: String) -> QRBatchParseResult {
+        let normalized = normalizeInput(rawInput)
+        guard !normalized.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return .empty
+        }
+
+        var csvRecords = tokenizeCSVRecords(normalized)
+        while let last = csvRecords.last, last.isCompletelyBlankLine {
+            csvRecords.removeLast()
+        }
+
+        guard !csvRecords.isEmpty else {
+            return .empty
+        }
+
+        let headerMapping = detectHeaderMapping(in: csvRecords)
+        let isCSVMode = shouldUseCSVMode(records: csvRecords, headerMapping: headerMapping)
+
+        if isCSVMode {
+            return buildCSVResult(records: csvRecords, headerMapping: headerMapping)
+        } else {
+            return buildLineByLineResult(normalizedInput: normalized)
+        }
+    }
+
+    // MARK: - Grapheme-Safe Filename Sanitizer & Slug Generator
+
+    /// Sanitizes an arbitrary user filename into a safe macOS APFS base filename (without extension),
+    /// clamping strictly on Swift `Character` (grapheme cluster) boundaries so multi-scalar
+    /// Bengali (`বাংলা`) and Unicode sequences are never split mid-grapheme.
+    nonisolated static func sanitizeFilename(
+        _ raw: String,
+        maxCharacters: Int = QRBatchParser.maxFilenameCharacters
+    ) -> String {
+        var working = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !working.isEmpty else { return "" }
+
+        // Strip a redundant trailing .png / .svg / .pdf extension if a non-dot stem precedes it
+        working = stripKnownExportExtensionIfPresent(working)
+
+        var replaced = ""
+        replaced.reserveCapacity(working.count)
+
+        for ch in working {
+            if isForbiddenFilenameCharacter(ch) {
+                replaced.append("-")
+            } else if ch.isWhitespace {
+                replaced.append(" ")
+            } else {
+                replaced.append(ch)
+            }
+        }
+
+        let collapsed = collapseSpacesAndHyphens(in: replaced)
+        let trimmed = trimDotsHyphensAndSpaces(collapsed)
+        guard !trimmed.isEmpty else { return "" }
+
+        let limit = max(1, maxCharacters)
+        if trimmed.count <= limit {
+            return trimmed
+        }
+
+        let clamped = String(trimmed.prefix(limit))
+        return trimDotsHyphensAndSpaces(clamped)
+    }
+
+    /// Derives a clean, readable base filename slug from a QR payload when no explicit
+    /// filename was supplied (or when explicit filename sanitization yields empty),
+    /// falling back deterministically to `qr-001`, `qr-002`, etc.
+    nonisolated static func deriveSlug(
+        from payload: String,
+        fallbackIndex: Int,
+        maxCharacters: Int = QRBatchParser.maxFilenameCharacters
+    ) -> String {
+        var candidate = payload.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let strippedPrefixes = ["https://", "http://", "mailto:", "tel:", "sms:"]
+        for prefix in strippedPrefixes {
+            if candidate.count > prefix.count,
+               candidate.prefix(prefix.count).caseInsensitiveCompare(prefix) == .orderedSame {
+                candidate = String(candidate.dropFirst(prefix.count))
+                break
+            }
+        }
+
+        if candidate.count > 4,
+           candidate.prefix(4).caseInsensitiveCompare("www.") == .orderedSame {
+            candidate = String(candidate.dropFirst(4))
+        }
+
+        // Extract Wi-Fi SSID for cleaner naming when encoding `WIFI:...` strings
+        if candidate.count >= 5,
+           candidate.prefix(5).caseInsensitiveCompare("WIFI:") == .orderedSame,
+           let ssidSlug = extractWiFiSSIDForSlug(from: candidate) {
+            candidate = "wifi-\(ssidSlug)"
+        }
+
+        let urlSeparators: Set<Character> = ["/", "?", "&", "=", "#", ";", ",", "."]
+        var slugified = ""
+        slugified.reserveCapacity(min(candidate.count, maxCharacters * 2))
+
+        for ch in candidate {
+            if urlSeparators.contains(ch) || ch.isWhitespace {
+                slugified.append("-")
+            } else {
+                slugified.append(ch)
+            }
+        }
+
+        let sanitized = sanitizeFilename(slugified, maxCharacters: maxCharacters)
+        if !sanitized.isEmpty {
+            return sanitized
+        }
+
+        return String(format: "qr-%03d", max(1, fallbackIndex))
+    }
+
+    /// Resolves a list of base filenames using case-insensitive tracking (`lowercased()`)
+    /// so APFS case-insensitive collisions (`Promo`, `promo`, `promo`) deterministically
+    /// resolve to `Promo`, `promo-2`, `promo-3`.
+    nonisolated static func deduplicateFilenames(_ baseNames: [String]) -> [String] {
+        var deduplicator = FilenameDeduplicator()
+        return baseNames.map { deduplicator.resolve($0) }
+    }
+
+    // MARK: - Internal UTF-8 BOM & Newline Normalization
+
+    private nonisolated static func normalizeInput(_ raw: String) -> String {
+        var scalars = raw.unicodeScalars
+        if scalars.first == UnicodeScalar(0xFEFF) {
+            scalars.removeFirst()
+        }
+        let withoutBOM = String(scalars)
+        return withoutBOM
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+    }
+
+    // MARK: - Internal RFC-4180 Tokenizer
+
+    private struct CSVField: Sendable {
+        let value: String
+        let wasQuoted: Bool
+    }
+
+    private struct CSVRecord: Sendable {
+        let startLineNumber: Int
+        let rawText: String
+        let fields: [CSVField]
+
+        nonisolated var hasQuotedField: Bool {
+            fields.contains { $0.wasQuoted }
+        }
+
+        nonisolated var isCompletelyBlankLine: Bool {
+            !hasQuotedField
+                && fields.count == 1
+                && rawText.trimmingCharacters(in: CharacterSet(charactersIn: " \t")).isEmpty
+        }
+    }
+
+    private nonisolated static func tokenizeCSVRecords(_ normalized: String) -> [CSVRecord] {
+        var records: [CSVRecord] = []
+        let chars = Array(normalized)
+        let count = chars.count
+        var index = 0
+        var currentLine = 1
+
+        while index < count {
+            let recordStartLine = currentLine
+            let recordStartOffset = index
+            var fields: [CSVField] = []
+
+            var parsingRecord = true
+            while parsingRecord {
+                // Buffer optional horizontal spaces before checking for an opening quote
+                var leadingHorizontalSpaces = ""
+                while index < count && (chars[index] == " " || chars[index] == "\t") {
+                    leadingHorizontalSpaces.append(chars[index])
+                    index += 1
+                }
+
+                if index < count && chars[index] == "\"" {
+                    // RFC-4180 quoted field
+                    index += 1 // consume opening quote
+                    var fieldText = ""
+                    var inQuotes = true
+
+                    while index < count && inQuotes {
+                        let ch = chars[index]
+                        if ch == "\"" {
+                            if index + 1 < count && chars[index + 1] == "\"" {
+                                fieldText.append("\"")
+                                index += 2
+                            } else {
+                                inQuotes = false
+                                index += 1
+                            }
+                        } else {
+                            if ch == "\n" {
+                                currentLine += 1
+                            }
+                            fieldText.append(ch)
+                            index += 1
+                        }
+                    }
+
+                    // Consume optional horizontal whitespace after closing quote up to `,` or `\n`
+                    while index < count && chars[index] != "," && chars[index] != "\n" {
+                        let trailing = chars[index]
+                        if trailing != " " && trailing != "\t" {
+                            fieldText.append(trailing)
+                        }
+                        index += 1
+                    }
+
+                    fields.append(CSVField(value: fieldText, wasQuoted: true))
+
+                    if index < count && chars[index] == "," {
+                        index += 1
+                    } else if index < count && chars[index] == "\n" {
+                        let rawSlice = String(chars[recordStartOffset..<index])
+                        index += 1
+                        currentLine += 1
+                        records.append(
+                            CSVRecord(
+                                startLineNumber: recordStartLine,
+                                rawText: rawSlice,
+                                fields: fields
+                            )
+                        )
+                        parsingRecord = false
+                    } else {
+                        let rawSlice = String(chars[recordStartOffset..<index])
+                        records.append(
+                            CSVRecord(
+                                startLineNumber: recordStartLine,
+                                rawText: rawSlice,
+                                fields: fields
+                            )
+                        )
+                        parsingRecord = false
+                    }
+                } else {
+                    // Unquoted field
+                    var fieldText = leadingHorizontalSpaces
+                    while index < count && chars[index] != "," && chars[index] != "\n" {
+                        fieldText.append(chars[index])
+                        index += 1
+                    }
+
+                    let trimmedUnquoted = trimHorizontalSpaces(fieldText)
+                    fields.append(CSVField(value: trimmedUnquoted, wasQuoted: false))
+
+                    if index < count && chars[index] == "," {
+                        index += 1
+                    } else if index < count && chars[index] == "\n" {
+                        let rawSlice = String(chars[recordStartOffset..<index])
+                        index += 1
+                        currentLine += 1
+                        records.append(
+                            CSVRecord(
+                                startLineNumber: recordStartLine,
+                                rawText: rawSlice,
+                                fields: fields
+                            )
+                        )
+                        parsingRecord = false
+                    } else {
+                        let rawSlice = String(chars[recordStartOffset..<index])
+                        records.append(
+                            CSVRecord(
+                                startLineNumber: recordStartLine,
+                                rawText: rawSlice,
+                                fields: fields
+                            )
+                        )
+                        parsingRecord = false
+                    }
+                }
+            }
+        }
+
+        return records
+    }
+
+    // MARK: - Internal Header & Mode Detection
+
+    private struct CSVHeaderMapping: Sendable {
+        let headerRecordIndex: Int
+        let columnCount: Int
+        let payloadColumn: Int
+        let filenameColumn: Int?
+        let captionColumn: Int?
+    }
+
+    private nonisolated static func detectHeaderMapping(in records: [CSVRecord]) -> CSVHeaderMapping? {
+        guard let firstIndex = records.firstIndex(where: { !$0.isCompletelyBlankLine }) else {
+            return nil
+        }
+        // Only inspect the initial non-blank row as potential CSV header
+        guard firstIndex == 0 else { return nil }
+
+        let firstRecord = records[0]
+        let normalizedTokens = firstRecord.fields.map {
+            $0.value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        }
+
+        // Reject if any cell contains a URI scheme separator (`://`)
+        guard !normalizedTokens.contains(where: { $0.contains("://") }) else {
+            return nil
+        }
+
+        guard let payloadCol = normalizedTokens.firstIndex(where: { payloadHeaderNames.contains($0) }) else {
+            return nil
+        }
+
+        let filenameCol = normalizedTokens.firstIndex(where: { filenameHeaderNames.contains($0) })
+        let captionCol = normalizedTokens.firstIndex(where: { captionHeaderNames.contains($0) })
+
+        let allKnownHeaders = payloadHeaderNames
+            .union(filenameHeaderNames)
+            .union(captionHeaderNames)
+        let recognizedCount = normalizedTokens.filter { allKnownHeaders.contains($0) }.count
+
+        if firstRecord.fields.count == 1 {
+            // Single-column header (`url`, `payload`, etc.) requires at least one data row below
+            guard records.count >= 2 else { return nil }
+        } else {
+            // Multi-column header either matches 2+ known header names or sits above data rows
+            let allPlausibleColumnNames = normalizedTokens.allSatisfy { token in
+                token.count <= 32 && !token.contains("/") && !token.contains("@")
+            }
+            guard allPlausibleColumnNames && (recognizedCount >= 2 || records.count >= 2) else {
+                return nil
+            }
+        }
+
+        return CSVHeaderMapping(
+            headerRecordIndex: 0,
+            columnCount: firstRecord.fields.count,
+            payloadColumn: payloadCol,
+            filenameColumn: filenameCol,
+            captionColumn: captionCol
+        )
+    }
+
+    private nonisolated static func shouldUseCSVMode(
+        records: [CSVRecord],
+        headerMapping: CSVHeaderMapping?
+    ) -> Bool {
+        if headerMapping != nil {
+            return true
+        }
+
+        let nonBlank = records.filter { !$0.isCompletelyBlankLine }
+        guard !nonBlank.isEmpty else { return false }
+
+        // Explicit RFC-4180 quotes unambiguously indicate CSV formatting
+        if nonBlank.contains(where: { $0.hasQuotedField }) {
+            return true
+        }
+
+        // Headerless unquoted CSV: every non-blank row consistently has 2 or more comma-separated columns
+        return nonBlank.allSatisfy { $0.fields.count >= 2 }
+    }
+
+    // MARK: - Internal CSV & Line-by-Line Result Builders
+
+    private nonisolated static func buildCSVResult(
+        records: [CSVRecord],
+        headerMapping: CSVHeaderMapping?
+    ) -> QRBatchParseResult {
+        var items: [QRBatchItem] = []
+        var skippedRows: [QRBatchSkippedRow] = []
+        var deduplicator = FilenameDeduplicator()
+
+        let startIndex = headerMapping != nil ? (headerMapping!.headerRecordIndex + 1) : 0
+        var maxObservedColumns = headerMapping?.columnCount ?? 1
+
+        for recordIndex in startIndex..<records.count {
+            let record = records[recordIndex]
+            maxObservedColumns = max(maxObservedColumns, record.fields.count)
+
+            if record.isCompletelyBlankLine {
+                skippedRows.append(
+                    QRBatchSkippedRow(
+                        rowNumber: record.startLineNumber,
+                        rawPreview: "(blank row)",
+                        reason: "Empty QR payload"
+                    )
+                )
+                continue
+            }
+
+            let payloadCol = headerMapping?.payloadColumn ?? 0
+            let filenameCol: Int? = if let headerMapping {
+                headerMapping.filenameColumn
+            } else {
+                record.fields.count > 1 ? 1 : nil
+            }
+            let captionCol: Int? = if let headerMapping {
+                headerMapping.captionColumn
+            } else {
+                record.fields.count > 2 ? 2 : nil
+            }
+
+            let payload = payloadCol < record.fields.count ? record.fields[payloadCol].value : ""
+            if payload.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                skippedRows.append(
+                    QRBatchSkippedRow(
+                        rowNumber: record.startLineNumber,
+                        rawPreview: makeRawPreview(record.rawText),
+                        reason: "Empty QR payload"
+                    )
+                )
+                continue
+            }
+
+            if payload.utf8.count > maxQRPayloadUTF8Bytes {
+                skippedRows.append(
+                    QRBatchSkippedRow(
+                        rowNumber: record.startLineNumber,
+                        rawPreview: makeRawPreview(payload),
+                        reason: "Payload exceeds QR maximum capacity (2,953 UTF-8 bytes)"
+                    )
+                )
+                continue
+            }
+
+            let rawFilename: String? = if let filenameCol, filenameCol < record.fields.count {
+                record.fields[filenameCol].value
+            } else {
+                nil
+            }
+
+            let rawCaption: String? = if let captionCol, captionCol < record.fields.count {
+                record.fields[captionCol].value
+            } else {
+                nil
+            }
+
+            let resolvedBaseName: String
+            if let rawFilename {
+                let sanitized = sanitizeFilename(rawFilename)
+                if !sanitized.isEmpty {
+                    resolvedBaseName = sanitized
+                } else {
+                    resolvedBaseName = deriveSlug(from: payload, fallbackIndex: items.count + 1)
+                }
+            } else {
+                resolvedBaseName = deriveSlug(from: payload, fallbackIndex: items.count + 1)
+            }
+
+            let uniqueFilename = deduplicator.resolve(resolvedBaseName)
+            let normalizedCaption = normalizeCaption(rawCaption)
+
+            items.append(
+                QRBatchItem(
+                    rowNumber: record.startLineNumber,
+                    payload: payload,
+                    sanitizedFilename: uniqueFilename,
+                    caption: normalizedCaption
+                )
+            )
+        }
+
+        let formatLabel = "CSV (\(maxObservedColumns) column\(maxObservedColumns == 1 ? "" : "s"))"
+        return QRBatchParseResult(
+            items: items,
+            skippedRows: skippedRows,
+            detectedFormatDescription: formatLabel
+        )
+    }
+
+    private nonisolated static func buildLineByLineResult(normalizedInput: String) -> QRBatchParseResult {
+        var rawLines = normalizedInput.components(separatedBy: "\n")
+        while let last = rawLines.last,
+              last.trimmingCharacters(in: CharacterSet(charactersIn: " \t")).isEmpty {
+            rawLines.removeLast()
+        }
+
+        var items: [QRBatchItem] = []
+        var skippedRows: [QRBatchSkippedRow] = []
+        var deduplicator = FilenameDeduplicator()
+
+        for (zeroBasedIndex, rawLine) in rawLines.enumerated() {
+            let rowNumber = zeroBasedIndex + 1
+            let payload = trimHorizontalSpaces(rawLine)
+
+            if payload.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                skippedRows.append(
+                    QRBatchSkippedRow(
+                        rowNumber: rowNumber,
+                        rawPreview: "(blank row)",
+                        reason: "Empty QR payload"
+                    )
+                )
+                continue
+            }
+
+            if payload.utf8.count > maxQRPayloadUTF8Bytes {
+                skippedRows.append(
+                    QRBatchSkippedRow(
+                        rowNumber: rowNumber,
+                        rawPreview: makeRawPreview(payload),
+                        reason: "Payload exceeds QR maximum capacity (2,953 UTF-8 bytes)"
+                    )
+                )
+                continue
+            }
+
+            let baseSlug = deriveSlug(from: payload, fallbackIndex: items.count + 1)
+            let uniqueFilename = deduplicator.resolve(baseSlug)
+
+            items.append(
+                QRBatchItem(
+                    rowNumber: rowNumber,
+                    payload: payload,
+                    sanitizedFilename: uniqueFilename,
+                    caption: nil
+                )
+            )
+        }
+
+        return QRBatchParseResult(
+            items: items,
+            skippedRows: skippedRows,
+            detectedFormatDescription: "Line-by-Line"
+        )
+    }
+
+    // MARK: - Internal Case-Insensitive Deduplicator & String Helpers
+
+    private struct FilenameDeduplicator: Sendable {
+        private var usedLowercasedNames: Set<String> = []
+        private var nextSuffixByLowerBase: [String: Int] = [:]
+
+        nonisolated mutating func resolve(_ baseName: String) -> String {
+            let safeBase = baseName.isEmpty ? "qr-item" : baseName
+            let lowerBase = safeBase.lowercased()
+
+            if !usedLowercasedNames.contains(lowerBase) {
+                usedLowercasedNames.insert(lowerBase)
+                nextSuffixByLowerBase[lowerBase] = 2
+                return safeBase
+            }
+
+            var suffix = nextSuffixByLowerBase[lowerBase] ?? 2
+            while true {
+                let candidate = "\(safeBase)-\(suffix)"
+                let lowerCandidate = candidate.lowercased()
+                suffix += 1
+                if !usedLowercasedNames.contains(lowerCandidate) {
+                    usedLowercasedNames.insert(lowerCandidate)
+                    nextSuffixByLowerBase[lowerBase] = suffix
+                    return candidate
+                }
+            }
+        }
+    }
+
+    private nonisolated static func isForbiddenFilenameCharacter(_ ch: Character) -> Bool {
+        if forbiddenFilenameCharacters.contains(ch) {
+            return true
+        }
+        for scalar in ch.unicodeScalars {
+            // Strip C0/C1 control codes while strictly preserving Unicode / Bengali ZWJ & ZWNJ (U+200C/U+200D)
+            if scalar.value < 0x20 || (scalar.value >= 0x7F && scalar.value <= 0x9F) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private nonisolated static func stripKnownExportExtensionIfPresent(_ name: String) -> String {
+        guard let dotIndex = name.lastIndex(of: "."), dotIndex > name.startIndex else {
+            return name
+        }
+        let stem = String(name[..<dotIndex])
+        let trimmedStem = trimDotsHyphensAndSpaces(stem)
+        guard !trimmedStem.isEmpty else {
+            return name
+        }
+        let ext = String(name[name.index(after: dotIndex)...]).lowercased()
+        if knownExportExtensions.contains(ext) {
+            return stem
+        }
+        return name
+    }
+
+    private nonisolated static func collapseSpacesAndHyphens(in input: String) -> String {
+        var output: [Character] = []
+        output.reserveCapacity(input.count)
+
+        for ch in input {
+            if ch == "-" {
+                // Replace any preceding space with a single hyphen and collapse `--`
+                while output.last == " " {
+                    output.removeLast()
+                }
+                if output.last != "-" {
+                    output.append("-")
+                }
+            } else if ch == " " {
+                // Ignore spaces immediately following a hyphen and collapse `  `
+                if output.last != " " && output.last != "-" {
+                    output.append(" ")
+                }
+            } else {
+                output.append(ch)
+            }
+        }
+
+        return String(output)
+    }
+
+    private nonisolated static func trimDotsHyphensAndSpaces(_ input: String) -> String {
+        let shouldTrim: (Character) -> Bool = { ch in
+            ch == "." || ch == "-" || ch.isWhitespace
+        }
+
+        var start = input.startIndex
+        while start < input.endIndex && shouldTrim(input[start]) {
+            start = input.index(after: start)
+        }
+
+        var end = input.endIndex
+        while end > start {
+            let prev = input.index(before: end)
+            if shouldTrim(input[prev]) {
+                end = prev
+            } else {
+                break
+            }
+        }
+
+        return String(input[start..<end])
+    }
+
+    private nonisolated static func trimHorizontalSpaces(_ input: String) -> String {
+        var start = input.startIndex
+        while start < input.endIndex && (input[start] == " " || input[start] == "\t") {
+            start = input.index(after: start)
+        }
+
+        var end = input.endIndex
+        while end > start {
+            let prev = input.index(before: end)
+            if input[prev] == " " || input[prev] == "\t" {
+                end = prev
+            } else {
+                break
+            }
+        }
+
+        return String(input[start..<end])
+    }
+
+    private nonisolated static func normalizeCaption(_ rawCaption: String?) -> String? {
+        guard let rawCaption else { return nil }
+        let singleLine = rawCaption
+            .replacingOccurrences(of: "\r\n", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\r", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return singleLine.isEmpty ? nil : singleLine
+    }
+
+    private nonisolated static func makeRawPreview(_ raw: String) -> String {
+        let singleLine = raw
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !singleLine.isEmpty else { return "(blank row)" }
+        if singleLine.count <= 48 {
+            return singleLine
+        }
+        return "\(singleLine.prefix(45))…"
+    }
+
+    private nonisolated static func extractWiFiSSIDForSlug(from wifiString: String) -> String? {
+        let body = String(wifiString.dropFirst(5))
+        for segment in body.split(separator: ";") {
+            if segment.hasPrefix("S:") || segment.hasPrefix("s:") {
+                let ssid = String(segment.dropFirst(2)).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !ssid.isEmpty {
+                    return ssid
+                }
+            }
+        }
+        return nil
+    }
+}

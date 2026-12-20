@@ -6,9 +6,13 @@
 //
 
 import SwiftUI
+import AppKit
 
 struct UnitConverterView: View {
     @State private var viewModel = UnitConverterViewModel()
+    @State private var inputText: String = "1"
+    @State private var lastValidInput: String = "1"
+    @State private var showInvalidInputAlert: Bool = false
     @State private var history: [ConversionRecord] = []
     @State private var showFeedback: Bool = false
     @State private var feedbackMessage: String = ""
@@ -24,10 +28,16 @@ struct UnitConverterView: View {
         ZStack(alignment: .bottom) {
             GeometryReader { geometry in
                 let detailWidth = geometry.size.width
+                let showSideHistory = detailWidth >= 1000
+                let contentWidth = showSideHistory ? detailWidth - 281 : detailWidth
+                let horizontalPadding: CGFloat = contentWidth >= 820 ? 24 : 16
 
-                if detailWidth >= 860 {
+                if showSideHistory {
                     HStack(spacing: 0) {
-                        mainConverterScroll(includeHistoryBelow: false)
+                        mainConverterScroll(
+                            includeHistoryBelow: false,
+                            horizontalPadding: horizontalPadding
+                        )
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                         Divider()
@@ -48,13 +58,16 @@ struct UnitConverterView: View {
                             .background(Color(nsColor: .windowBackgroundColor))
                     }
                 } else {
-                    mainConverterScroll(includeHistoryBelow: true)
+                    mainConverterScroll(
+                        includeHistoryBelow: true,
+                        horizontalPadding: horizontalPadding
+                    )
                 }
             }
 
             if showFeedback {
                 Text(feedbackMessage)
-                    .font(.system(size: 13, weight: .medium))
+                    .font(PocketTypography.controlMedium)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
                     .background(feedbackIsError ? Color.red.opacity(0.9) : Color(nsColor: .controlBackgroundColor))
@@ -67,7 +80,18 @@ struct UnitConverterView: View {
             }
         }
         .animation(.spring(response: 0.3, dampingFraction: 0.8), value: showFeedback)
-        .onAppear(perform: loadHistory)
+        .onAppear {
+            loadHistory()
+            syncInputFromViewModel(viewModel.fromValueString)
+        }
+        .onChange(of: viewModel.fromValueString) { _, newValue in
+            syncInputFromViewModel(newValue)
+        }
+        .alert("Numbers Only", isPresented: $showInvalidInputAlert) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Enter digits (0–9), a decimal point (.), a minus sign (-), or 'e' for scientific notation.")
+        }
         .alert(Text("Delete This Calculation?"), isPresented: $showDeleteConfirmation, actions: {
             Button("Delete", role: .destructive) {
                 if let item = pendingDeleteEntry { deleteHistoryItem(item) }
@@ -92,16 +116,16 @@ struct UnitConverterView: View {
         }, message: { Text(viewModel.selectedHistoryIDs.count == 1 ? "This entry will be permanently removed from your conversion history." : "This will permanently remove the selected entries from your conversion history.") })
     }
 
-    private func mainConverterScroll(includeHistoryBelow: Bool = false) -> some View {
+    private func mainConverterScroll(includeHistoryBelow: Bool = false, horizontalPadding: CGFloat = 24) -> some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 18) {
                 categoryBar
-                    .padding(.horizontal, 24)
+                    .padding(.horizontal, horizontalPadding)
                     .padding(.top, 16)
                 heroInputCard
-                    .padding(.horizontal, 24)
+                    .padding(.horizontal, horizontalPadding)
                 equivalentGrid
-                    .padding(.horizontal, 24)
+                    .padding(.horizontal, horizontalPadding)
 
                 if includeHistoryBelow && !history.isEmpty {
                     StackedHistorySection(
@@ -116,7 +140,7 @@ struct UnitConverterView: View {
                         onBulkDelete: { showBulkDeleteConfirmation = true },
                         onLoad: loadHistoryItem
                     )
-                    .padding(.horizontal, 24)
+                    .padding(.horizontal, horizontalPadding)
                 }
             }
             .padding(.vertical, 16)
@@ -126,39 +150,24 @@ struct UnitConverterView: View {
     }
 
     private var categoryBar: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(ConversionCategory.allCases) { category in
-                        Button {
-                            viewModel.selectedCategory = category
-                        } label: {
-                            Text(category.rawValue)
-                                .font(.system(size: 13, weight: .medium))
-                                .lineLimit(1)
-                                .fixedSize(horizontal: true, vertical: false)
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 8)
-                                .background(viewModel.selectedCategory == category ? Color.accentColor : Color(nsColor: .controlBackgroundColor))
-                                .foregroundColor(viewModel.selectedCategory == category ? .white : .primary)
-                                .cornerRadius(8)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 8)
-                                        .strokeBorder(Color.secondary.opacity(0.2), lineWidth: 1)
-                                )
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
+        VStack(alignment: .leading, spacing: 12) {
+            LiquidGlassSegmentedControl(
+                selection: $viewModel.selectedCategory,
+                items: ConversionCategory.allCases,
+                controlSize: .regular,
+                label: { $0.rawValue }
+            )
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityLabel("Unit Category")
 
             TextField("Filter units...", text: Binding(
                 get: { viewModel.searchText },
                 set: { viewModel.searchText = $0 }
             ))
+            .font(PocketTypography.control)
             .textFieldStyle(.plain)
             .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+            .padding(.vertical, 9)
             .background(Color(nsColor: .textBackgroundColor))
             .cornerRadius(8)
             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.secondary.opacity(0.2), lineWidth: 1))
@@ -169,7 +178,8 @@ struct UnitConverterView: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
                 Text("CONVERT FROM")
-                    .font(.caption)
+                    .font(PocketTypography.fieldLabel)
+                    .tracking(0.4)
                     .foregroundColor(.secondary)
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
@@ -180,7 +190,7 @@ struct UnitConverterView: View {
             if viewModel.selectedCategory == .digitalStorage {
                 HStack(spacing: 12) {
                     Text("Storage Standard")
-                        .font(.caption)
+                        .font(PocketTypography.fieldLabel)
                         .foregroundColor(.secondary)
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
@@ -191,14 +201,14 @@ struct UnitConverterView: View {
                     }
                     .labelsHidden()
                     .pickerStyle(.segmented)
-                    .frame(width: 150)
-                    .controlSize(.small)
+                    .frame(width: 164)
+                    .controlSize(.regular)
                 }
             }
 
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 10) {
-                    TextField("0.0", text: $viewModel.fromValueString)
+                    TextField("0.0", text: $inputText)
                         .font(.system(size: 32, weight: .bold, design: .rounded))
                         .monospacedDigit()
                         .textFieldStyle(.plain)
@@ -207,9 +217,14 @@ struct UnitConverterView: View {
                         .background(Color(nsColor: .textBackgroundColor))
                         .cornerRadius(8)
                         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.secondary.opacity(0.2), lineWidth: 1))
+                        .onChange(of: inputText) { _, newValue in
+                            handleUserInputChange(newValue)
+                        }
 
                     Button { viewModel.fromValueString = "0" } label: {
-                        Image(systemName: "xmark.circle.fill").foregroundColor(.secondary)
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 16))
+                            .foregroundColor(.secondary)
                     }
                     .buttonStyle(.plain)
 
@@ -217,14 +232,16 @@ struct UnitConverterView: View {
                         PasteboardHelper.copy(text: viewModel.fromValueString)
                         showFeedback(message: "Copied value", isError: false)
                     } label: {
-                        Image(systemName: "doc.on.doc").foregroundColor(.accentColor)
+                        Image(systemName: "doc.on.doc")
+                            .font(.system(size: 15))
+                            .foregroundColor(.accentColor)
                     }
                     .buttonStyle(.plain)
                 }
 
                 if viewModel.isBelowAbsoluteZero {
                     Text("Below absolute zero (-273.15 °C / 0 K) — physically impossible temperature")
-                        .font(.caption)
+                        .font(PocketTypography.helper)
                         .foregroundColor(.orange)
                         .padding(.leading, 4)
                 }
@@ -254,17 +271,18 @@ struct UnitConverterView: View {
                 Text(viewModel.currentUnits[index].name).tag(index)
             }
         }
+        .font(PocketTypography.control)
         .labelsHidden()
         .pickerStyle(.menu)
-        .frame(minWidth: 140)
+        .frame(minWidth: 148)
     }
 
     private var precisionPicker: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 10) {
             Text("Precision")
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
-                .font(.caption)
+                .font(PocketTypography.fieldLabel)
                 .foregroundColor(.secondary)
 
             Picker("Precision", selection: $viewModel.decimalPrecision) {
@@ -274,7 +292,7 @@ struct UnitConverterView: View {
             }
             .labelsHidden()
             .pickerStyle(.segmented)
-            .frame(width: 140)
+            .frame(width: 148)
         }
     }
 
@@ -289,13 +307,15 @@ struct UnitConverterView: View {
             showFeedback(message: "Saved to history", isError: false)
         } label: {
             Text("Save to History")
+                .font(PocketTypography.controlMedium)
         }
         .buttonStyle(.borderedProminent)
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     private var equivalentGrid: some View {
         LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 200, maximum: 360), spacing: 12)],
+            columns: [GridItem(.adaptive(minimum: 204, maximum: 360), spacing: 12)],
             spacing: 12
         ) {
             ForEach(viewModel.allConversions.filter { viewModel.searchText.isEmpty || $0.name.localizedCaseInsensitiveContains(viewModel.searchText) }) { conversion in
@@ -305,7 +325,7 @@ struct UnitConverterView: View {
                     onUse: {
                         if let index = viewModel.currentUnits.firstIndex(where: { $0.name == conversion.name }) {
                             viewModel.fromUnitIndex = index
-                            viewModel.fromValueString = conversion.value
+                            viewModel.fromValueString = conversion.value.replacingOccurrences(of: ",", with: "")
                         }
                     },
                     onCopy: {
@@ -319,7 +339,99 @@ struct UnitConverterView: View {
 
     private func loadHistoryItem(_ item: ConversionRecord) {
         viewModel.loadFromHistory(item)
+        let normalized = viewModel.fromValueString.replacingOccurrences(of: ",", with: "")
+        if normalized != viewModel.fromValueString {
+            viewModel.fromValueString = normalized
+        }
+        syncInputFromViewModel(viewModel.fromValueString)
         showFeedback(message: "Loaded \(item.fromValue) \(item.fromUnit)", isError: false)
+    }
+
+    private func handleUserInputChange(_ newValue: String) {
+        // Ignore no-op updates caused by programmatic syncs or invalid-edit restoration.
+        if newValue == lastValidInput {
+            return
+        }
+
+        if Self.isValidNumericInput(newValue) {
+            lastValidInput = newValue
+            if viewModel.fromValueString != newValue {
+                viewModel.fromValueString = newValue
+            }
+        } else {
+            inputText = lastValidInput
+            NSSound.beep()
+            if !showInvalidInputAlert {
+                showInvalidInputAlert = true
+            }
+        }
+    }
+
+    private func syncInputFromViewModel(_ value: String) {
+        let normalized = value.replacingOccurrences(of: ",", with: "")
+        if lastValidInput != normalized {
+            lastValidInput = normalized
+        }
+        if inputText != normalized {
+            inputText = normalized
+        }
+    }
+
+    /// Validates numeric editing inputs: empty, optional leading `-`, ASCII digits `0-9`,
+    /// at most one `.` before any exponent, and optional scientific notation (`e`/`E` after
+    /// at least one digit, optionally followed by a single `+` or `-` and digits).
+    private static func isValidNumericInput(_ text: String) -> Bool {
+        if text.isEmpty { return true }
+
+        var hasMantissaDigit = false
+        var hasDecimalPoint = false
+        var hasExponent = false
+        var hasExponentSign = false
+        var hasExponentDigit = false
+
+        for (index, scalar) in text.unicodeScalars.enumerated() {
+            switch scalar {
+            case "0"..."9":
+                if hasExponent {
+                    hasExponentDigit = true
+                } else {
+                    hasMantissaDigit = true
+                }
+
+            case ".":
+                if hasDecimalPoint || hasExponent {
+                    return false
+                }
+                hasDecimalPoint = true
+
+            case "-":
+                if index == 0 {
+                    continue
+                } else if hasExponent && !hasExponentSign && !hasExponentDigit {
+                    hasExponentSign = true
+                } else {
+                    return false
+                }
+
+            case "+":
+                if hasExponent && !hasExponentSign && !hasExponentDigit {
+                    hasExponentSign = true
+                } else {
+                    return false
+                }
+
+            case "e", "E":
+                if hasExponent || !hasMantissaDigit {
+                    return false
+                }
+                hasExponent = true
+
+            default:
+                return false
+            }
+        }
+
+        return true
     }
 
     private func deleteHistoryItem(_ item: ConversionRecord) {
@@ -354,14 +466,17 @@ private struct HistorySidebar: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text("Recent")
-                    .font(.headline)
+                    .font(PocketTypography.cardTitle)
                 Spacer()
                 if !history.isEmpty {
                     if viewModel.isEditingHistory {
                         Button("Done") { viewModel.isEditingHistory = false; viewModel.deselectAllHistory() }
+                            .font(PocketTypography.controlMedium)
                     } else {
                         Button("Edit") { viewModel.isEditingHistory = true }
+                            .font(PocketTypography.controlMedium)
                         Button("Clear") { onClear() }
+                            .font(PocketTypography.controlMedium)
                     }
                 }
             }
@@ -373,7 +488,7 @@ private struct HistorySidebar: View {
                         if viewModel.selectedHistoryIDs.count == history.count { viewModel.deselectAllHistory() }
                         else { viewModel.selectAllHistory(history) }
                     }
-                    .font(.system(size: 12, weight: .medium))
+                    .font(PocketTypography.fieldLabel)
                     .foregroundStyle(Color.accentColor)
                     .buttonStyle(.plain)
 
@@ -384,9 +499,9 @@ private struct HistorySidebar: View {
                         onBulkDelete()
                     }
                     .disabled(count == 0)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(PocketTypography.fieldLabel)
                     .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
+                    .padding(.vertical, 5)
                     .background(
                         Capsule()
                             .fill(count > 0 ? Color.red : Color.primary.opacity(0.08))
@@ -415,16 +530,16 @@ private struct HistorySidebar: View {
                 .buttonStyle(.plain)
             }
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text("\(item.fromValue) \(extractSymbol(from: item.fromUnit))  →  \(item.toValue) \(extractSymbol(from: item.toUnit))")
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(PocketTypography.controlMedium.weight(.semibold))
                     .monospacedDigit()
                     .foregroundStyle(Color.primary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
 
                 Text("\(cleanUnitName(item.fromUnit)) to \(cleanUnitName(item.toUnit))")
-                    .font(.system(size: 11, weight: .regular))
+                    .font(PocketTypography.helper)
                     .foregroundStyle(Color.secondary)
                     .lineLimit(1)
             }
@@ -483,17 +598,20 @@ private struct StackedHistorySection: View {
     let onLoad: (ConversionRecord) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("Recent")
-                    .font(.headline)
+                    .font(PocketTypography.cardTitle)
                 Spacer()
                 if !history.isEmpty {
                     if viewModel.isEditingHistory {
                         Button("Done") { viewModel.isEditingHistory = false; viewModel.deselectAllHistory() }
+                            .font(PocketTypography.controlMedium)
                     } else {
                         Button("Edit") { viewModel.isEditingHistory = true }
+                            .font(PocketTypography.controlMedium)
                         Button("Clear") { onClear() }
+                            .font(PocketTypography.controlMedium)
                     }
                 }
             }
@@ -505,7 +623,7 @@ private struct StackedHistorySection: View {
                         if viewModel.selectedHistoryIDs.count == history.count { viewModel.deselectAllHistory() }
                         else { viewModel.selectAllHistory(history) }
                     }
-                    .font(.system(size: 12, weight: .medium))
+                    .font(PocketTypography.fieldLabel)
                     .foregroundStyle(Color.accentColor)
                     .buttonStyle(.plain)
 
@@ -516,9 +634,9 @@ private struct StackedHistorySection: View {
                         onBulkDelete()
                     }
                     .disabled(count == 0)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(PocketTypography.fieldLabel)
                     .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
+                    .padding(.vertical, 5)
                     .background(
                         Capsule()
                             .fill(count > 0 ? Color.red : Color.primary.opacity(0.08))
@@ -531,16 +649,16 @@ private struct StackedHistorySection: View {
 
             ForEach(history.prefix(10)) { item in
                 HStack {
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: 3) {
                         Text("\(item.fromValue) \(extractSymbol(from: item.fromUnit))  →  \(item.toValue) \(extractSymbol(from: item.toUnit))")
-                            .font(.system(size: 12.5, weight: .semibold))
+                            .font(PocketTypography.controlMedium.weight(.semibold))
                             .monospacedDigit()
                             .foregroundStyle(Color.primary)
                             .lineLimit(1)
                             .minimumScaleFactor(0.85)
 
                         Text("\(cleanUnitName(item.fromUnit)) to \(cleanUnitName(item.toUnit))")
-                            .font(.system(size: 11, weight: .regular))
+                            .font(PocketTypography.helper)
                             .foregroundStyle(Color.secondary)
                             .lineLimit(1)
                     }
@@ -548,13 +666,13 @@ private struct StackedHistorySection: View {
                     if !viewModel.isEditingHistory {
                         Button { onDelete(item) } label: { Image(systemName: "trash") }.buttonStyle(.plain)
                     } else {
-                         Button { viewModel.toggleHistorySelection(item.id) } label: {
+                        Button { viewModel.toggleHistorySelection(item.id) } label: {
                             Image(systemName: viewModel.selectedHistoryIDs.contains(item.id) ? "checkmark.circle.fill" : "circle")
                         }
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(.vertical, 8)
+                .padding(.vertical, 9)
                 .padding(.horizontal, 14)
                 .background(Color(nsColor: .controlBackgroundColor))
                 .cornerRadius(8)
@@ -593,18 +711,21 @@ private struct UnitResultCard: View {
     let onCopy: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             Text(conversion.name)
-                .font(.caption)
+                .font(PocketTypography.fieldLabel)
+                .foregroundStyle(.secondary)
             Text(conversion.value)
                 .font(.title2.bold().monospacedDigit())
-            HStack {
+            HStack(spacing: 8) {
                 Button("Copy", action: onCopy)
+                    .font(PocketTypography.controlMedium)
                 Button("Use", action: onUse)
+                    .font(PocketTypography.controlMedium)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        .padding(14)
+        .padding(16)
         .background(Color(nsColor: .controlBackgroundColor).opacity(0.55))
         .cornerRadius(10)
         .overlay(
