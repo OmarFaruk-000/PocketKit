@@ -55,7 +55,7 @@ a. **Live Scan-Verified Preview:** Real-time contrast verification (`Scan-Verifi
 
 b. **Styling Inspector & Presets:** Full `Style`, `Center`, and `Caption` Inspector with reusable presets (`Save Style`), gradients, transparent background, module/eye shapes, quiet zone control, and full Undo/Redo (`⌘Z` / `⇧⌘Z`).
 
-c. **Saved QR Folders & Library:** Native top-sidebar `New Folder` button (`folder.badge.plus`), collapsible `FOLDERS` section, 1-click `Save` from Preview, and `QRFolderGalleryView` with `Open in Studio`, `Copy PNG`, rename, move, and delete—persisted atomically on disk.
+c. **Saved QR Folders & Library:** Collapsible `FOLDERS` sidebar section, 1-click `Save` / `New Folder & Save` from Preview with duplicate-name protection, and `QRFolderGalleryView` with in-memory redacted thumbnails, multi-select (`⌘+Click`, drag marquee, `⌘+A`), `Open in Studio`, `Copy PNG`, rename, move, and confirmed delete—persisted atomically on disk.
 
 d. **History, Reverse Import & High-Res / Batch Export:** Local History with backward-compatible decoding, reverse payload parser (`Import`) supporting all 9 template types, crisp **PNG** (`512 px`, `1,024 px`, `2,048 px`, `4,096 px`), vector **SVG**, **PDF**, and **Batch QR Export** from CSV/TXT or multi-line input.
 

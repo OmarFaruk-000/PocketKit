@@ -2642,6 +2642,246 @@ final class QRCodeCoreAndParserTests: XCTestCase {
         XCTAssertEqual(persistedAfterDelete[0].id, wifiFolder.id)
         XCTAssertEqual(persistedAfterDelete[0].items.count, 1)
     }
+
+    @MainActor
+    func testSavedQRFolderWiFiAndEAPPrivacyZeroDiskThumbnailsAndLegacyCleanup() throws {
+        let (vm, tempRoot, suiteName) = makeIsolatedViewModel()
+        defer { cleanupIsolatedViewModel(tempRoot: tempRoot, suiteName: suiteName) }
+
+        let storeBaseDirectory = vm.folderStore.fileURL.deletingLastPathComponent()
+
+        // 1. Verify legacy `QRFolderThumbnails` directory is silently wiped on `loadFolders()`
+        let legacyThumbnailsDir = storeBaseDirectory.appendingPathComponent(
+            QRFolderStore.legacyThumbnailsDirectoryName,
+            isDirectory: true
+        )
+        try FileManager.default.createDirectory(at: legacyThumbnailsDir, withIntermediateDirectories: true)
+        let stalePNGURL = legacyThumbnailsDir.appendingPathComponent("\(UUID().uuidString).png", isDirectory: false)
+        try Data([0x89, 0x50, 0x4E, 0x47]).write(to: stalePNGURL, options: .atomic)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: legacyThumbnailsDir.path))
+
+        _ = vm.folderStore.loadFolders()
+        XCTAssertFalse(
+            FileManager.default.fileExists(atPath: legacyThumbnailsDir.path),
+            "QRFolderStore.loadFolders() must silently remove any legacy QRFolderThumbnails directory"
+        )
+
+        // 2. Save a Wi-Fi (WPA/WPA2) QR with a sensitive password into a folder
+        let folder = try XCTUnwrap(vm.createFolder(name: "Private Networks"))
+
+        let wpa2Password = "WPA2-UltraSecret-Pass!9876"
+        vm.selectedType = .wifi
+        vm.clearWiFiFields()
+        vm.wifiSSID = "HomeWPA2Net"
+        vm.wifiPassword = wpa2Password
+        vm.wifiSecurityType = .wpa
+        vm.wifiIsHidden = false
+        vm.foregroundColor = Color(red: 0.08, green: 0.24, blue: 0.56)
+        vm.moduleStyle = .rounded
+        vm.captionText = "Home Wi-Fi"
+
+        let savedWPA2 = try XCTUnwrap(vm.saveCurrentQR(toFolder: folder.id, customTitle: "Home WPA2"))
+
+        // 3. Save a WPA2-Enterprise (EAP) QR with sensitive password & identities into the same folder
+        let eapPassword = "EAP-SuperSecret-Cred#5432"
+        let eapIdentity = "alice.secret@corp.example"
+        let eapAnonIdentity = "outer.anon@corp.example"
+
+        vm.clearWiFiFields()
+        vm.wifiSSID = "CorpEAPNet"
+        vm.wifiPassword = eapPassword
+        vm.wifiSecurityType = .wpa2EAP
+        vm.wifiEAPIdentity = eapIdentity
+        vm.wifiEAPMethod = .peap
+        vm.wifiEAPPhase2Method = .mschapv2
+        vm.wifiEAPAnonymousIdentity = eapAnonIdentity
+        vm.wifiIsHidden = true
+        vm.moduleStyle = .dots
+        vm.captionText = "Corp EAP"
+
+        let savedEAP = try XCTUnwrap(vm.saveCurrentQR(toFolder: folder.id, customTitle: "Corp WPA-EAP"))
+
+        // 4. Verify `qr-folders.json` contains ZERO occurrences of plaintext passwords or EAP identities
+        let rawFoldersJSON = try String(contentsOf: vm.folderStore.fileURL, encoding: .utf8)
+        XCTAssertTrue(rawFoldersJSON.contains("HomeWPA2Net"))
+        XCTAssertTrue(rawFoldersJSON.contains("CorpEAPNet"))
+        XCTAssertFalse(
+            rawFoldersJSON.contains(wpa2Password),
+            "WPA2 Wi-Fi password must NEVER be serialized to qr-folders.json"
+        )
+        XCTAssertFalse(
+            rawFoldersJSON.contains(eapPassword),
+            "WPA-EAP password must NEVER be serialized to qr-folders.json"
+        )
+        XCTAssertFalse(
+            rawFoldersJSON.contains(eapIdentity),
+            "WPA-EAP identity must NEVER be serialized to qr-folders.json"
+        )
+        XCTAssertFalse(
+            rawFoldersJSON.contains(eapAnonIdentity),
+            "WPA-EAP anonymous identity must NEVER be serialized to qr-folders.json"
+        )
+
+        // 5. Verify in-memory live thumbnail rendering succeeds and never encodes redacted credentials
+        let wpa2Thumbnail = try XCTUnwrap(vm.savedQRThumbnailImage(for: savedWPA2))
+        let eapThumbnail = try XCTUnwrap(vm.savedQRThumbnailImage(for: savedEAP))
+        if let decodedWPA2 = QRCodeService.decodeQRPayload(from: wpa2Thumbnail) {
+            XCTAssertFalse(decodedWPA2.contains(wpa2Password))
+        }
+        if let decodedEAP = QRCodeService.decodeQRPayload(from: eapThumbnail) {
+            XCTAssertFalse(decodedEAP.contains(eapPassword))
+            XCTAssertFalse(decodedEAP.contains(eapIdentity))
+            XCTAssertFalse(decodedEAP.contains(eapAnonIdentity))
+        }
+
+        // 6. Recursively verify the store directory contains ZERO `.png` thumbnail files
+        //    and NO `QRFolderThumbnails` directory
+        let enumerator = try XCTUnwrap(
+            FileManager.default.enumerator(
+                at: storeBaseDirectory,
+                includingPropertiesForKeys: [.isDirectoryKey]
+            )
+        )
+        var discoveredPNGFiles: [URL] = []
+        var discoveredThumbnailDirs: [URL] = []
+        while let fileURL = enumerator.nextObject() as? URL {
+            if fileURL.pathExtension.caseInsensitiveCompare("png") == .orderedSame {
+                discoveredPNGFiles.append(fileURL)
+            }
+            if fileURL.lastPathComponent == QRFolderStore.legacyThumbnailsDirectoryName {
+                discoveredThumbnailDirs.append(fileURL)
+            }
+        }
+
+        XCTAssertTrue(
+            discoveredPNGFiles.isEmpty,
+            "Saved QR folders must NEVER write .png thumbnail files to disk (found: \(discoveredPNGFiles))"
+        )
+        XCTAssertTrue(
+            discoveredThumbnailDirs.isEmpty,
+            "Saved QR folders must NEVER create a QRFolderThumbnails directory (found: \(discoveredThumbnailDirs))"
+        )
+    }
+
+    @MainActor
+    func testSavedQRFolderBatchDeletePersistsAtomicallyAndKeepsUnselectedItems() throws {
+        let (vm, tempRoot, suiteName) = makeIsolatedViewModel()
+        defer { cleanupIsolatedViewModel(tempRoot: tempRoot, suiteName: suiteName) }
+
+        let folder = try XCTUnwrap(vm.createFolder(name: "Events"))
+
+        vm.selectedType = .urlText
+        vm.inputText = "https://pocketkit.example/one"
+        let item1 = try XCTUnwrap(vm.saveCurrentQR(toFolder: folder.id, customTitle: "Event One"))
+
+        vm.inputText = "https://pocketkit.example/two"
+        let item2 = try XCTUnwrap(vm.saveCurrentQR(toFolder: folder.id, customTitle: "Event Two"))
+
+        vm.inputText = "https://pocketkit.example/three"
+        let item3 = try XCTUnwrap(vm.saveCurrentQR(toFolder: folder.id, customTitle: "Event Three"))
+
+        XCTAssertEqual(vm.folders[0].items.count, 3)
+
+        // Empty or unknown ID sets are safe no-ops
+        vm.deleteSavedQRs(itemIDs: [], inFolder: folder.id)
+        vm.deleteSavedQRs(itemIDs: [UUID()], inFolder: folder.id)
+        XCTAssertEqual(vm.folders[0].items.count, 3)
+
+        // Atomically delete two selected items while keeping the unselected middle item
+        vm.deleteSavedQRs(itemIDs: [item1.id, item3.id], inFolder: folder.id)
+        XCTAssertEqual(vm.folders[0].items.map(\.id), [item2.id])
+
+        // Verify disk persistence after batch delete
+        let persistedAfterBatch = QRFolderStore(fileURL: vm.folderStore.fileURL).loadFolders()
+        XCTAssertEqual(persistedAfterBatch.count, 1)
+        XCTAssertEqual(persistedAfterBatch[0].items.map(\.id), [item2.id])
+        XCTAssertEqual(persistedAfterBatch[0].items.first?.title, "Event Two")
+
+        // Delete remaining item via batch API and verify clean empty persistence
+        vm.deleteSavedQRs(itemIDs: [item2.id], inFolder: folder.id)
+        XCTAssertTrue(vm.folders[0].items.isEmpty)
+
+        let persistedAfterFinalDelete = QRFolderStore(fileURL: vm.folderStore.fileURL).loadFolders()
+        XCTAssertEqual(persistedAfterFinalDelete.count, 1)
+        XCTAssertTrue(persistedAfterFinalDelete[0].items.isEmpty)
+    }
+
+    @MainActor
+    func testSavedQRFolderCaseInsensitiveUniquenessAndExplicitReplacement() throws {
+        let (vm, tempRoot, suiteName) = makeIsolatedViewModel()
+        defer { cleanupIsolatedViewModel(tempRoot: tempRoot, suiteName: suiteName) }
+
+        let wifiFolder = try XCTUnwrap(vm.createFolder(name: "WiFi"))
+        let workFolder = try XCTUnwrap(vm.createFolder(name: "Work"))
+        XCTAssertEqual(vm.folders.count, 2)
+
+        // Lookup detects case-insensitive & trimmed matches while respecting `excluding`
+        XCTAssertEqual(vm.existingFolder(named: "wifi")?.id, wifiFolder.id)
+        XCTAssertEqual(vm.existingFolder(named: "  WIFI  ")?.id, wifiFolder.id)
+        XCTAssertNil(vm.existingFolder(named: "wifi", excluding: wifiFolder.id))
+        XCTAssertEqual(vm.existingFolder(named: "wifi", excluding: workFolder.id)?.id, wifiFolder.id)
+
+        // Duplicate creation and duplicate rename are strictly rejected
+        XCTAssertNil(vm.createFolder(name: "wifi"))
+        XCTAssertNil(vm.createFolder(name: "  WIFI  "))
+        XCTAssertEqual(vm.folders.count, 2)
+
+        vm.renameFolder(id: workFolder.id, newName: "wifi")
+        XCTAssertEqual(vm.folders.first(where: { $0.id == workFolder.id })?.name, "Work")
+        XCTAssertEqual(vm.folders.count, 2)
+
+        // Case-only rename of the same folder succeeds cleanly
+        vm.renameFolder(id: wifiFolder.id, newName: "wifi")
+        XCTAssertEqual(vm.folders.first(where: { $0.id == wifiFolder.id })?.name, "wifi")
+        vm.renameFolder(id: wifiFolder.id, newName: "WiFi")
+        XCTAssertEqual(vm.folders.first(where: { $0.id == wifiFolder.id })?.name, "WiFi")
+
+        // Populate both folders so replacement verifies destructive item cleanup
+        vm.selectedType = .urlText
+        vm.inputText = "https://pocketkit.example/old-wifi"
+        _ = try XCTUnwrap(vm.saveCurrentQR(toFolder: wifiFolder.id, customTitle: "Old WiFi QR"))
+
+        vm.inputText = "https://pocketkit.example/work-badge"
+        let workItem = try XCTUnwrap(vm.saveCurrentQR(toFolder: workFolder.id, customTitle: "Work Badge"))
+
+        // Explicit replaceFolder creates a fresh empty folder with the trimmed name
+        let replacedWiFi = try XCTUnwrap(vm.replaceFolder(id: wifiFolder.id, withNewName: "  wifi  "))
+        XCTAssertNotEqual(replacedWiFi.id, wifiFolder.id)
+        XCTAssertEqual(replacedWiFi.name, "wifi")
+        XCTAssertTrue(replacedWiFi.items.isEmpty)
+
+        vm.inputText = "https://pocketkit.example/fresh-wifi"
+        let freshWiFiItem = try XCTUnwrap(vm.saveCurrentQR(toFolder: replacedWiFi.id, customTitle: "Fresh WiFi"))
+
+        let reloadedAfterReplace = QRFolderStore(fileURL: vm.folderStore.fileURL).loadFolders()
+        XCTAssertEqual(reloadedAfterReplace.count, 2)
+        XCTAssertEqual(
+            Set(reloadedAfterReplace.map { $0.name.lowercased() }).count,
+            reloadedAfterReplace.count,
+            "Zero case-insensitive duplicate folder names may exist after replaceFolder"
+        )
+        let persistedReplaced = try XCTUnwrap(reloadedAfterReplace.first(where: { $0.id == replacedWiFi.id }))
+        XCTAssertEqual(persistedReplaced.name, "wifi")
+        XCTAssertEqual(persistedReplaced.items.map(\.id), [freshWiFiItem.id])
+
+        // Explicit renameFolderReplacingDuplicate deletes conflicting folder and renames source atomically
+        vm.renameFolderReplacingDuplicate(
+            id: workFolder.id,
+            newName: "  WIFI  ",
+            replacingFolderID: replacedWiFi.id
+        )
+
+        let reloadedAfterRenameReplace = QRFolderStore(fileURL: vm.folderStore.fileURL).loadFolders()
+        XCTAssertEqual(reloadedAfterRenameReplace.count, 1)
+        XCTAssertEqual(
+            Set(reloadedAfterRenameReplace.map { $0.name.lowercased() }).count,
+            reloadedAfterRenameReplace.count,
+            "Zero case-insensitive duplicate folder names may exist after renameFolderReplacingDuplicate"
+        )
+        XCTAssertEqual(reloadedAfterRenameReplace[0].id, workFolder.id)
+        XCTAssertEqual(reloadedAfterRenameReplace[0].name, "WIFI")
+        XCTAssertEqual(reloadedAfterRenameReplace[0].items.map(\.id), [workItem.id])
+    }
 }
 
 // MARK: - XMLParserDelegate Helper
