@@ -88,10 +88,11 @@ private struct QRRawPayloadPopoverView: View {
         case .wifi: return "Wi-Fi"
         case .vcard: return "vCard"
         case .email: return "mailto"
-        case .sms: return "SMS"
-        case .phone: return "Phone"
+        case .phoneSMS: return viewModel.phoneActionMode == .sms ? "SMS" : "Phone"
         case .event: return "iCal"
         case .location: return "Location"
+        case .whatsapp: return "WhatsApp"
+        case .social: return viewModel.socialPlatform.label
         }
     }
 

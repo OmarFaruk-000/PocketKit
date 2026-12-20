@@ -1419,27 +1419,38 @@ final class QRCodeCoreAndParserTests: XCTestCase {
         }
     }
 
-    // MARK: - 14. Phase 1 Sidebar Templates Order, Symbols, `inputMode` Sync, `Sample` & `Clear`
+    // MARK: - 14. All 9 Sidebar Templates Order, Symbols, `inputMode` Sync, `Sample` & `Clear`
 
     @MainActor
-    func testPhase1SidebarTemplatesOrderTitlesSymbolsAndSampleClearLifecycle() {
+    func testAllNineSidebarTemplatesOrderTitlesSymbolsAndSampleClearLifecycle() {
         XCTAssertEqual(
             QRType.sidebarTemplates,
-            [.urlText, .wifi, .vcard, .email, .sms, .phone, .event, .location]
+            [.urlText, .wifi, .vcard, .email, .phoneSMS, .event, .location, .whatsapp, .social]
         )
+        XCTAssertEqual(QRType.sidebarTemplates.count, 9)
         XCTAssertEqual(
             QRType.sidebarTemplates.map(\.displayTitle),
-            ["URL / Text", "Wi-Fi", "Contact", "Email", "SMS", "Phone", "Event", "Location"]
+            ["URL / Text", "Wi-Fi", "Contact", "Email", "Phone / SMS", "Event", "Location", "WhatsApp", "Social"]
         )
         XCTAssertEqual(
             QRType.sidebarTemplates.map(\.sidebarIcon),
-            ["link", "wifi", "person.crop.rectangle", "envelope", "message", "phone", "calendar", "mappin.and.ellipse"]
+            [
+                "link",
+                "wifi",
+                "person.crop.rectangle",
+                "envelope",
+                "phone.and.waveform",
+                "calendar",
+                "mappin.and.ellipse",
+                "bubble.left.and.bubble.right",
+                "at"
+            ]
         )
 
         let (vm, tempRoot, suiteName) = makeIsolatedViewModel()
         defer { cleanupIsolatedViewModel(tempRoot: tempRoot, suiteName: suiteName) }
 
-        for mode in [QRInputMode.email, .sms, .phone, .event, .location] {
+        for mode in [QRInputMode.email, .phoneSMS, .event, .location, .whatsapp, .social] {
             vm.inputMode = mode
             XCTAssertEqual(vm.selectedType, mode)
             XCTAssertEqual(vm.inputMode, mode)
@@ -1456,20 +1467,31 @@ final class QRCodeCoreAndParserTests: XCTestCase {
             let parsedSample = QRCodeService.parseRawPayload(vm.payload)
             XCTAssertEqual(parsedSample.qrType, mode)
 
+            // For Phone / SMS, also test Sample in both `.sms` and `.call` action modes
+            if mode == .phoneSMS {
+                vm.phoneActionMode = .sms
+                vm.applySample()
+                XCTAssertTrue(vm.isPayloadValid)
+                XCTAssertTrue(vm.payload.hasPrefix("SMSTO:"))
+                XCTAssertEqual(QRCodeService.parseRawPayload(vm.payload).qrType, .phoneSMS)
+
+                vm.phoneActionMode = .call
+                vm.applySample()
+                XCTAssertTrue(vm.isPayloadValid)
+                XCTAssertTrue(vm.payload.hasPrefix("tel:"))
+                XCTAssertEqual(QRCodeService.parseRawPayload(vm.payload).qrType, .phoneSMS)
+            }
+
             // Clear -> returns cleanly to empty invalid state
             switch mode {
             case .email:
                 XCTAssertTrue(vm.hasEmailFormInput)
                 vm.clearEmailFields()
                 XCTAssertFalse(vm.hasEmailFormInput)
-            case .sms:
-                XCTAssertTrue(vm.hasSMSFormInput)
-                vm.clearSMSFields()
-                XCTAssertFalse(vm.hasSMSFormInput)
-            case .phone:
-                XCTAssertTrue(vm.hasPhoneFormInput)
-                vm.clearPhoneFields()
-                XCTAssertFalse(vm.hasPhoneFormInput)
+            case .phoneSMS:
+                XCTAssertTrue(vm.hasPhoneSMSFormInput)
+                vm.clearPhoneSMSFields()
+                XCTAssertFalse(vm.hasPhoneSMSFormInput)
             case .event:
                 XCTAssertTrue(vm.hasEventFormInput)
                 vm.clearEventFields()
@@ -1478,6 +1500,14 @@ final class QRCodeCoreAndParserTests: XCTestCase {
                 XCTAssertTrue(vm.hasLocationFormInput)
                 vm.clearLocationFields()
                 XCTAssertFalse(vm.hasLocationFormInput)
+            case .whatsapp:
+                XCTAssertTrue(vm.hasWhatsAppFormInput)
+                vm.clearWhatsAppFields()
+                XCTAssertFalse(vm.hasWhatsAppFormInput)
+            case .social:
+                XCTAssertTrue(vm.hasSocialFormInput)
+                vm.clearSocialFields()
+                XCTAssertFalse(vm.hasSocialFormInput)
             case .urlText, .wifi, .vcard:
                 break
             }
@@ -1561,98 +1591,114 @@ final class QRCodeCoreAndParserTests: XCTestCase {
         )
     }
 
-    // MARK: - 16. `SMS` (`SMSTO:` & `sms:`) Production Round-Trip (`vm.payload` → `parseRawPayload`)
+    // MARK: - 16. Unified `Phone / SMS` (`tel:` & `SMSTO:`) Production Round-Trip (`vm.payload` → `parseRawPayload`)
 
     @MainActor
-    func testSMSTemplateProductionRoundTripColonsBengaliAndLegacySMSURI() {
+    func testUnifiedPhoneSMSTemplateCallAndSMSModesRoundTripColonsBengaliAndLegacyURIs() {
         let (vm, tempRoot, suiteName) = makeIsolatedViewModel()
         defer { cleanupIsolatedViewModel(tempRoot: tempRoot, suiteName: suiteName) }
 
-        vm.inputMode = .sms
+        vm.inputMode = .phoneSMS
 
-        // Empty / non-digit phone must produce empty payload
-        vm.smsPhoneNumber = " + () -- "
-        vm.smsMessage = "Hello"
+        // Verify exact compatibility summaries for Call and SMS action modes
+        XCTAssertEqual(
+            QRPhoneActionMode.call.compatibilitySummary,
+            "iOS & Android Camera Ready • Prompts to dial number"
+        )
+        XCTAssertEqual(
+            QRPhoneActionMode.sms.compatibilitySummary,
+            "iOS & Android Camera Ready • Pre-fills Messages app"
+        )
+
+        // Empty / non-digit phone must produce empty payload in both `.call` and `.sms`
+        vm.phoneActionMode = .call
+        vm.phoneSMSNumber = "   --- ()   "
         XCTAssertFalse(vm.isPayloadValid)
         XCTAssertEqual(vm.payload, "")
 
-        // Phone-only emits `SMSTO:<sanitizedNumber>:`
-        vm.clearSMSFields()
-        vm.smsPhoneNumber = "+880 (1712) 345-678"
+        vm.phoneActionMode = .sms
+        vm.phoneSMSNumber = " + () -- "
+        vm.phoneSMSMessage = "Hello"
+        XCTAssertFalse(vm.isPayloadValid)
+        XCTAssertEqual(vm.payload, "")
+
+        // Explicit `.call` action ALWAYS emits `tel:<sanitizedNumber>` even if a draft message exists
+        vm.phoneActionMode = .call
+        vm.phoneSMSNumber = "+880 1712-345678"
+        vm.phoneSMSMessage = "Leftover draft text must not trigger SMSTO in Call mode"
+        XCTAssertTrue(vm.isPayloadValid)
+        let callPayload = vm.payload
+        XCTAssertEqual(callPayload, "tel:+8801712345678")
+        XCTAssertEqual(vm.suggestedExportFileName(extension: "png"), "PocketKit-Phone.png")
+
+        let parsedCall = QRCodeService.parseRawPayload(callPayload)
+        XCTAssertEqual(parsedCall.qrType, .phoneSMS)
+        XCTAssertEqual(
+            parsedCall,
+            .phoneSMS(QRPhoneSMSPayload(action: .call, phoneNumber: "+8801712345678", message: ""))
+        )
+
+        // Switching `.call` -> `.sms` preserves the entered phone number
+        vm.phoneActionMode = .sms
+        XCTAssertEqual(vm.phoneSMSNumber, "+880 1712-345678")
+        XCTAssertEqual(vm.suggestedExportFileName(extension: "png"), "PocketKit-SMS.png")
+
+        // Explicit `.sms` with empty message emits `SMSTO:<sanitizedNumber>:`
+        vm.phoneSMSNumber = "+880 (1712) 345-678"
+        vm.phoneSMSMessage = ""
         XCTAssertTrue(vm.isPayloadValid)
         XCTAssertEqual(vm.payload, "SMSTO:+8801712345678:")
         XCTAssertEqual(
             QRCodeService.parseRawPayload(vm.payload),
-            .sms(QRSMSPayload(phoneNumber: "+8801712345678", message: ""))
+            .phoneSMS(QRPhoneSMSPayload(action: .sms, phoneNumber: "+8801712345678", message: ""))
         )
 
-        // International number + multi-line Bengali UTF-8 message containing colons (`:`)
+        // Explicit `.sms` with international number + multi-line Bengali UTF-8 message containing colons (`:`)
         let colonRichMessage = "মিটিং: সকাল ১০:৩০\nNote: Gate A:B:04 — সময়মতো আসবেন"
-        vm.smsPhoneNumber = "  +880 1712-345678  "
-        vm.smsMessage = colonRichMessage
+        vm.phoneSMSNumber = "  +880 1712-345678  "
+        vm.phoneSMSMessage = colonRichMessage
 
         XCTAssertTrue(vm.isPayloadValid)
-        let productionPayload = vm.payload
-        XCTAssertEqual(productionPayload, "SMSTO:+8801712345678:\(colonRichMessage)")
+        let smsPayload = vm.payload
+        XCTAssertEqual(smsPayload, "SMSTO:+8801712345678:\(colonRichMessage)")
 
-        let parsed = QRCodeService.parseRawPayload(productionPayload)
-        XCTAssertEqual(parsed.qrType, .sms)
+        let parsedSMS = QRCodeService.parseRawPayload(smsPayload)
+        XCTAssertEqual(parsedSMS.qrType, .phoneSMS)
         XCTAssertEqual(
-            parsed,
-            .sms(
-                QRSMSPayload(
+            parsedSMS,
+            .phoneSMS(
+                QRPhoneSMSPayload(
+                    action: .sms,
                     phoneNumber: "+8801712345678",
                     message: colonRichMessage
                 )
             )
         )
 
-        // Backward-compatible decoding of `sms:+8801712345678?body=Hello%20World` and `sms:+8801712345678`
+        // Local formatted number without leading `+` in `.call` mode + case-insensitive `TEL:`
+        vm.phoneActionMode = .call
+        vm.phoneSMSNumber = "(415) 555-0199"
+        XCTAssertEqual(vm.payload, "tel:4155550199")
+        XCTAssertEqual(
+            QRCodeService.parseRawPayload("TEL:+880 (1811) 222-333"),
+            .phoneSMS(QRPhoneSMSPayload(action: .call, phoneNumber: "+8801811222333", message: ""))
+        )
+
+        // Backward-compatible decoding of `sms:<num>?body=...` (with `%2B` & Bengali) and bare `SMS:<num>`
         let decodedSMSURIWithBody = QRCodeService.parseRawPayload("sms:+8801712345678?body=Hello%20World%20%2B%20%E0%A6%AC%E0%A6%BE%E0%A6%82%E0%A6%B2%E0%A6%BE")
         XCTAssertEqual(
             decodedSMSURIWithBody,
-            .sms(QRSMSPayload(phoneNumber: "+8801712345678", message: "Hello World + বাংলা"))
+            .phoneSMS(QRPhoneSMSPayload(action: .sms, phoneNumber: "+8801712345678", message: "Hello World + বাংলা"))
         )
 
         let decodedBareSMSURI = QRCodeService.parseRawPayload("SMS:+880-1712-345678")
         XCTAssertEqual(
             decodedBareSMSURI,
-            .sms(QRSMSPayload(phoneNumber: "+8801712345678", message: ""))
+            .phoneSMS(QRPhoneSMSPayload(action: .sms, phoneNumber: "+8801712345678", message: ""))
         )
     }
 
-    // MARK: - 17. `Phone` (`tel:`) Production Sanitization & Round-Trip (`vm.payload` → `parseRawPayload`)
-
-    @MainActor
-    func testPhoneTemplateProductionSanitizationAndRoundTrip() {
-        let (vm, tempRoot, suiteName) = makeIsolatedViewModel()
-        defer { cleanupIsolatedViewModel(tempRoot: tempRoot, suiteName: suiteName) }
-
-        vm.inputMode = .phone
-
-        vm.phoneNumber = "   --- ()   "
-        XCTAssertFalse(vm.isPayloadValid)
-        XCTAssertEqual(vm.payload, "")
-
-        vm.phoneNumber = "+880 1712-345678"
-        XCTAssertTrue(vm.isPayloadValid)
-        let productionPayload = vm.payload
-        XCTAssertEqual(productionPayload, "tel:+8801712345678")
-
-        let parsed = QRCodeService.parseRawPayload(productionPayload)
-        XCTAssertEqual(parsed.qrType, .phone)
-        XCTAssertEqual(parsed, .phone(QRPhonePayload(phoneNumber: "+8801712345678")))
-
-        // Local formatted number without leading `+` and case-insensitive `TEL:`
-        vm.phoneNumber = "(415) 555-0199"
-        XCTAssertEqual(vm.payload, "tel:4155550199")
-        XCTAssertEqual(
-            QRCodeService.parseRawPayload("TEL:+880 (1811) 222-333"),
-            .phone(QRPhonePayload(phoneNumber: "+8801811222333"))
-        )
-    }
-
-    // MARK: - 18. `Event` (`VCALENDAR` / `VEVENT` — RFC 5545) Timed UTC, All-Day Exclusive `DTEND` & Bare `VEVENT`
+    // MARK: - 17. `Event` (`VCALENDAR` / `VEVENT` — RFC 5545) Timed UTC, All-Day Exclusive `DTEND` & Bare `VEVENT`
 
     @MainActor
     func testEventTemplateTimedUTCAllDayExclusiveDTENDAutoGuardAndBareVEvent() throws {
@@ -1817,7 +1863,7 @@ final class QRCodeCoreAndParserTests: XCTestCase {
         )
     }
 
-    // MARK: - 19. `Location` (3 Map Formats, Bengali Labels, Validation & Normal URL Fallback)
+    // MARK: - 18. `Location` (3 Map Formats, Bengali Labels, Validation & Normal URL Fallback)
 
     @MainActor
     func testLocationTemplateThreeFormatsBengaliLabelsValidationAndURLFallback() {
@@ -1944,11 +1990,260 @@ final class QRCodeCoreAndParserTests: XCTestCase {
         }
     }
 
-    // MARK: - 20. History Backward Compatibility & New Templates Disk Persistence / Restoration
+    // MARK: - 19. `WhatsApp` (`https://wa.me/...`) Production Round-Trip (`vm.payload` → `parseRawPayload`)
 
     @MainActor
-    func testHistoryBackwardCompatibilityAndNewTemplatesPersistenceAndRestore() throws {
-        // 1. Legacy pre-Phase-1 History JSON without any new template keys decodes cleanly
+    func testWhatsAppTemplateProductionRoundTripRFC3986BengaliAndURLGuards() {
+        let (vm, tempRoot, suiteName) = makeIsolatedViewModel()
+        defer { cleanupIsolatedViewModel(tempRoot: tempRoot, suiteName: suiteName) }
+
+        vm.inputMode = .whatsapp
+
+        // Empty / non-digit phone must produce empty payload even when message is present
+        vm.whatsappPhoneNumber = " + () -- "
+        vm.whatsappMessage = "Hello!"
+        XCTAssertFalse(vm.isPayloadValid)
+        XCTAssertEqual(vm.payload, "")
+
+        // Phone-only with punctuation strips to digits only and omits `?text=`
+        vm.clearWhatsAppFields()
+        vm.whatsappPhoneNumber = "+1 (555) 012-3456"
+        XCTAssertTrue(vm.isPayloadValid)
+        XCTAssertEqual(vm.payload, "https://wa.me/15550123456")
+        XCTAssertFalse(vm.payload.contains("?"))
+        XCTAssertEqual(vm.suggestedExportFileName(extension: "png"), "PocketKit-WhatsApp.png")
+        XCTAssertEqual(
+            QRCodeService.parseRawPayload(vm.payload),
+            .whatsapp(QRWhatsAppPayload(phoneNumber: "+15550123456", message: ""))
+        )
+
+        // Leading `"00"` international prefix is stripped when length > 2
+        vm.whatsappPhoneNumber = "00880 (1712) 345-678"
+        vm.whatsappMessage = ""
+        XCTAssertEqual(vm.payload, "https://wa.me/8801712345678")
+        XCTAssertEqual(
+            QRCodeService.parseRawPayload(vm.payload),
+            .whatsapp(QRWhatsAppPayload(phoneNumber: "+8801712345678", message: ""))
+        )
+
+        // Full multi-line message with `& ? = # +` and Bengali UTF-8 round-trips preserving literal `+`
+        let richMessage = "হ্যালো! অর্ডার #42?\nItem A+B = 100% & ডেলিভারি আজ!"
+        vm.whatsappPhoneNumber = "+880 1712-345678"
+        vm.whatsappMessage = richMessage
+
+        XCTAssertTrue(vm.isPayloadValid)
+        let productionPayload = vm.payload
+        XCTAssertTrue(productionPayload.hasPrefix("https://wa.me/8801712345678?text="))
+        XCTAssertFalse(productionPayload.contains(" "))
+        XCTAssertFalse(productionPayload.contains("\n"))
+        XCTAssertTrue(productionPayload.contains("%20"))
+        XCTAssertTrue(productionPayload.contains("%0A"))
+        XCTAssertTrue(productionPayload.contains("%26"))
+        XCTAssertTrue(productionPayload.contains("%3F"))
+        XCTAssertTrue(productionPayload.contains("%3D"))
+        XCTAssertTrue(productionPayload.contains("%23"))
+        XCTAssertTrue(productionPayload.contains("%2B"))
+
+        let parsed = QRCodeService.parseRawPayload(productionPayload)
+        XCTAssertEqual(parsed.qrType, .whatsapp)
+        XCTAssertEqual(
+            parsed,
+            .whatsapp(QRWhatsAppPayload(phoneNumber: "+8801712345678", message: richMessage))
+        )
+
+        // Reverse-parsing `api.whatsapp.com/send?phone=...&text=...` preserves literal `+` and Bengali UTF-8
+        let apiURL = "https://api.whatsapp.com/send?phone=8801712345678&text=Hello%20%2B%20%E0%A6%AC%E0%A6%BE%E0%A6%82%E0%A6%B2%E0%A6%BE"
+        let parsedAPI = QRCodeService.parseRawPayload(apiURL)
+        XCTAssertEqual(parsedAPI.qrType, .whatsapp)
+        XCTAssertEqual(
+            parsedAPI,
+            .whatsapp(QRWhatsAppPayload(phoneNumber: "+8801712345678", message: "Hello + বাংলা"))
+        )
+
+        // Non-chat WhatsApp URLs must safely stay `.urlText`
+        for guardedURL in [
+            "https://whatsapp.com",
+            "https://www.whatsapp.com/download",
+            "https://web.whatsapp.com",
+            "https://wa.me/message/ABC123XYZ"
+        ] {
+            let result = QRCodeService.parseRawPayload(guardedURL)
+            XCTAssertEqual(result.qrType, .urlText, "Guarded WhatsApp URL must remain .urlText: \(guardedURL)")
+            XCTAssertEqual(result, .urlOrText(guardedURL))
+        }
+    }
+
+    // MARK: - 20. `Social` (9 Offline Platforms, Handle Normalization, Aliases & URL Guards)
+
+    @MainActor
+    func testSocialTemplateAllNinePlatformsNormalizationAliasesAndURLGuards() {
+        // Strictly 9 platforms — NO TikTok
+        XCTAssertEqual(
+            QRSocialPlatform.allCases,
+            [.linkedin, .github, .instagram, .x, .threads, .reddit, .youtube, .facebook, .telegram]
+        )
+        XCTAssertEqual(QRSocialPlatform.allCases.count, 9)
+        for platform in QRSocialPlatform.allCases {
+            XCTAssertFalse(platform.rawValue.localizedCaseInsensitiveContains("tiktok"))
+            XCTAssertFalse(platform.exportFilenameSlug.localizedCaseInsensitiveContains("tiktok"))
+            XCTAssertEqual(
+                platform.compatibilitySummary,
+                "iOS & Android Camera Ready • Opens \(platform.rawValue) profile"
+            )
+        }
+
+        // Dynamic placeholder hints
+        XCTAssertEqual(QRSocialPlatform.reddit.handlePlaceholder, "u/username")
+        XCTAssertEqual(QRSocialPlatform.threads.handlePlaceholder, "@handle")
+        XCTAssertEqual(QRSocialPlatform.youtube.handlePlaceholder, "@handle")
+        XCTAssertEqual(QRSocialPlatform.github.handlePlaceholder, "username")
+        XCTAssertEqual(QRSocialPlatform.linkedin.handlePlaceholder, "username")
+
+        let (vm, tempRoot, suiteName) = makeIsolatedViewModel()
+        defer { cleanupIsolatedViewModel(tempRoot: tempRoot, suiteName: suiteName) }
+
+        vm.inputMode = .social
+
+        // 1. Round-trip ALL 9 platforms through real `vm.payload` -> `parseRawPayload`
+        let expectedURLsByPlatform: [(platform: QRSocialPlatform, handle: String, expectedURL: String)] = [
+            (.linkedin, "jane-doe", "https://www.linkedin.com/in/jane-doe"),
+            (.github, "pocketkit-app", "https://github.com/pocketkit-app"),
+            (.instagram, "pocketkit.studio", "https://www.instagram.com/pocketkit.studio"),
+            (.x, "pocketkit_mac", "https://x.com/pocketkit_mac"),
+            (.threads, "pocketkit.app", "https://www.threads.com/@pocketkit.app"),
+            (.reddit, "pocketkit_dev", "https://www.reddit.com/user/pocketkit_dev"),
+            (.youtube, "PocketKitApp", "https://www.youtube.com/@PocketKitApp"),
+            (.facebook, "pocketkit.official", "https://www.facebook.com/pocketkit.official"),
+            (.telegram, "pocketkit_bot", "https://t.me/pocketkit_bot")
+        ]
+
+        for entry in expectedURLsByPlatform {
+            vm.socialPlatform = entry.platform
+            vm.socialHandle = entry.handle
+
+            XCTAssertTrue(vm.isPayloadValid)
+            let productionPayload = vm.payload
+            XCTAssertEqual(productionPayload, entry.expectedURL)
+            XCTAssertEqual(vm.encodedSocialPayload, entry.expectedURL)
+            XCTAssertEqual(
+                vm.suggestedExportFileName(extension: "png"),
+                "PocketKit-\(entry.platform.exportFilenameSlug).png"
+            )
+
+            let parsed = QRCodeService.parseRawPayload(productionPayload)
+            XCTAssertEqual(parsed.qrType, .social)
+            XCTAssertEqual(
+                parsed,
+                .social(QRSocialPayload(platform: entry.platform, handle: entry.handle)),
+                "Social round-trip failed for platform=\(entry.platform.rawValue)"
+            )
+        }
+
+        // 2. Smart Handle Normalization (leading `@`, slashes, Reddit `u/` / `user/`, pasted platform URLs)
+        let normalizationCases: [(platform: QRSocialPlatform, rawInput: String, expectedURL: String)] = [
+            (.github, "  @octocat  ", "https://github.com/octocat"),
+            (.github, "/octocat/", "https://github.com/octocat"),
+            (.github, "https://github.com/octocat", "https://github.com/octocat"),
+            (.github, "github.com/octocat/", "https://github.com/octocat"),
+            (.linkedin, "in/jane-doe", "https://www.linkedin.com/in/jane-doe"),
+            (.linkedin, "https://www.linkedin.com/in/jane-doe/", "https://www.linkedin.com/in/jane-doe"),
+            (.linkedin, "linkedin.com/in/jane-doe", "https://www.linkedin.com/in/jane-doe"),
+            (.threads, "@pocketkit", "https://www.threads.com/@pocketkit"),
+            (.threads, "https://www.threads.net/@pocketkit", "https://www.threads.com/@pocketkit"),
+            (.threads, "threads.com/@pocketkit/", "https://www.threads.com/@pocketkit"),
+            (.reddit, "u/spez", "https://www.reddit.com/user/spez"),
+            (.reddit, "U/spez", "https://www.reddit.com/user/spez"),
+            (.reddit, "user/spez", "https://www.reddit.com/user/spez"),
+            (.reddit, "https://www.reddit.com/u/spez", "https://www.reddit.com/user/spez"),
+            (.reddit, "reddit.com/user/spez/", "https://www.reddit.com/user/spez"),
+            (.youtube, "@PocketKitApp", "https://www.youtube.com/@PocketKitApp"),
+            (.youtube, "https://www.youtube.com/@PocketKitApp", "https://www.youtube.com/@PocketKitApp"),
+            (.telegram, "https://t.me/pocketkit_news", "https://t.me/pocketkit_news")
+        ]
+
+        for testCase in normalizationCases {
+            vm.socialPlatform = testCase.platform
+            vm.socialHandle = testCase.rawInput
+            XCTAssertEqual(
+                vm.payload,
+                testCase.expectedURL,
+                "Normalization failed for platform=\(testCase.platform.rawValue), input=\(testCase.rawInput)"
+            )
+            XCTAssertFalse(
+                vm.payload.contains("https://github.com/https://"),
+                "Normalized social URL must never double-prefix URLs"
+            )
+        }
+
+        // Bare root URL or whitespace must emit empty payload
+        vm.socialPlatform = .github
+        vm.socialHandle = "https://github.com/"
+        XCTAssertFalse(vm.isPayloadValid)
+        XCTAssertEqual(vm.payload, "")
+
+        vm.socialPlatform = .linkedin
+        vm.socialHandle = "   "
+        XCTAssertFalse(vm.isPayloadValid)
+        XCTAssertEqual(vm.payload, "")
+
+        // 3. Reverse-parser domain & path aliases
+        XCTAssertEqual(
+            QRCodeService.parseRawPayload("https://twitter.com/pocketkit"),
+            .social(QRSocialPayload(platform: .x, handle: "pocketkit"))
+        )
+        XCTAssertEqual(
+            QRCodeService.parseRawPayload("https://www.threads.net/@pocketkit"),
+            .social(QRSocialPayload(platform: .threads, handle: "pocketkit"))
+        )
+        XCTAssertEqual(
+            QRCodeService.parseRawPayload("https://www.threads.com/@pocketkit"),
+            .social(QRSocialPayload(platform: .threads, handle: "pocketkit"))
+        )
+        XCTAssertEqual(
+            QRCodeService.parseRawPayload("https://www.reddit.com/u/pocketkit"),
+            .social(QRSocialPayload(platform: .reddit, handle: "pocketkit"))
+        )
+        XCTAssertEqual(
+            QRCodeService.parseRawPayload("https://old.reddit.com/user/pocketkit/"),
+            .social(QRSocialPayload(platform: .reddit, handle: "pocketkit"))
+        )
+        XCTAssertEqual(
+            QRCodeService.parseRawPayload("https://telegram.me/pocketkit"),
+            .social(QRSocialPayload(platform: .telegram, handle: "pocketkit"))
+        )
+
+        // 4. Strict Deep-Link / Content / Subreddit / Unsupported Platform Guards stay `.urlText`
+        for nonProfileURL in [
+            "https://github.com/apple/swift",
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            "https://x.com/pocketkit/status/1234567890",
+            "https://www.instagram.com/p/Cxyz123/",
+            "https://www.threads.com/@pocketkit/post/Cxyz123",
+            "https://www.reddit.com/r/swift",
+            "https://www.reddit.com/user/pocketkit/comments/abc123",
+            "https://github.com",
+            "https://www.tiktok.com/@pocketkit"
+        ] {
+            let parsed = QRCodeService.parseRawPayload(nonProfileURL)
+            XCTAssertEqual(
+                parsed.qrType,
+                .urlText,
+                "Non-profile / deep-link / unsupported URL must stay .urlText: \(nonProfileURL)"
+            )
+            XCTAssertEqual(parsed, .urlOrText(nonProfileURL))
+        }
+    }
+
+    // MARK: - 21. History Backward Compatibility & All Templates Disk Persistence / Restoration
+
+    @MainActor
+    func testHistoryBackwardCompatibilityAndAllTemplatesPersistenceAndRestore() throws {
+        // 1. Legacy `QRType` JSON strings (`"phone"`, `"sms"`) decode seamlessly into `.phoneSMS`
+        let legacyModesJSON = Data(#"["phone", "sms", "Phone / SMS", "whatsapp", "social"]"#.utf8)
+        let decodedModes = try JSONDecoder().decode([QRType].self, from: legacyModesJSON)
+        XCTAssertEqual(decodedModes, [.phoneSMS, .phoneSMS, .phoneSMS, .whatsapp, .social])
+
+        // 2. Legacy pre-Phase-1 History JSON without any new template keys decodes cleanly
         let legacyJSON = Data(
             #"""
             [
@@ -1986,28 +2281,44 @@ final class QRCodeCoreAndParserTests: XCTestCase {
             .wifi(ssid: "StudioNet", encryption: "WPA/WPA2", isHidden: false)
         )
 
-        // 2. Sparse new-template History JSON (missing optional fields) decodes cleanly via `decodeIfPresent`
-        let sparseNewTemplatesJSON = Data(
+        // 3. Legacy `"sms"` and `"phone"` History JSON + sparse Phase 1 & Phase 2 History JSON decode cleanly
+        let sparseAndLegacyTemplatesJSON = Data(
             #"""
             [
               { "payload": { "kind": "email", "to": "minimal@pocketkit.app" } },
-              { "payload": { "kind": "sms", "phoneNumber": "+8801712345678" } },
+              { "payload": { "kind": "sms", "phoneNumber": "+8801712345678", "message": "Legacy SMS" } },
               { "payload": { "kind": "phone", "phoneNumber": "+8801712345678" } },
-              { "payload": { "kind": "location", "latitude": "23.8103", "longitude": "90.4125" } }
+              { "payload": { "kind": "location", "latitude": "23.8103", "longitude": "90.4125" } },
+              { "payload": { "kind": "whatsapp", "phoneNumber": "+15550123456" } },
+              { "payload": { "kind": "social", "socialPlatform": "GitHub", "socialHandle": "pocketkit-app" } }
             ]
             """#.utf8
         )
-        let decodedSparse = try legacyDecoder.decode([QRHistoryEntry].self, from: sparseNewTemplatesJSON)
-        XCTAssertEqual(decodedSparse.count, 4)
+        let decodedSparse = try legacyDecoder.decode([QRHistoryEntry].self, from: sparseAndLegacyTemplatesJSON)
+        XCTAssertEqual(decodedSparse.count, 6)
         XCTAssertEqual(decodedSparse[0].payload, .email(QREmailPayload(to: "minimal@pocketkit.app")))
-        XCTAssertEqual(decodedSparse[1].payload, .sms(QRSMSPayload(phoneNumber: "+8801712345678", message: "")))
-        XCTAssertEqual(decodedSparse[2].payload, .phone(QRPhonePayload(phoneNumber: "+8801712345678")))
+        XCTAssertEqual(
+            decodedSparse[1].payload,
+            .phoneSMS(QRPhoneSMSPayload(action: .sms, phoneNumber: "+8801712345678", message: "Legacy SMS"))
+        )
+        XCTAssertEqual(
+            decodedSparse[2].payload,
+            .phoneSMS(QRPhoneSMSPayload(action: .call, phoneNumber: "+8801712345678", message: ""))
+        )
         XCTAssertEqual(
             decodedSparse[3].payload,
             .location(QRLocationPayload(latitude: "23.8103", longitude: "90.4125", label: "", format: .googleMaps))
         )
+        XCTAssertEqual(
+            decodedSparse[4].payload,
+            .whatsapp(QRWhatsAppPayload(phoneNumber: "+15550123456", message: ""))
+        )
+        XCTAssertEqual(
+            decodedSparse[5].payload,
+            .social(QRSocialPayload(platform: .github, handle: "pocketkit-app"))
+        )
 
-        // 3. Full History record -> disk reload -> clear -> restore round-trip for all 5 new templates
+        // 4. Full History record -> disk reload -> clear -> restore round-trip for all Phase 1 & Phase 2 templates
         let (vm, tempRoot, suiteName) = makeIsolatedViewModel()
         defer { cleanupIsolatedViewModel(tempRoot: tempRoot, suiteName: suiteName) }
 
@@ -2018,8 +2329,8 @@ final class QRCodeCoreAndParserTests: XCTestCase {
             subject: "বাংলা সাবজেক্ট",
             body: "Line 1\nLine 2"
         )
-        let smsSample = QRSMSPayload(phoneNumber: "+8801712345678", message: "কোড: 42:99")
-        let phoneSample = QRPhonePayload(phoneNumber: "+8801712345678")
+        let smsSample = QRPhoneSMSPayload(action: .sms, phoneNumber: "+8801712345678", message: "কোড: 42:99")
+        let phoneSample = QRPhoneSMSPayload(action: .call, phoneNumber: "+8801712345678", message: "")
         let eventSample = QREventPayload(
             title: "PocketKit Launch",
             location: "Dhaka",
@@ -2034,17 +2345,25 @@ final class QRCodeCoreAndParserTests: XCTestCase {
             label: "ঢাকা",
             format: .appleMaps
         )
+        let whatsappSample = QRWhatsAppPayload(
+            phoneNumber: "+8801712345678",
+            message: "হ্যালো WhatsApp!"
+        )
+        let socialSample = QRSocialPayload(
+            platform: .reddit,
+            handle: "pocketkit_dev"
+        )
 
         vm.inputMode = .email
         vm.applyEmailPayload(emailSample)
         vm.recordCurrentQRInHistory(force: true)
 
-        vm.inputMode = .sms
-        vm.applySMSPayload(smsSample)
+        vm.inputMode = .phoneSMS
+        vm.applyPhoneSMSPayload(smsSample)
         vm.recordCurrentQRInHistory(force: true)
 
-        vm.inputMode = .phone
-        vm.applyPhonePayload(phoneSample)
+        vm.inputMode = .phoneSMS
+        vm.applyPhoneSMSPayload(phoneSample)
         vm.recordCurrentQRInHistory(force: true)
 
         vm.inputMode = .event
@@ -2055,50 +2374,73 @@ final class QRCodeCoreAndParserTests: XCTestCase {
         vm.applyLocationPayload(locationSample)
         vm.recordCurrentQRInHistory(force: true)
 
-        XCTAssertEqual(vm.historyEntries.count, 5)
+        vm.inputMode = .whatsapp
+        vm.applyWhatsAppPayload(whatsappSample)
+        vm.recordCurrentQRInHistory(force: true)
+
+        vm.inputMode = .social
+        vm.applySocialPayload(socialSample)
+        vm.recordCurrentQRInHistory(force: true)
+
+        XCTAssertEqual(vm.historyEntries.count, 7)
 
         // Reload fresh from disk store
         let reloadedStore = QRHistoryStore(baseDirectoryURL: vm.historyStore.baseDirectoryURL)
         let persisted = reloadedStore.loadEntries()
-        XCTAssertEqual(persisted.count, 5)
+        XCTAssertEqual(persisted.count, 7)
 
-        // Most-recent first: Location, Event, Phone, SMS, Email
-        XCTAssertEqual(persisted[0].displayTitle, "ঢাকা")
-        XCTAssertTrue(persisted[0].displaySubtitle.contains("Apple Maps"))
-        XCTAssertEqual(persisted[1].displayTitle, "PocketKit Launch")
-        XCTAssertEqual(persisted[2].displayTitle, "+8801712345678")
-        XCTAssertEqual(persisted[3].displayTitle, "+8801712345678")
-        XCTAssertTrue(persisted[3].displaySubtitle.contains("কোড: 42:99"))
-        XCTAssertEqual(persisted[4].displayTitle, "hello@pocketkit.app")
-        XCTAssertTrue(persisted[4].displaySubtitle.contains("বাংলা সাবজেক্ট"))
+        // Most-recent first: Social, WhatsApp, Location, Event, Phone (Call), Phone (SMS), Email
+        XCTAssertEqual(persisted[0].displayTitle, "u/pocketkit_dev")
+        XCTAssertTrue(persisted[0].displaySubtitle.contains("Reddit"))
+        XCTAssertEqual(persisted[1].displayTitle, "+8801712345678")
+        XCTAssertTrue(persisted[1].displaySubtitle.contains("হ্যালো WhatsApp!"))
+        XCTAssertEqual(persisted[2].displayTitle, "ঢাকা")
+        XCTAssertTrue(persisted[2].displaySubtitle.contains("Apple Maps"))
+        XCTAssertEqual(persisted[3].displayTitle, "PocketKit Launch")
+        XCTAssertEqual(persisted[4].displayTitle, "+8801712345678")
+        XCTAssertEqual(persisted[5].displayTitle, "+8801712345678")
+        XCTAssertTrue(persisted[5].displaySubtitle.contains("কোড: 42:99"))
+        XCTAssertEqual(persisted[6].displayTitle, "hello@pocketkit.app")
+        XCTAssertTrue(persisted[6].displaySubtitle.contains("বাংলা সাবজেক্ট"))
 
         // Clear all template forms and switch back to `.urlText`, then restore each entry
         vm.clearEmailFields()
-        vm.clearSMSFields()
-        vm.clearPhoneFields()
+        vm.clearPhoneSMSFields()
         vm.clearEventFields()
         vm.clearLocationFields()
+        vm.clearWhatsAppFields()
+        vm.clearSocialFields()
         vm.inputMode = .urlText
 
-        vm.restoreHistoryEntry(persisted[4])
+        vm.restoreHistoryEntry(persisted[6])
         XCTAssertEqual(vm.inputMode, .email)
         XCTAssertEqual(vm.currentEmailPayload, emailSample)
 
+        vm.restoreHistoryEntry(persisted[5])
+        XCTAssertEqual(vm.inputMode, .phoneSMS)
+        XCTAssertEqual(vm.phoneActionMode, .sms)
+        XCTAssertEqual(vm.currentPhoneSMSPayload, smsSample)
+
+        vm.restoreHistoryEntry(persisted[4])
+        XCTAssertEqual(vm.inputMode, .phoneSMS)
+        XCTAssertEqual(vm.phoneActionMode, .call)
+        XCTAssertEqual(vm.currentPhoneSMSPayload, phoneSample)
+
         vm.restoreHistoryEntry(persisted[3])
-        XCTAssertEqual(vm.inputMode, .sms)
-        XCTAssertEqual(vm.currentSMSPayload, smsSample)
-
-        vm.restoreHistoryEntry(persisted[2])
-        XCTAssertEqual(vm.inputMode, .phone)
-        XCTAssertEqual(vm.currentPhonePayload, phoneSample)
-
-        vm.restoreHistoryEntry(persisted[1])
         XCTAssertEqual(vm.inputMode, .event)
         XCTAssertEqual(vm.currentEventPayload, eventSample)
 
-        vm.restoreHistoryEntry(persisted[0])
+        vm.restoreHistoryEntry(persisted[2])
         XCTAssertEqual(vm.inputMode, .location)
         XCTAssertEqual(vm.currentLocationPayload, locationSample)
+
+        vm.restoreHistoryEntry(persisted[1])
+        XCTAssertEqual(vm.inputMode, .whatsapp)
+        XCTAssertEqual(vm.currentWhatsAppPayload, whatsappSample)
+
+        vm.restoreHistoryEntry(persisted[0])
+        XCTAssertEqual(vm.inputMode, .social)
+        XCTAssertEqual(vm.currentSocialPayload, socialSample)
     }
 }
 

@@ -226,8 +226,16 @@ struct QRCodeStudioView: View {
                     StudioInspectorCard(
                         viewModel: viewModel,
                         selectedTab: $selectedInspectorTab,
+                        isCompactHeight: true,
+                        fillsAvailableHeight: false
+                    )
+
+                    ExportResolutionCard(
+                        viewModel: viewModel,
+                        exportSize: $exportSize,
                         isCompactHeight: true
                     )
+                    .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.horizontal, 14)
                 .padding(.bottom, 16)
@@ -237,24 +245,16 @@ struct QRCodeStudioView: View {
         .overlay(feedbackOverlay)
     }
 
-    // MARK: - Left Column: Content & Export Workspace
+    // MARK: - Left Column: Full-Height Content Workspace
 
     private func leftWorkspaceContent(
         isCompactHeight: Bool,
         fillsAvailableHeight: Bool
     ) -> some View {
-        let sectionSpacing: CGFloat = isCompactHeight ? 12 : 16
-
-        return VStack(alignment: .leading, spacing: sectionSpacing) {
-            // Primary Card: Active Mode Input Form (flush top edge, flexible height in 2-column layout)
-            DynamicInputCard(
-                viewModel: viewModel,
-                fillsAvailableHeight: fillsAvailableHeight
-            )
-
-            // Secondary Card: Export Resolution Selector (bottom-pinned in 2-column layout)
-            ExportResolutionCard(viewModel: viewModel, exportSize: $exportSize)
-        }
+        DynamicInputCard(
+            viewModel: viewModel,
+            fillsAvailableHeight: fillsAvailableHeight
+        )
         .frame(
             maxWidth: .infinity,
             maxHeight: fillsAvailableHeight ? .infinity : nil,
@@ -262,7 +262,7 @@ struct QRCodeStudioView: View {
         )
     }
 
-    // MARK: - Right Column: Live Preview & Tabbed Studio Inspector
+    // MARK: - Right Column: Live Preview, Tabbed Studio Inspector & Export Resolution
 
     private func rightWorkspaceColumn(
         columnWidth: CGFloat,
@@ -271,28 +271,35 @@ struct QRCodeStudioView: View {
         verticalPadding: CGFloat,
         isCompactHeight: Bool
     ) -> some View {
-        let cardSpacing: CGFloat = isCompactHeight ? 12 : 16
+        let cardSpacing: CGFloat = isCompactHeight ? 10 : 14
 
-        return ScrollView(.vertical, showsIndicators: true) {
-            VStack(alignment: .center, spacing: cardSpacing) {
-                previewCard(
-                    columnWidth: columnWidth,
-                    availableHeight: availableHeight,
-                    isCompactHeight: isCompactHeight,
-                    fixedImageSize: nil,
-                    fillsAvailableHeight: true
-                )
+        return VStack(alignment: .center, spacing: cardSpacing) {
+            previewCard(
+                columnWidth: columnWidth,
+                availableHeight: availableHeight,
+                isCompactHeight: isCompactHeight,
+                fixedImageSize: nil,
+                fillsAvailableHeight: false
+            )
+            .fixedSize(horizontal: false, vertical: true)
 
-                StudioInspectorCard(
-                    viewModel: viewModel,
-                    selectedTab: $selectedInspectorTab,
-                    isCompactHeight: isCompactHeight
-                )
-            }
-            .frame(maxWidth: .infinity, minHeight: innerHeight, alignment: .top)
-            .padding(.vertical, verticalPadding)
+            StudioInspectorCard(
+                viewModel: viewModel,
+                selectedTab: $selectedInspectorTab,
+                isCompactHeight: isCompactHeight,
+                fillsAvailableHeight: true
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+
+            ExportResolutionCard(
+                viewModel: viewModel,
+                exportSize: $exportSize,
+                isCompactHeight: isCompactHeight
+            )
+            .fixedSize(horizontal: false, vertical: true)
         }
-        .scrollBounceBehavior(.basedOnSize)
+        .frame(width: columnWidth, height: innerHeight, alignment: .top)
+        .padding(.vertical, verticalPadding)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Color(nsColor: .controlBackgroundColor))
         .overlay(feedbackOverlay)
@@ -483,14 +490,8 @@ private struct DynamicInputCard: View {
                     fillsAvailableHeight: fillsAvailableHeight
                 )
 
-            case .sms:
-                QRSMSTemplateFormView(
-                    viewModel: viewModel,
-                    fillsAvailableHeight: fillsAvailableHeight
-                )
-
-            case .phone:
-                QRPhoneTemplateFormView(
+            case .phoneSMS:
+                QRPhoneSMSTemplateFormView(
                     viewModel: viewModel,
                     fillsAvailableHeight: fillsAvailableHeight
                 )
@@ -503,6 +504,18 @@ private struct DynamicInputCard: View {
 
             case .location:
                 QRLocationTemplateFormView(
+                    viewModel: viewModel,
+                    fillsAvailableHeight: fillsAvailableHeight
+                )
+
+            case .whatsapp:
+                QRWhatsAppTemplateFormView(
+                    viewModel: viewModel,
+                    fillsAvailableHeight: fillsAvailableHeight
+                )
+
+            case .social:
+                QRSocialTemplateFormView(
                     viewModel: viewModel,
                     fillsAvailableHeight: fillsAvailableHeight
                 )
@@ -900,6 +913,7 @@ private struct ContactDisclosureSection<Content: View>: View {
 private struct ExportResolutionCard: View {
     @Bindable var viewModel: QRCodeViewModel
     @Binding var exportSize: CGFloat
+    let isCompactHeight: Bool
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -911,15 +925,25 @@ private struct ExportResolutionCard: View {
         colorScheme == .light ? Color(nsColor: .controlBackgroundColor) : Color.white.opacity(0.05)
     }
 
+    private func formattedResolutionLabel(_ size: Int) -> String {
+        switch size {
+        case 512: return "512 px"
+        case 1024: return "1,024 px"
+        case 2048: return "2,048 px"
+        case 4096: return "4,096 px"
+        default: return "\(size) px"
+        }
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: isCompactHeight ? 9 : 12) {
             Text("Export Resolution")
                 .font(.headline)
-                .padding(.horizontal, 14)
+                .padding(.horizontal, isCompactHeight ? 12 : 14)
 
             LazyVGrid(
                 columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)],
-                spacing: 8
+                spacing: isCompactHeight ? 6 : 8
             ) {
                 ForEach([512, 1024, 2048, 4096], id: \.self) { size in
                     let isSelected = Int(Double(viewModel.outputDimension).rounded()) == size
@@ -932,10 +956,10 @@ private struct ExportResolutionCard: View {
                             viewModel.generateQRCode()
                         }
                     } label: {
-                        Text("\(size) px")
+                        Text(formattedResolutionLabel(size))
                             .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 6)
+                            .padding(.vertical, isCompactHeight ? 5 : 6)
                             .background(isSelected ? Color.accentColor.opacity(0.16) : adaptiveCardBackground)
                             .foregroundColor(isSelected ? .accentColor : .primary)
                             .cornerRadius(6)
@@ -948,13 +972,14 @@ private struct ExportResolutionCard: View {
                     .accessibilityLabel("Set export resolution to \(size) pixels")
                 }
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, isCompactHeight ? 12 : 14)
         }
-        .padding(.vertical, 14)
+        .padding(.vertical, isCompactHeight ? 10 : 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(adaptiveCardBackground)
-        .cornerRadius(10)
+        .cornerRadius(12)
         .overlay(
-            RoundedRectangle(cornerRadius: 10)
+            RoundedRectangle(cornerRadius: 12)
                 .strokeBorder(adaptiveBorderColor, lineWidth: 1)
         )
         .onChange(of: viewModel.outputDimension) { _, newDimension in

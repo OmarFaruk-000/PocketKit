@@ -25,17 +25,18 @@ enum QRCorrectionLevel: String, CaseIterable, Identifiable, Hashable, Sendable {
 
 typealias QRInputMode = QRType
 
-enum QRType: String, CaseIterable, Identifiable, Hashable, Sendable {
+enum QRType: String, CaseIterable, Identifiable, Hashable, Sendable, Codable {
     case urlText = "URL / Text"
     case wifi = "Wi-Fi Network"
     case vcard = "Contact (vCard)"
     case email = "Email"
-    case sms = "SMS"
-    case phone = "Phone"
+    case phoneSMS = "Phone / SMS"
     case event = "Event"
     case location = "Location"
+    case whatsapp = "WhatsApp"
+    case social = "Social"
 
-    var id: String { rawValue }
+    nonisolated var id: String { rawValue }
 
     var icon: String {
         switch self {
@@ -43,10 +44,11 @@ enum QRType: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .wifi: return "wifi"
         case .vcard: return "person.crop.rectangle"
         case .email: return "envelope"
-        case .sms: return "message"
-        case .phone: return "phone"
+        case .phoneSMS: return "phone.and.waveform"
         case .event: return "calendar"
         case .location: return "mappin.and.ellipse"
+        case .whatsapp: return "bubble.left.and.bubble.right"
+        case .social: return "at"
         }
     }
 
@@ -57,6 +59,46 @@ enum QRType: String, CaseIterable, Identifiable, Hashable, Sendable {
         default:
             return []
         }
+    }
+
+    nonisolated init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+        if let exact = Self(rawValue: raw) {
+            self = exact
+            return
+        }
+        let normalized = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        switch normalized {
+        case "url / text", "urltext", "urlortext":
+            self = .urlText
+        case "wi-fi", "wi-fi network", "wifi":
+            self = .wifi
+        case "contact", "contact (vcard)", "vcard":
+            self = .vcard
+        case "email":
+            self = .email
+        case "phone", "sms", "phone / sms", "phonesms":
+            self = .phoneSMS
+        case "event":
+            self = .event
+        case "location":
+            self = .location
+        case "whatsapp":
+            self = .whatsapp
+        case "social":
+            self = .social
+        default:
+            throw DecodingError.dataCorruptedError(
+                in: container,
+                debugDescription: "Unknown QRType raw value: \(raw)"
+            )
+        }
+    }
+
+    nonisolated func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
     }
 }
 
@@ -588,36 +630,56 @@ struct QREmailPayload: Codable, Sendable, Equatable {
     }
 }
 
-/// Structured SMS (`SMSTO:`) payload shared across QR encoding, reverse-parsing,
-/// and offline History snapshots.
-struct QRSMSPayload: Codable, Sendable, Equatable {
+/// Explicit action mode for the unified `Phone / SMS` QR template.
+enum QRPhoneActionMode: String, CaseIterable, Identifiable, Hashable, Sendable, Codable {
+    case call = "Call"
+    case sms = "SMS"
+
+    nonisolated var id: String { rawValue }
+    nonisolated var label: String { rawValue }
+    nonisolated var displayTitle: String { rawValue }
+
+    nonisolated var compatibilitySummary: String {
+        switch self {
+        case .call:
+            return "iOS & Android Camera Ready • Prompts to dial number"
+        case .sms:
+            return "iOS & Android Camera Ready • Pre-fills Messages app"
+        }
+    }
+
+    nonisolated static func from(rawValue: String) -> QRPhoneActionMode? {
+        let normalized = rawValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        switch normalized {
+        case "call", "phone", "tel":
+            return .call
+        case "sms", "smsto", "message":
+            return .sms
+        default:
+            return nil
+        }
+    }
+}
+
+/// Structured unified Phone (`tel:`) / SMS (`SMSTO:`) payload shared across QR encoding,
+/// reverse-parsing, and offline History snapshots.
+struct QRPhoneSMSPayload: Codable, Sendable, Equatable {
+    var action: QRPhoneActionMode
     var phoneNumber: String
     var message: String
 
     nonisolated init(
+        action: QRPhoneActionMode = .call,
         phoneNumber: String = "",
         message: String = ""
     ) {
+        self.action = action
         self.phoneNumber = phoneNumber
         self.message = message
     }
 
     nonisolated var hasFormInput: Bool {
         !phoneNumber.isEmpty || !message.isEmpty
-    }
-}
-
-/// Structured Phone (`tel:`) payload shared across QR encoding, reverse-parsing,
-/// and offline History snapshots.
-struct QRPhonePayload: Codable, Sendable, Equatable {
-    var phoneNumber: String
-
-    nonisolated init(phoneNumber: String = "") {
-        self.phoneNumber = phoneNumber
-    }
-
-    nonisolated var hasFormInput: Bool {
-        !phoneNumber.isEmpty
     }
 }
 
@@ -739,6 +801,132 @@ struct QRLocationPayload: Codable, Sendable, Equatable {
     }
 }
 
+/// Structured WhatsApp Click-to-Chat (`https://wa.me/...`) payload shared across
+/// QR encoding, reverse-parsing, and offline History snapshots.
+struct QRWhatsAppPayload: Codable, Sendable, Equatable {
+    var phoneNumber: String
+    var message: String
+
+    nonisolated init(
+        phoneNumber: String = "",
+        message: String = ""
+    ) {
+        self.phoneNumber = phoneNumber
+        self.message = message
+    }
+
+    nonisolated var hasFormInput: Bool {
+        !phoneNumber.isEmpty || !message.isEmpty
+    }
+}
+
+/// Supported offline Social Profile platforms for the unified `Social` QR template.
+enum QRSocialPlatform: String, CaseIterable, Identifiable, Hashable, Sendable, Codable {
+    case linkedin = "LinkedIn"
+    case github = "GitHub"
+    case instagram = "Instagram"
+    case x = "X (Twitter)"
+    case threads = "Threads"
+    case reddit = "Reddit"
+    case youtube = "YouTube"
+    case facebook = "Facebook"
+    case telegram = "Telegram"
+
+    nonisolated var id: String { rawValue }
+    nonisolated var label: String { rawValue }
+    nonisolated var displayTitle: String { rawValue }
+
+    nonisolated var handlePlaceholder: String {
+        switch self {
+        case .reddit:
+            return "u/username"
+        case .threads, .youtube:
+            return "@handle"
+        case .linkedin, .github, .instagram, .x, .facebook, .telegram:
+            return "username"
+        }
+    }
+
+    nonisolated var compatibilitySummary: String {
+        "iOS & Android Camera Ready • Opens \(rawValue) profile"
+    }
+
+    nonisolated var exportFilenameSlug: String {
+        switch self {
+        case .linkedin: return "LinkedIn"
+        case .github: return "GitHub"
+        case .instagram: return "Instagram"
+        case .x: return "X"
+        case .threads: return "Threads"
+        case .reddit: return "Reddit"
+        case .youtube: return "YouTube"
+        case .facebook: return "Facebook"
+        case .telegram: return "Telegram"
+        }
+    }
+
+    nonisolated func profileURL(forNormalizedHandle handle: String) -> String {
+        switch self {
+        case .linkedin:
+            return "https://www.linkedin.com/in/\(handle)"
+        case .github:
+            return "https://github.com/\(handle)"
+        case .instagram:
+            return "https://www.instagram.com/\(handle)"
+        case .x:
+            return "https://x.com/\(handle)"
+        case .threads:
+            return "https://www.threads.com/@\(handle)"
+        case .reddit:
+            return "https://www.reddit.com/user/\(handle)"
+        case .youtube:
+            return "https://www.youtube.com/@\(handle)"
+        case .facebook:
+            return "https://www.facebook.com/\(handle)"
+        case .telegram:
+            return "https://t.me/\(handle)"
+        }
+    }
+
+    nonisolated static func from(rawValue: String) -> QRSocialPlatform? {
+        if let exact = Self(rawValue: rawValue) {
+            return exact
+        }
+        let normalized = rawValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        switch normalized {
+        case "linkedin": return .linkedin
+        case "github": return .github
+        case "instagram": return .instagram
+        case "x", "twitter", "x (twitter)": return .x
+        case "threads": return .threads
+        case "reddit": return .reddit
+        case "youtube": return .youtube
+        case "facebook": return .facebook
+        case "telegram": return .telegram
+        default: return nil
+        }
+    }
+}
+
+/// Structured Social Profile QR payload shared across QR encoding,
+/// reverse-parsing, and offline History snapshots.
+struct QRSocialPayload: Codable, Sendable, Equatable {
+    var platform: QRSocialPlatform
+    var handle: String
+
+    nonisolated init(
+        platform: QRSocialPlatform = .linkedin,
+        handle: String = ""
+    ) {
+        self.platform = platform
+        self.handle = handle
+    }
+
+    nonisolated var hasFormInput: Bool {
+        !handle.isEmpty || platform != .linkedin
+    }
+}
+
 /// Reverse-parsed QR payload mapped directly onto PocketKit's active QR modes and fields.
 enum QRDecodedImportPayload: Equatable, Sendable {
     case urlOrText(String)
@@ -754,10 +942,11 @@ enum QRDecodedImportPayload: Equatable, Sendable {
     )
     case contact(QRContactPayload)
     case email(QREmailPayload)
-    case sms(QRSMSPayload)
-    case phone(QRPhonePayload)
+    case phoneSMS(QRPhoneSMSPayload)
     case event(QREventPayload)
     case location(QRLocationPayload)
+    case whatsapp(QRWhatsAppPayload)
+    case social(QRSocialPayload)
 
     nonisolated var qrType: QRType {
         switch self {
@@ -765,10 +954,11 @@ enum QRDecodedImportPayload: Equatable, Sendable {
         case .wifi: return .wifi
         case .contact: return .vcard
         case .email: return .email
-        case .sms: return .sms
-        case .phone: return .phone
+        case .phoneSMS: return .phoneSMS
         case .event: return .event
         case .location: return .location
+        case .whatsapp: return .whatsapp
+        case .social: return .social
         }
     }
 
@@ -778,10 +968,12 @@ enum QRDecodedImportPayload: Equatable, Sendable {
         case .wifi: return "Imported Wi-Fi QR"
         case .contact: return "Imported Contact QR"
         case .email: return "Imported Email QR"
-        case .sms: return "Imported SMS QR"
-        case .phone: return "Imported Phone QR"
+        case .phoneSMS(let payload):
+            return payload.action == .sms ? "Imported SMS QR" : "Imported Phone QR"
         case .event: return "Imported Event QR"
         case .location: return "Imported Location QR"
+        case .whatsapp: return "Imported WhatsApp QR"
+        case .social(let payload): return "Imported \(payload.platform.label) QR"
         }
     }
 }

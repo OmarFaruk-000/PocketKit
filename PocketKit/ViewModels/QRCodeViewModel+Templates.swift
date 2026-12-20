@@ -3,7 +3,7 @@
 //  PocketKit
 //
 //  Modular form bindings, validation, sample loaders, clear actions, and payload
-//  builders for the Email, SMS, Phone, Event, and Location QR templates.
+//  builders for the Email, Phone / SMS, Event, Location, WhatsApp, and Social QR templates.
 //
 
 import Foundation
@@ -71,64 +71,46 @@ extension QRCodeViewModel {
         emailDraft = QREmailPayload()
     }
 
-    // MARK: - SMS (`SMSTO:`)
+    // MARK: - Unified Phone / SMS (`tel:` & `SMSTO:`)
 
-    var smsPhoneNumber: String {
-        get { smsDraft.phoneNumber }
+    var phoneActionMode: QRPhoneActionMode {
+        get { phoneSMSDraft.action }
         set {
-            guard smsDraft.phoneNumber != newValue else { return }
-            smsDraft.phoneNumber = newValue
+            guard phoneSMSDraft.action != newValue else { return }
+            phoneSMSDraft.action = newValue
         }
     }
 
-    var smsMessage: String {
-        get { smsDraft.message }
+    var phoneSMSNumber: String {
+        get { phoneSMSDraft.phoneNumber }
         set {
-            guard smsDraft.message != newValue else { return }
-            smsDraft.message = newValue
+            guard phoneSMSDraft.phoneNumber != newValue else { return }
+            phoneSMSDraft.phoneNumber = newValue
         }
     }
 
-    var currentSMSPayload: QRSMSPayload {
-        smsDraft
-    }
-
-    var hasSMSFormInput: Bool {
-        !smsDraft.phoneNumber.isEmpty || !smsDraft.message.isEmpty
-    }
-
-    func applySMSPayload(_ payload: QRSMSPayload) {
-        smsDraft = payload
-    }
-
-    func clearSMSFields() {
-        smsDraft = QRSMSPayload()
-    }
-
-    // MARK: - Phone (`tel:`)
-
-    var phoneNumber: String {
-        get { phoneDraft.phoneNumber }
+    var phoneSMSMessage: String {
+        get { phoneSMSDraft.message }
         set {
-            guard phoneDraft.phoneNumber != newValue else { return }
-            phoneDraft.phoneNumber = newValue
+            guard phoneSMSDraft.message != newValue else { return }
+            phoneSMSDraft.message = newValue
         }
     }
 
-    var currentPhonePayload: QRPhonePayload {
-        phoneDraft
+    var currentPhoneSMSPayload: QRPhoneSMSPayload {
+        phoneSMSDraft
     }
 
-    var hasPhoneFormInput: Bool {
-        !phoneDraft.phoneNumber.isEmpty
+    var hasPhoneSMSFormInput: Bool {
+        phoneSMSDraft.hasFormInput
     }
 
-    func applyPhonePayload(_ payload: QRPhonePayload) {
-        phoneDraft = payload
+    func applyPhoneSMSPayload(_ payload: QRPhoneSMSPayload) {
+        phoneSMSDraft = payload
     }
 
-    func clearPhoneFields() {
-        phoneDraft = QRPhonePayload()
+    func clearPhoneSMSFields() {
+        phoneSMSDraft = QRPhoneSMSPayload(action: phoneSMSDraft.action)
     }
 
     // MARK: - Event (`VCALENDAR` / `VEVENT` — RFC 5545)
@@ -283,20 +265,94 @@ extension QRCodeViewModel {
         locationDraft = QRLocationPayload()
     }
 
+    // MARK: - WhatsApp (Click-to-Chat — `https://wa.me/...`)
+
+    var whatsappPhoneNumber: String {
+        get { whatsappDraft.phoneNumber }
+        set {
+            guard whatsappDraft.phoneNumber != newValue else { return }
+            whatsappDraft.phoneNumber = newValue
+        }
+    }
+
+    var whatsappMessage: String {
+        get { whatsappDraft.message }
+        set {
+            guard whatsappDraft.message != newValue else { return }
+            whatsappDraft.message = newValue
+        }
+    }
+
+    var currentWhatsAppPayload: QRWhatsAppPayload {
+        whatsappDraft
+    }
+
+    var hasWhatsAppFormInput: Bool {
+        whatsappDraft.hasFormInput
+    }
+
+    func applyWhatsAppPayload(_ payload: QRWhatsAppPayload) {
+        whatsappDraft = payload
+    }
+
+    func clearWhatsAppFields() {
+        whatsappDraft = QRWhatsAppPayload()
+    }
+
+    // MARK: - Social (Unified 9-Platform Profile Link Builder)
+
+    var socialPlatform: QRSocialPlatform {
+        get { socialDraft.platform }
+        set {
+            guard socialDraft.platform != newValue else { return }
+            socialDraft.platform = newValue
+        }
+    }
+
+    var socialHandle: String {
+        get { socialDraft.handle }
+        set {
+            guard socialDraft.handle != newValue else { return }
+            socialDraft.handle = newValue
+        }
+    }
+
+    var currentSocialPayload: QRSocialPayload {
+        socialDraft
+    }
+
+    var encodedSocialPayload: String {
+        QRCodeService.encodeSocialPayload(socialDraft)
+    }
+
+    var hasSocialFormInput: Bool {
+        socialDraft.hasFormInput
+    }
+
+    func applySocialPayload(_ payload: QRSocialPayload) {
+        socialDraft = payload
+    }
+
+    func clearSocialFields() {
+        socialDraft = QRSocialPayload()
+    }
+
     // MARK: - Unified Template Payload & Sample Helpers
 
     func encodedTemplatePayload(for mode: QRType) -> String {
         switch mode {
         case .email:
             return QRCodeService.encodeEmailPayload(emailDraft)
-        case .sms:
-            return QRCodeService.encodeSMSPayload(smsDraft)
-        case .phone:
-            return QRCodeService.encodePhonePayload(phoneDraft)
+        case .phoneSMS:
+            return QRCodeService.encodePhoneSMSPayload(phoneSMSDraft)
         case .event:
             return QRCodeService.encodeEventPayload(eventDraft)
         case .location:
             return QRCodeService.encodeLocationPayload(locationDraft)
+        case .whatsapp:
+            return QRCodeService.encodeWhatsAppPayload(whatsappDraft)
+        case .social:
+            return QRCodeService.encodeSocialPayload(socialDraft)
         case .urlText, .wifi, .vcard:
             return ""
         }
@@ -315,18 +371,25 @@ extension QRCodeViewModel {
                 )
             )
 
-        case .sms:
-            applySMSPayload(
-                QRSMSPayload(
-                    phoneNumber: "+1 (212) 555-0173",
-                    message: "Hi! Checking in from PocketKit QR Code Studio."
+        case .phoneSMS:
+            switch phoneActionMode {
+            case .call:
+                applyPhoneSMSPayload(
+                    QRPhoneSMSPayload(
+                        action: .call,
+                        phoneNumber: "+1 (212) 555-0142",
+                        message: ""
+                    )
                 )
-            )
-
-        case .phone:
-            applyPhonePayload(
-                QRPhonePayload(phoneNumber: "+1 (212) 555-0142")
-            )
+            case .sms:
+                applyPhoneSMSPayload(
+                    QRPhoneSMSPayload(
+                        action: .sms,
+                        phoneNumber: "+1 (212) 555-0173",
+                        message: "Hi! Checking in from PocketKit QR Code Studio."
+                    )
+                )
+            }
 
         case .event:
             let range = QREventPayload.defaultDateRange()
@@ -348,6 +411,22 @@ extension QRCodeViewModel {
                     longitude: "90.4125",
                     label: "Dhaka, Bangladesh",
                     format: locationDraft.format
+                )
+            )
+
+        case .whatsapp:
+            applyWhatsAppPayload(
+                QRWhatsAppPayload(
+                    phoneNumber: "+1 (555) 012-3456",
+                    message: "Hi! I scanned your PocketKit QR code."
+                )
+            )
+
+        case .social:
+            applySocialPayload(
+                QRSocialPayload(
+                    platform: .github,
+                    handle: "pocketkit-app"
                 )
             )
 

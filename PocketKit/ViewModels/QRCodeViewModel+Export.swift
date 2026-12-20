@@ -13,6 +13,40 @@ import CoreGraphics
 import UniformTypeIdentifiers
 
 extension QRCodeViewModel {
+    // MARK: - Mode-Aware Export Filenames
+
+    /// Clean, filename-safe slug for the active QR template (`QR`, `WiFi`, `Contact`,
+    /// `Email`, `Phone`, `SMS`, `Event`, `Location`, `WhatsApp`, or the selected Social platform).
+    var exportFilenameSlug: String {
+        switch selectedType {
+        case .urlText:
+            return "QR"
+        case .wifi:
+            return "WiFi"
+        case .vcard:
+            return "Contact"
+        case .email:
+            return "Email"
+        case .phoneSMS:
+            return phoneActionMode == .sms ? "SMS" : "Phone"
+        case .event:
+            return "Event"
+        case .location:
+            return "Location"
+        case .whatsapp:
+            return "WhatsApp"
+        case .social:
+            return socialPlatform.exportFilenameSlug
+        }
+    }
+
+    func suggestedExportFileName(extension fileExtension: String, suffix: String? = nil) -> String {
+        if let suffix, !suffix.isEmpty {
+            return "PocketKit-\(exportFilenameSlug)-\(suffix).\(fileExtension)"
+        }
+        return "PocketKit-\(exportFilenameSlug).\(fileExtension)"
+    }
+
     // MARK: - Export & Copy
 
     @MainActor
@@ -24,7 +58,7 @@ extension QRCodeViewModel {
         panel.canCreateDirectories = true
         panel.isExtensionHidden = false
         panel.title = "Save QR Code as SVG"
-        panel.nameFieldStringValue = "QRCode.svg"
+        panel.nameFieldStringValue = suggestedExportFileName(extension: "svg")
 
         let saved = await withCheckedContinuation { continuation in
             panel.begin { response in
@@ -189,18 +223,21 @@ extension QRCodeViewModel {
         case .email(let email):
             selectedType = .email
             applyEmailPayload(email)
-        case .sms(let sms):
-            selectedType = .sms
-            applySMSPayload(sms)
-        case .phone(let phone):
-            selectedType = .phone
-            applyPhonePayload(phone)
+        case .phoneSMS(let phoneSMS):
+            selectedType = .phoneSMS
+            applyPhoneSMSPayload(phoneSMS)
         case .event(let event):
             selectedType = .event
             applyEventPayload(event)
         case .location(let location):
             selectedType = .location
             applyLocationPayload(location)
+        case .whatsapp(let whatsapp):
+            selectedType = .whatsapp
+            applyWhatsAppPayload(whatsapp)
+        case .social(let social):
+            selectedType = .social
+            applySocialPayload(social)
         }
         isSuppressingGeneration = false
         generateQRCode()
@@ -223,7 +260,7 @@ extension QRCodeViewModel {
         panel.canCreateDirectories = true
         panel.isExtensionHidden = false
         panel.title = "Save QR Code"
-        panel.nameFieldStringValue = "QRCode.png"
+        panel.nameFieldStringValue = suggestedExportFileName(extension: "png")
 
         let saved = await withCheckedContinuation { continuation in
             panel.begin { response in
@@ -284,7 +321,10 @@ extension QRCodeViewModel {
         panel.canCreateDirectories = true
         panel.isExtensionHidden = false
         panel.title = "Save QR Code as Vector PDF (\(colorSpace.shortName))"
-        panel.nameFieldStringValue = colorSpace.defaultFileName
+        panel.nameFieldStringValue = suggestedExportFileName(
+            extension: "pdf",
+            suffix: colorSpace == .sRGB ? nil : colorSpace.shortName
+        )
 
         let outcome: QRPDFExportOutcome = await withCheckedContinuation { continuation in
             panel.begin { response in
@@ -309,11 +349,12 @@ extension QRCodeViewModel {
     /// Lightweight `Transferable` PNG representation backing native SwiftUI `ShareLink`
     /// and destination-safe drag out (Finder, Notes, Messages, Keynote, Figma, Freeform).
     var shareableQRPNG: ShareableQRPNG? {
+        let filename = suggestedExportFileName(extension: "png")
         if let pngData {
-            return ShareableQRPNG(pngData: pngData)
+            return ShareableQRPNG(pngData: pngData, suggestedFilename: filename)
         }
         if let qrImage, let encoded = Self.encodePNGData(from: qrImage) {
-            return ShareableQRPNG(pngData: encoded)
+            return ShareableQRPNG(pngData: encoded, suggestedFilename: filename)
         }
         return nil
     }

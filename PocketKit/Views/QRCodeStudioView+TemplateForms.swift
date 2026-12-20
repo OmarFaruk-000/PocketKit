@@ -200,48 +200,14 @@ struct QREmailTemplateFormView: View {
     }
 }
 
-// MARK: - B. SMS (`SMSTO:`)
+// MARK: - B. Unified Phone / SMS (`tel:` & `SMSTO:`)
 
-struct QRSMSTemplateFormView: View {
-    @Bindable var viewModel: QRCodeViewModel
-    let fillsAvailableHeight: Bool
-
-    var body: some View {
-        QRTemplateCardScaffold(
-            fillsAvailableHeight: fillsAvailableHeight,
-            expandsFormContent: true,
-            compatibilityText: "iOS & Android Camera Ready • Pre-fills Messages app",
-            compatibilitySymbol: "camera.viewfinder",
-            clearAccessibilityLabel: "Clear SMS fields",
-            canClear: viewModel.hasSMSFormInput,
-            onClear: { viewModel.clearSMSFields() }
-        ) {
-            VStack(alignment: .leading, spacing: 9) {
-                TextField("Phone Number (e.g. +1 (555) 012-3456)", text: $viewModel.smsPhoneNumber)
-                    .accessibilityLabel("SMS phone number")
-
-                QRTemplateMultilineField(
-                    label: "Message (Optional)",
-                    text: $viewModel.smsMessage,
-                    minHeight: 110,
-                    maxHeight: .infinity,
-                    accessibilityLabel: "SMS message"
-                )
-            }
-            .textFieldStyle(.roundedBorder)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        }
-    }
-}
-
-// MARK: - C. Phone (`tel:`)
-
-struct QRPhoneTemplateFormView: View {
+struct QRPhoneSMSTemplateFormView: View {
     @Bindable var viewModel: QRCodeViewModel
     let fillsAvailableHeight: Bool
 
     private var sanitizedPreviewNumber: String? {
-        let trimmed = viewModel.phoneNumber.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = viewModel.phoneSMSNumber.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         let sanitized = QRCodeService.sanitizePhoneNumber(trimmed)
         guard !sanitized.isEmpty, sanitized != trimmed else { return nil }
@@ -251,17 +217,35 @@ struct QRPhoneTemplateFormView: View {
     var body: some View {
         QRTemplateCardScaffold(
             fillsAvailableHeight: fillsAvailableHeight,
-            compatibilityText: "iOS & Android Camera Ready • Prompts to dial number",
+            expandsFormContent: viewModel.phoneActionMode == .sms,
+            compatibilityText: viewModel.phoneActionMode.compatibilitySummary,
             compatibilitySymbol: "camera.viewfinder",
-            clearAccessibilityLabel: "Clear phone number",
-            canClear: viewModel.hasPhoneFormInput,
-            onClear: { viewModel.clearPhoneFields() }
+            clearAccessibilityLabel: "Clear phone and SMS fields",
+            canClear: viewModel.hasPhoneSMSFormInput,
+            onClear: { viewModel.clearPhoneSMSFields() }
         ) {
-            VStack(alignment: .leading, spacing: 8) {
-                TextField("Phone Number (e.g. +1 (555) 012-3456)", text: $viewModel.phoneNumber)
+            VStack(alignment: .leading, spacing: 9) {
+                Picker("Action", selection: $viewModel.phoneActionMode) {
+                    ForEach(QRPhoneActionMode.allCases) { mode in
+                        Text(mode.label).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .accessibilityLabel("Phone or SMS action mode")
+
+                TextField("Phone Number (e.g. +1 (555) 012-3456)", text: $viewModel.phoneSMSNumber)
                     .accessibilityLabel("Phone number")
 
-                if let sanitized = sanitizedPreviewNumber {
+                if viewModel.phoneActionMode == .sms {
+                    QRTemplateMultilineField(
+                        label: "Message (Optional)",
+                        text: $viewModel.phoneSMSMessage,
+                        minHeight: 110,
+                        maxHeight: .infinity,
+                        accessibilityLabel: "SMS message"
+                    )
+                } else if let sanitized = sanitizedPreviewNumber {
                     Text("Normalized dial target: \(sanitized)")
                         .font(.system(.caption, design: .monospaced))
                         .foregroundStyle(.secondary)
@@ -270,6 +254,11 @@ struct QRPhoneTemplateFormView: View {
                 }
             }
             .textFieldStyle(.roundedBorder)
+            .frame(
+                maxWidth: .infinity,
+                maxHeight: viewModel.phoneActionMode == .sms ? .infinity : nil,
+                alignment: .top
+            )
         }
     }
 }
@@ -502,3 +491,117 @@ struct QRLocationTemplateFormView: View {
         }
     }
 }
+// MARK: - F. WhatsApp (`https://wa.me/...`)
+
+struct QRWhatsAppTemplateFormView: View {
+    @Bindable var viewModel: QRCodeViewModel
+    let fillsAvailableHeight: Bool
+
+    var body: some View {
+        QRTemplateCardScaffold(
+            fillsAvailableHeight: fillsAvailableHeight,
+            expandsFormContent: true,
+            compatibilityText: "iOS & Android Camera Ready • Opens WhatsApp chat",
+            compatibilitySymbol: "camera.viewfinder",
+            clearAccessibilityLabel: "Clear WhatsApp fields",
+            canClear: viewModel.hasWhatsAppFormInput,
+            onClear: { viewModel.clearWhatsAppFields() }
+        ) {
+            VStack(alignment: .leading, spacing: 9) {
+                TextField(
+                    "Phone Number with country code (e.g. +1 (555) 012-3456)",
+                    text: $viewModel.whatsappPhoneNumber
+                )
+                .accessibilityLabel("WhatsApp phone number")
+
+                QRTemplateMultilineField(
+                    label: "Message (Optional)",
+                    text: $viewModel.whatsappMessage,
+                    minHeight: 110,
+                    maxHeight: .infinity,
+                    accessibilityLabel: "WhatsApp message"
+                )
+            }
+            .textFieldStyle(.roundedBorder)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        }
+    }
+}
+
+// MARK: - G. Social Profile (9 Offline Platforms)
+
+struct QRSocialTemplateFormView: View {
+    @Bindable var viewModel: QRCodeViewModel
+    let fillsAvailableHeight: Bool
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var subtleSurfaceBackground: Color {
+        colorScheme == .light ? Color.black.opacity(0.035) : Color.white.opacity(0.04)
+    }
+
+    private var subtleSurfaceBorder: Color {
+        colorScheme == .light ? Color.black.opacity(0.18) : Color.white.opacity(0.10)
+    }
+
+    var body: some View {
+        QRTemplateCardScaffold(
+            fillsAvailableHeight: fillsAvailableHeight,
+            expandsFormContent: false,
+            compatibilityText: viewModel.socialPlatform.compatibilitySummary,
+            compatibilitySymbol: "camera.viewfinder",
+            clearAccessibilityLabel: "Clear social profile fields",
+            canClear: viewModel.hasSocialFormInput,
+            onClear: { viewModel.clearSocialFields() }
+        ) {
+            VStack(alignment: .leading, spacing: 10) {
+                Picker("Platform", selection: $viewModel.socialPlatform) {
+                    ForEach(QRSocialPlatform.allCases) { platform in
+                        Text(platform.label).tag(platform)
+                    }
+                }
+                .pickerStyle(.menu)
+                .accessibilityLabel("Social platform")
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Username / Handle")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+
+                    TextField(
+                        viewModel.socialPlatform.handlePlaceholder,
+                        text: $viewModel.socialHandle
+                    )
+                    .accessibilityLabel("\(viewModel.socialPlatform.label) username or handle")
+                }
+
+                if !viewModel.encodedSocialPayload.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Generated Link")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+
+                        Text(viewModel.encodedSocialPayload)
+                            .font(.system(.caption, design: .monospaced))
+                            .foregroundStyle(.primary)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(subtleSurfaceBackground)
+                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .strokeBorder(subtleSurfaceBorder, lineWidth: 1)
+                    )
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("Generated link: \(viewModel.encodedSocialPayload)")
+                }
+            }
+            .textFieldStyle(.roundedBorder)
+        }
+    }
+}
+

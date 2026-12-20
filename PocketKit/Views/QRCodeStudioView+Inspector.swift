@@ -18,6 +18,7 @@ extension QRCodeStudioView {
         @Bindable var viewModel: QRCodeViewModel
         @Binding var selectedTab: InspectorTab
         let isCompactHeight: Bool
+        var fillsAvailableHeight: Bool = false
 
         @Environment(\.colorScheme) var colorScheme
         @State var isSavePresetPopoverPresented: Bool = false
@@ -57,27 +58,41 @@ extension QRCodeStudioView {
         }
 
         var body: some View {
-            VStack(alignment: .leading, spacing: isCompactHeight ? 10 : 12) {
-                // Inspector Header + Native Liquid Glass Tab Switcher
+            let horizontalPadding: CGFloat = isCompactHeight ? 12 : 14
+            let verticalPadding: CGFloat = isCompactHeight ? 10 : 14
+
+            VStack(alignment: .leading, spacing: isCompactHeight ? 8 : 12) {
+                // Pinned Inspector Header + Native Liquid Glass Tab Switcher
                 ViewThatFits(in: .horizontal) {
                     inspectorHeaderRow(tabControlSize: .regular)
                     inspectorHeaderRow(tabControlSize: .small)
                 }
+                .padding(.horizontal, horizontalPadding)
 
                 Divider()
+                    .padding(.horizontal, horizontalPadding)
 
-                // Tab Body
-                switch selectedTab {
-                case .style:
-                    styleTabContent
-                case .center:
-                    centerTabContent
-                case .caption:
-                    captionTabContent
+                // Tab Body: smoothly scrollable inside the card when vertical space is tight
+                if fillsAvailableHeight {
+                    ScrollView(.vertical, showsIndicators: true) {
+                        inspectorTabBody
+                            .padding(.horizontal, horizontalPadding)
+                            .padding(.bottom, 2)
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                } else {
+                    inspectorTabBody
+                        .padding(.horizontal, horizontalPadding)
                 }
             }
-            .padding(isCompactHeight ? 12 : 14)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, verticalPadding)
+            .frame(
+                maxWidth: .infinity,
+                minHeight: fillsAvailableHeight ? 96 : nil,
+                maxHeight: fillsAvailableHeight ? .infinity : nil,
+                alignment: .topLeading
+            )
             .background(adaptiveCardBackground)
             .cornerRadius(12)
             .overlay(
@@ -144,6 +159,18 @@ extension QRCodeStudioView {
                 } else {
                     Text("This custom style preset will be permanently removed. This action cannot be undone.")
                 }
+            }
+        }
+
+        @ViewBuilder
+        private var inspectorTabBody: some View {
+            switch selectedTab {
+            case .style:
+                styleTabContent
+            case .center:
+                centerTabContent
+            case .caption:
+                captionTabContent
             }
         }
 

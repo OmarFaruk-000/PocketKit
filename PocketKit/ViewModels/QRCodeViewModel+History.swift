@@ -46,17 +46,27 @@ extension QRCodeViewModel {
         case .email:
             return .email(currentEmailPayload)
 
-        case .sms:
-            return .sms(currentSMSPayload)
-
-        case .phone:
-            return .phone(currentPhonePayload)
+        case .phoneSMS:
+            let current = currentPhoneSMSPayload
+            return .phoneSMS(
+                QRPhoneSMSPayload(
+                    action: current.action,
+                    phoneNumber: current.phoneNumber,
+                    message: current.action == .sms ? current.message : ""
+                )
+            )
 
         case .event:
             return .event(currentEventPayload)
 
         case .location:
             return .location(currentLocationPayload)
+
+        case .whatsapp:
+            return .whatsapp(currentWhatsAppPayload)
+
+        case .social:
+            return .social(currentSocialPayload)
         }
     }
 
@@ -203,13 +213,9 @@ extension QRCodeViewModel {
             selectedType = .email
             applyEmailPayload(email)
 
-        case .sms(let sms):
-            selectedType = .sms
-            applySMSPayload(sms)
-
-        case .phone(let phone):
-            selectedType = .phone
-            applyPhonePayload(phone)
+        case .phoneSMS(let phoneSMS):
+            selectedType = .phoneSMS
+            applyPhoneSMSPayload(phoneSMS)
 
         case .event(let event):
             selectedType = .event
@@ -218,6 +224,14 @@ extension QRCodeViewModel {
         case .location(let location):
             selectedType = .location
             applyLocationPayload(location)
+
+        case .whatsapp(let whatsapp):
+            selectedType = .whatsapp
+            applyWhatsAppPayload(whatsapp)
+
+        case .social(let social):
+            selectedType = .social
+            applySocialPayload(social)
         }
 
         captionText = entry.captionText
@@ -243,7 +257,7 @@ extension QRCodeViewModel {
             } else {
                 postFeedback("Restored Wi-Fi QR — re-enter password for privacy")
             }
-        case .urlOrText, .contact, .email, .sms, .phone, .event, .location:
+        case .urlOrText, .contact, .email, .phoneSMS, .event, .location, .whatsapp, .social:
             postFeedback("Restored QR from History")
         }
     }
