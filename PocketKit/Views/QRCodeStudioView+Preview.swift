@@ -539,6 +539,12 @@ private struct TransparencyCheckerboardView: View {
 
 // MARK: - Preview Drop Target Container & Top-Trailing Import Control
 
+private struct NewFolderSaveConflict: Identifiable {
+    let id = UUID()
+    let existingFolder: QRFolder
+    let proposedName: String
+}
+
 private struct QRPreviewDropCard<Content: View>: View {
     let viewModel: QRCodeViewModel
     let cardPadding: CGFloat
@@ -554,6 +560,7 @@ private struct QRPreviewDropCard<Content: View>: View {
     @State private var showClearHistoryAlert: Bool = false
     @State private var historyEntryPendingDeletion: QRHistoryEntry?
     @State private var showNewFolderAndSaveSheet: Bool = false
+    @State private var duplicateFolderSaveConflict: NewFolderSaveConflict?
     @Environment(\.colorScheme) private var colorScheme
 
     private var undoTooltip: String {
@@ -773,6 +780,11 @@ private struct QRPreviewDropCard<Content: View>: View {
         } message: { entry in
             Text("\"\(QRHistoryPopoverView.truncatedAlertTitle(entry.displayTitle))\" will be permanently removed from your QR history. This action cannot be undone.")
         }
+        .onChange(of: showNewFolderAndSaveSheet) { _, isPresented in
+            if !isPresented {
+                duplicateFolderSaveConflict = nil
+            }
+        }
         .sheet(isPresented: $showNewFolderAndSaveSheet) {
             QRNamePromptSheet(
                 title: "New Folder & Save",
@@ -780,11 +792,60 @@ private struct QRPreviewDropCard<Content: View>: View {
                 fieldLabel: "Folder Name",
                 placeholder: "Business Cards",
                 initialValue: "",
-                confirmLabel: "Create & Save"
+                confirmLabel: "Create & Save",
+                dismissesOnConfirm: false
             ) { folderName in
-                if let folder = viewModel.createFolder(name: folderName) {
-                    viewModel.saveCurrentQR(toFolder: folder.id)
+                let trimmed = folderName.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { return }
+                if let existing = viewModel.existingFolder(named: trimmed) {
+                    duplicateFolderSaveConflict = NewFolderSaveConflict(
+                        existingFolder: existing,
+                        proposedName: trimmed
+                    )
+                } else {
+                    if let folder = viewModel.createFolder(name: trimmed) {
+                        viewModel.saveCurrentQR(toFolder: folder.id)
+                    }
+                    showNewFolderAndSaveSheet = false
                 }
+            }
+            .alert(
+                duplicateFolderSaveConflict.map { "A folder named \"\($0.existingFolder.name)\" already exists." } ?? "",
+                isPresented: Binding(
+                    get: { duplicateFolderSaveConflict != nil },
+                    set: { isPresented in
+                        if !isPresented {
+                            duplicateFolderSaveConflict = nil
+                        }
+                    }
+                ),
+                presenting: duplicateFolderSaveConflict
+            ) { conflict in
+                Button("Save into Existing") {
+                    viewModel.saveCurrentQR(toFolder: conflict.existingFolder.id)
+                    duplicateFolderSaveConflict = nil
+                    showNewFolderAndSaveSheet = false
+                }
+                Button("Replace", role: .destructive) {
+                    for item in conflict.existingFolder.items {
+                        QRFolderGalleryView.removeCachedThumbnail(for: item)
+                    }
+                    if let replaced = viewModel.replaceFolder(
+                        id: conflict.existingFolder.id,
+                        withNewName: conflict.proposedName
+                    ) {
+                        viewModel.saveCurrentQR(toFolder: replaced.id)
+                    }
+                    duplicateFolderSaveConflict = nil
+                    showNewFolderAndSaveSheet = false
+                }
+                Button("Cancel", role: .cancel) {
+                    duplicateFolderSaveConflict = nil
+                }
+            } message: { conflict in
+                let count = conflict.existingFolder.items.count
+                let itemText = count == 1 ? "1 saved item" : "\(count) saved items"
+                Text("You can save this QR code into the existing folder, replace the existing folder (permanently deleting its \(itemText)), or cancel to choose a different name.")
             }
         }
     }

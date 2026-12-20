@@ -54,37 +54,17 @@ struct ContentView: View {
     @State private var isFoldersExpanded: Bool = true
 
     // Saved Folders modal/alert state
-    @State private var showNewFolderSheet: Bool = false
     @State private var folderPendingRename: QRFolder?
+    @State private var folderRenameConflict: SidebarFolderRenameConflict?
     @State private var folderPendingDeletion: QRFolder?
 
     private var selectedTool: ToolSection? {
         selectedDestination.toolSection
     }
 
-    private var isSidebarOpen: Bool {
-        columnVisibility != .detailOnly
-    }
-
     var body: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
             SidebarContent()
-                .toolbar {
-                    if isSidebarOpen {
-                        if #available(macOS 26.0, *) {
-                            ToolbarSpacer(.flexible, placement: .primaryAction)
-                        }
-                        ToolbarItem(placement: .primaryAction) {
-                            Button {
-                                showNewFolderSheet = true
-                            } label: {
-                                Image(systemName: "folder.badge.plus")
-                            }
-                            .help("New Folder")
-                            .accessibilityLabel("New Folder")
-                        }
-                    }
-                }
         } detail: {
             DetailContainer()
                 .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
@@ -109,19 +89,9 @@ struct ContentView: View {
                 commandTarget = nil
             }
         }
-        .sheet(isPresented: $showNewFolderSheet) {
-            QRNamePromptSheet(
-                title: "New Folder",
-                subtitle: "Organize your saved QR codes offline on this Mac.",
-                fieldLabel: "Folder Name",
-                placeholder: "Business Cards",
-                initialValue: "",
-                confirmLabel: "Create"
-            ) { folderName in
-                if let created = qrViewModel.createFolder(name: folderName) {
-                    isFoldersExpanded = true
-                    selectedDestination = .folder(created.id)
-                }
+        .onChange(of: folderPendingRename) { _, pending in
+            if pending == nil {
+                folderRenameConflict = nil
             }
         }
         .sheet(item: $folderPendingRename) { folder in
@@ -131,9 +101,56 @@ struct ContentView: View {
                 fieldLabel: "Folder Name",
                 placeholder: "Business Cards",
                 initialValue: folder.name,
-                confirmLabel: "Save"
+                confirmLabel: "Save",
+                dismissesOnConfirm: false
             ) { newName in
-                qrViewModel.renameFolder(id: folder.id, newName: newName)
+                let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { return }
+                if let conflict = qrViewModel.existingFolder(named: trimmed, excluding: folder.id) {
+                    folderRenameConflict = SidebarFolderRenameConflict(
+                        sourceFolder: folder,
+                        conflictFolder: conflict,
+                        proposedName: trimmed
+                    )
+                } else {
+                    qrViewModel.renameFolder(id: folder.id, newName: trimmed)
+                    folderPendingRename = nil
+                }
+            }
+            .alert(
+                folderRenameConflict.map { "A folder named \"\($0.conflictFolder.name)\" already exists." } ?? "",
+                isPresented: Binding(
+                    get: { folderRenameConflict != nil },
+                    set: { isPresented in
+                        if !isPresented {
+                            folderRenameConflict = nil
+                        }
+                    }
+                ),
+                presenting: folderRenameConflict
+            ) { conflict in
+                Button("Cancel", role: .cancel) {
+                    folderRenameConflict = nil
+                }
+                Button("Replace", role: .destructive) {
+                    for item in conflict.conflictFolder.items {
+                        QRFolderGalleryView.removeCachedThumbnail(for: item)
+                    }
+                    if selectedDestination == .folder(conflict.conflictFolder.id) {
+                        selectedDestination = .folder(conflict.sourceFolder.id)
+                    }
+                    qrViewModel.renameFolderReplacingDuplicate(
+                        id: conflict.sourceFolder.id,
+                        newName: conflict.proposedName,
+                        replacingFolderID: conflict.conflictFolder.id
+                    )
+                    folderRenameConflict = nil
+                    folderPendingRename = nil
+                }
+            } message: { conflict in
+                let count = conflict.conflictFolder.items.count
+                let itemText = count == 1 ? "1 saved item" : "\(count) saved items"
+                Text("Folder names must be unique. Replace the existing \"\(conflict.conflictFolder.name)\" folder (permanently deleting its \(itemText)), or cancel to choose a different name?")
             }
         }
         .alert(
@@ -252,6 +269,9 @@ struct ContentView: View {
     }
 
     private func deleteFolderAndUpdateSelection(_ folder: QRFolder) {
+        for item in folder.items {
+            QRFolderGalleryView.removeCachedThumbnail(for: item)
+        }
         if selectedDestination == .folder(folder.id) {
             selectedDestination = .tool(.qrCode)
         }
@@ -495,6 +515,13 @@ struct ContentView: View {
 }
 
 // MARK: - Saved Folder Sidebar Row
+
+private struct SidebarFolderRenameConflict: Identifiable {
+    let id = UUID()
+    let sourceFolder: QRFolder
+    let conflictFolder: QRFolder
+    let proposedName: String
+}
 
 private struct FolderSidebarRowView: View {
     let folder: QRFolder

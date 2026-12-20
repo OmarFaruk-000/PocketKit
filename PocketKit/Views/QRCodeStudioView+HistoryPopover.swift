@@ -309,6 +309,7 @@ struct QRNamePromptSheet: View {
     let fieldLabel: String
     let placeholder: String
     let confirmLabel: String
+    let dismissesOnConfirm: Bool
     let onConfirm: (String) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -322,6 +323,7 @@ struct QRNamePromptSheet: View {
         placeholder: String = "Business Cards",
         initialValue: String = "",
         confirmLabel: String = "Create",
+        dismissesOnConfirm: Bool = true,
         onConfirm: @escaping (String) -> Void
     ) {
         self.title = title
@@ -329,6 +331,7 @@ struct QRNamePromptSheet: View {
         self.fieldLabel = fieldLabel
         self.placeholder = placeholder
         self.confirmLabel = confirmLabel
+        self.dismissesOnConfirm = dismissesOnConfirm
         self.onConfirm = onConfirm
         self._text = State(initialValue: initialValue)
     }
@@ -340,7 +343,9 @@ struct QRNamePromptSheet: View {
     private func submit() {
         guard !trimmedText.isEmpty else { return }
         onConfirm(trimmedText)
-        dismiss()
+        if dismissesOnConfirm {
+            dismiss()
+        }
     }
 
     var body: some View {
@@ -398,6 +403,35 @@ struct QRNamePromptSheet: View {
 // MARK: - Saved QR Folder Gallery View
 
 struct QRFolderGalleryView: View {
+    private static let galleryCoordinateSpace = "QRFolderGalleryMarqueeSpace"
+
+    @MainActor
+    private static let thumbnailCache: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.countLimit = 128
+        return cache
+    }()
+
+    @MainActor
+    fileprivate static func thumbnailCacheKey(for item: QRSavedQRItem) -> NSString {
+        "\(item.id.uuidString)-\(item.updatedAt.timeIntervalSinceReferenceDate)" as NSString
+    }
+
+    @MainActor
+    fileprivate static func cachedThumbnail(for item: QRSavedQRItem) -> NSImage? {
+        thumbnailCache.object(forKey: thumbnailCacheKey(for: item))
+    }
+
+    @MainActor
+    fileprivate static func cacheThumbnail(_ image: NSImage, for item: QRSavedQRItem) {
+        thumbnailCache.setObject(image, forKey: thumbnailCacheKey(for: item))
+    }
+
+    @MainActor
+    static func removeCachedThumbnail(for item: QRSavedQRItem) {
+        thumbnailCache.removeObject(forKey: thumbnailCacheKey(for: item))
+    }
+
     let viewModel: QRCodeViewModel
     let folder: QRFolder
     let onOpenInStudio: (QRSavedQRItem) -> Void
@@ -405,14 +439,24 @@ struct QRFolderGalleryView: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var showRenameFolderSheet: Bool = false
+    @State private var folderRenameConflict: GalleryFolderRenameConflict?
     @State private var itemPendingRename: QRSavedQRItem?
+    @State private var itemsPendingDeletion: GalleryItemsPendingDeletion?
+    @State private var selectedItemIDs: Set<UUID> = []
+    @State private var cardFrames: [UUID: CGRect] = [:]
+    @State private var marqueeDragStart: CGPoint?
+    @State private var marqueeDragCurrent: CGPoint?
+    @State private var marqueeBaseSelection: Set<UUID> = []
+    @State private var marqueeIsAdditive: Bool = false
+    @State private var activeFolderID: UUID = UUID()
+    @State private var keyDownMonitor: Any?
     @State private var showFeedbackToast: Bool = false
     @State private var feedbackToastMessage: String = ""
     @State private var feedbackToastIsError: Bool = false
     @State private var feedbackDismissTask: Task<Void, Never>?
 
     private let gridColumns: [GridItem] = [
-        GridItem(.adaptive(minimum: 224, maximum: 280), spacing: 14, alignment: .top)
+        GridItem(.adaptive(minimum: 280, maximum: 330), spacing: 16, alignment: .top)
     ]
 
     private var adaptiveBorderColor: Color {
@@ -431,6 +475,45 @@ struct QRFolderGalleryView: View {
         folder.items.count == 1 ? "1 item" : "\(folder.items.count) items"
     }
 
+    private var activeMarqueeRect: CGRect? {
+        guard let start = marqueeDragStart, let current = marqueeDragCurrent else {
+            return nil
+        }
+        return CGRect(
+            x: min(start.x, current.x),
+            y: min(start.y, current.y),
+            width: abs(current.x - start.x),
+            height: abs(current.y - start.y)
+        )
+    }
+
+    private var backgroundClickAndMarqueeGesture: some Gesture {
+        DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.galleryCoordinateSpace))
+            .onChanged { value in
+                let distance = hypot(
+                    value.location.x - value.startLocation.x,
+                    value.location.y - value.startLocation.y
+                )
+                if marqueeDragStart == nil {
+                    guard distance >= 4 else { return }
+                    marqueeDragStart = value.startLocation
+                    marqueeIsAdditive = NSEvent.modifierFlags.contains(.command)
+                    marqueeBaseSelection = marqueeIsAdditive ? selectedItemIDs : []
+                }
+                marqueeDragCurrent = value.location
+                updateSelectionForActiveMarquee()
+            }
+            .onEnded { _ in
+                if marqueeDragStart == nil {
+                    if !NSEvent.modifierFlags.contains(.command) {
+                        selectedItemIDs.removeAll()
+                    }
+                } else {
+                    clearMarqueeState()
+                }
+            }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             galleryHeader
@@ -439,53 +522,120 @@ struct QRFolderGalleryView: View {
             if folder.items.isEmpty {
                 emptyStateView
             } else {
-                ScrollView(.vertical, showsIndicators: true) {
-                    LazyVGrid(columns: gridColumns, spacing: 14) {
-                        ForEach(folder.items) { item in
-                            QRFolderItemCard(
-                                viewModel: viewModel,
-                                item: item,
-                                otherFolders: otherFolders,
-                                onOpen: {
-                                    onOpenInStudio(item)
-                                },
-                                onCopyPNG: {
-                                    let copied = viewModel.copySavedQRPNG(item)
-                                    presentToast(
-                                        copied ? "Copied \"\(item.title)\" PNG" : "Failed to copy PNG",
-                                        isError: !copied
+                GeometryReader { scrollGeometry in
+                    ScrollView(.vertical, showsIndicators: true) {
+                        ZStack(alignment: .topLeading) {
+                            Color.clear
+                                .contentShape(Rectangle())
+                                .gesture(backgroundClickAndMarqueeGesture)
+
+                            LazyVGrid(columns: gridColumns, spacing: 16) {
+                                ForEach(folder.items) { item in
+                                    QRFolderItemCard(
+                                        viewModel: viewModel,
+                                        item: item,
+                                        otherFolders: otherFolders,
+                                        isSelected: selectedItemIDs.contains(item.id),
+                                        selectedCount: selectedItemIDs.count,
+                                        onSelect: { isCommandHeld in
+                                            handleCardSelection(itemID: item.id, isCommandHeld: isCommandHeld)
+                                        },
+                                        onOpen: {
+                                            onOpenInStudio(item)
+                                        },
+                                        onCopyPNG: {
+                                            let copied = viewModel.copySavedQRPNG(item)
+                                            presentToast(
+                                                copied ? "Copied \"\(item.title)\" PNG" : "Failed to copy PNG",
+                                                isError: !copied
+                                            )
+                                        },
+                                        onRename: {
+                                            itemPendingRename = item
+                                        },
+                                        onMove: { destinationFolderID in
+                                            selectedItemIDs.remove(item.id)
+                                            viewModel.moveSavedQR(
+                                                itemID: item.id,
+                                                from: folder.id,
+                                                to: destinationFolderID
+                                            )
+                                        },
+                                        onDeleteSingle: {
+                                            requestDelete(itemIDs: [item.id], in: folder)
+                                        },
+                                        onDeleteSelected: {
+                                            requestDelete(itemIDs: selectedItemIDs, in: folder)
+                                        }
                                     )
-                                },
-                                onRename: {
-                                    itemPendingRename = item
-                                },
-                                onMove: { destinationFolderID in
-                                    viewModel.moveSavedQR(
-                                        itemID: item.id,
-                                        from: folder.id,
-                                        to: destinationFolderID
+                                    .background(
+                                        GeometryReader { proxy in
+                                            Color.clear.preference(
+                                                key: QRFolderCardFramesPreferenceKey.self,
+                                                value: [item.id: proxy.frame(in: .named(Self.galleryCoordinateSpace))]
+                                            )
+                                        }
                                     )
-                                },
-                                onDelete: {
-                                    viewModel.deleteSavedQR(itemID: item.id, inFolder: folder.id)
                                 }
-                            )
+                            }
+                            .padding(20)
+
+                            if let rect = activeMarqueeRect, rect.width > 1 || rect.height > 1 {
+                                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                    .fill(Color.accentColor.opacity(colorScheme == .light ? 0.14 : 0.22))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                            .strokeBorder(Color.accentColor.opacity(0.75), lineWidth: 1)
+                                    )
+                                    .frame(width: rect.width, height: rect.height)
+                                    .offset(x: rect.minX, y: rect.minY)
+                                    .allowsHitTesting(false)
+                            }
+                        }
+                        .frame(
+                            minWidth: scrollGeometry.size.width,
+                            minHeight: scrollGeometry.size.height,
+                            alignment: .topLeading
+                        )
+                        .coordinateSpace(name: Self.galleryCoordinateSpace)
+                        .onPreferenceChange(QRFolderCardFramesPreferenceKey.self) { frames in
+                            cardFrames = frames
                         }
                     }
-                    .padding(20)
+                    .scrollBounceBehavior(.basedOnSize)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 }
-                .scrollBounceBehavior(.basedOnSize)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
         }
         .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
         .background(Color(nsColor: .controlBackgroundColor))
         .overlay(toastOverlay)
+        .onAppear {
+            activeFolderID = folder.id
+            installKeyboardMonitor()
+        }
+        .onChange(of: folder.id) { _, newID in
+            activeFolderID = newID
+            selectedItemIDs.removeAll()
+            cardFrames = [:]
+            clearMarqueeState()
+        }
+        .onChange(of: folder.items.map(\.id)) { _, validIDs in
+            let validSet = Set(validIDs)
+            selectedItemIDs = selectedItemIDs.intersection(validSet)
+            cardFrames = cardFrames.filter { validSet.contains($0.key) }
+        }
+        .onChange(of: showRenameFolderSheet) { _, isPresented in
+            if !isPresented {
+                folderRenameConflict = nil
+            }
+        }
         .onChange(of: viewModel.latestFeedback) { _, banner in
             guard let banner else { return }
             presentToast(banner.message, isError: banner.isError)
         }
         .onDisappear {
+            removeKeyboardMonitor()
             feedbackDismissTask?.cancel()
             feedbackDismissTask = nil
         }
@@ -496,9 +646,53 @@ struct QRFolderGalleryView: View {
                 fieldLabel: "Folder Name",
                 placeholder: "Business Cards",
                 initialValue: folder.name,
-                confirmLabel: "Save"
+                confirmLabel: "Save",
+                dismissesOnConfirm: false
             ) { newName in
-                viewModel.renameFolder(id: folder.id, newName: newName)
+                let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { return }
+                if let conflict = viewModel.existingFolder(named: trimmed, excluding: folder.id) {
+                    folderRenameConflict = GalleryFolderRenameConflict(
+                        sourceFolder: folder,
+                        conflictFolder: conflict,
+                        proposedName: trimmed
+                    )
+                } else {
+                    viewModel.renameFolder(id: folder.id, newName: trimmed)
+                    showRenameFolderSheet = false
+                }
+            }
+            .alert(
+                folderRenameConflict.map { "A folder named \"\($0.conflictFolder.name)\" already exists." } ?? "",
+                isPresented: Binding(
+                    get: { folderRenameConflict != nil },
+                    set: { isPresented in
+                        if !isPresented {
+                            folderRenameConflict = nil
+                        }
+                    }
+                ),
+                presenting: folderRenameConflict
+            ) { conflict in
+                Button("Cancel", role: .cancel) {
+                    folderRenameConflict = nil
+                }
+                Button("Replace", role: .destructive) {
+                    for item in conflict.conflictFolder.items {
+                        Self.removeCachedThumbnail(for: item)
+                    }
+                    viewModel.renameFolderReplacingDuplicate(
+                        id: conflict.sourceFolder.id,
+                        newName: conflict.proposedName,
+                        replacingFolderID: conflict.conflictFolder.id
+                    )
+                    folderRenameConflict = nil
+                    showRenameFolderSheet = false
+                }
+            } message: { conflict in
+                let count = conflict.conflictFolder.items.count
+                let itemText = count == 1 ? "1 saved item" : "\(count) saved items"
+                Text("Folder names must be unique. Replace the existing \"\(conflict.conflictFolder.name)\" folder (permanently deleting its \(itemText)), or cancel to choose a different name?")
             }
         }
         .sheet(item: $itemPendingRename) { item in
@@ -513,6 +707,150 @@ struct QRFolderGalleryView: View {
                 viewModel.renameSavedQR(itemID: item.id, inFolder: folder.id, newTitle: newTitle)
             }
         }
+        .alert(
+            itemsPendingDeletion?.alertTitle ?? "",
+            isPresented: Binding(
+                get: { itemsPendingDeletion != nil },
+                set: { isPresented in
+                    if !isPresented {
+                        itemsPendingDeletion = nil
+                    }
+                }
+            ),
+            presenting: itemsPendingDeletion
+        ) { request in
+            Button("Cancel", role: .cancel) {
+                itemsPendingDeletion = nil
+            }
+            Button("Delete", role: .destructive) {
+                for item in request.items {
+                    Self.removeCachedThumbnail(for: item)
+                }
+                selectedItemIDs.subtract(request.itemIDs)
+                if request.items.count == 1, let single = request.items.first {
+                    viewModel.deleteSavedQR(itemID: single.id, inFolder: request.folderID)
+                } else {
+                    viewModel.deleteSavedQRs(itemIDs: request.itemIDs, inFolder: request.folderID)
+                }
+                itemsPendingDeletion = nil
+            }
+        } message: { request in
+            Text(request.alertMessage)
+        }
+    }
+
+    private func handleCardSelection(itemID: UUID, isCommandHeld: Bool) {
+        if isCommandHeld {
+            if selectedItemIDs.contains(itemID) {
+                selectedItemIDs.remove(itemID)
+            } else {
+                selectedItemIDs.insert(itemID)
+            }
+        } else {
+            selectedItemIDs = [itemID]
+        }
+    }
+
+    private func updateSelectionForActiveMarquee() {
+        guard let rect = activeMarqueeRect else { return }
+        let intersectingIDs = Set(
+            cardFrames.compactMap { itemID, frame in
+                frame.intersects(rect) ? itemID : nil
+            }
+        )
+        if marqueeIsAdditive {
+            selectedItemIDs = marqueeBaseSelection.union(intersectingIDs)
+        } else {
+            selectedItemIDs = intersectingIDs
+        }
+    }
+
+    private func clearMarqueeState() {
+        marqueeDragStart = nil
+        marqueeDragCurrent = nil
+        marqueeBaseSelection = []
+        marqueeIsAdditive = false
+    }
+
+    private func requestDelete(itemIDs: Set<UUID>, in targetFolder: QRFolder) {
+        let matchingItems = targetFolder.items.filter { itemIDs.contains($0.id) }
+        guard !matchingItems.isEmpty else { return }
+        itemsPendingDeletion = GalleryItemsPendingDeletion(
+            folderID: targetFolder.id,
+            folderName: targetFolder.name,
+            items: matchingItems,
+            totalFolderItemCount: targetFolder.items.count
+        )
+    }
+
+    private func installKeyboardMonitor() {
+        removeKeyboardMonitor()
+        keyDownMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            let keyCode = event.keyCode
+            let characters = event.charactersIgnoringModifiers?.lowercased() ?? ""
+            let modifierRawValue = event.modifierFlags.intersection(.deviceIndependentFlagsMask).rawValue
+            let handled = MainActor.assumeIsolated {
+                handleKeyDown(
+                    keyCode: keyCode,
+                    characters: characters,
+                    modifierRawValue: modifierRawValue
+                )
+            }
+            return handled ? nil : event
+        }
+    }
+
+    private func removeKeyboardMonitor() {
+        if let monitor = keyDownMonitor {
+            NSEvent.removeMonitor(monitor)
+            keyDownMonitor = nil
+        }
+    }
+
+    private func handleKeyDown(
+        keyCode: UInt16,
+        characters: String,
+        modifierRawValue: UInt
+    ) -> Bool {
+        guard !showRenameFolderSheet,
+              itemPendingRename == nil,
+              folderRenameConflict == nil,
+              itemsPendingDeletion == nil,
+              NSApp.keyWindow?.attachedSheet == nil,
+              !(NSApp.keyWindow?.firstResponder is NSTextView) else {
+            return false
+        }
+
+        guard let currentFolder = viewModel.folders.first(where: { $0.id == activeFolderID }) else {
+            return false
+        }
+
+        let modifiers = NSEvent.ModifierFlags(rawValue: modifierRawValue)
+        let relevantModifiers = modifiers.intersection([.command, .option, .control, .shift])
+
+        // ⌘ + A: Select All items in folder
+        if relevantModifiers == .command, characters == "a" {
+            guard !currentFolder.items.isEmpty else { return false }
+            selectedItemIDs = Set(currentFolder.items.map(\.id))
+            return true
+        }
+
+        // Esc: Clear selection
+        if keyCode == 53, relevantModifiers.isEmpty {
+            guard !selectedItemIDs.isEmpty else { return false }
+            selectedItemIDs.removeAll()
+            return true
+        }
+
+        // Delete / Backspace (51) or Forward Delete (117): Trigger delete confirmation alert
+        if (keyCode == 51 || keyCode == 117),
+           (relevantModifiers.isEmpty || relevantModifiers == .command) {
+            guard !selectedItemIDs.isEmpty else { return false }
+            requestDelete(itemIDs: selectedItemIDs, in: currentFolder)
+            return true
+        }
+
+        return false
     }
 
     private var galleryHeader: some View {
@@ -544,29 +882,77 @@ struct QRFolderGalleryView: View {
 
             Spacer(minLength: 12)
 
-            HStack(spacing: 8) {
-                Button {
-                    showRenameFolderSheet = true
-                } label: {
-                    Label("Rename", systemImage: "pencil")
-                        .font(PocketTypography.controlMedium)
-                        .labelStyle(.titleAndIcon)
-                }
-                .controlSize(.regular)
-                .fixedSize(horizontal: true, vertical: false)
-                .accessibilityLabel("Rename folder \(folder.name)")
+            if !selectedItemIDs.isEmpty {
+                HStack(spacing: 8) {
+                    Text("\(selectedItemIDs.count) Selected")
+                        .font(PocketTypography.monoMeta.weight(.medium))
+                        .foregroundStyle(Color.accentColor)
+                        .lineLimit(1)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(Color.accentColor.opacity(colorScheme == .light ? 0.12 : 0.20))
+                        .clipShape(Capsule())
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(Color.accentColor.opacity(0.35), lineWidth: 0.75)
+                        )
 
-                Button {
-                    onCreateNewQR()
-                } label: {
-                    Label("New QR", systemImage: "qrcode")
+                    if selectedItemIDs.count < folder.items.count {
+                        Button("Select All") {
+                            selectedItemIDs = Set(folder.items.map(\.id))
+                        }
                         .font(PocketTypography.controlMedium)
-                        .labelStyle(.titleAndIcon)
+                        .controlSize(.regular)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .accessibilityLabel("Select all \(folder.items.count) items in \(folder.name)")
+                    }
+
+                    Button("Deselect") {
+                        selectedItemIDs.removeAll()
+                    }
+                    .font(PocketTypography.controlMedium)
+                    .controlSize(.regular)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .accessibilityLabel("Clear selection")
+
+                    Button(role: .destructive) {
+                        requestDelete(itemIDs: selectedItemIDs, in: folder)
+                    } label: {
+                        Label("Delete Selected", systemImage: "trash")
+                            .font(PocketTypography.controlMedium)
+                            .labelStyle(.titleAndIcon)
+                            .foregroundStyle(Color.red)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.regular)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .accessibilityLabel("Delete \(selectedItemIDs.count) selected QR codes")
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.regular)
-                .fixedSize(horizontal: true, vertical: false)
-                .accessibilityLabel("Create a new QR code in Studio")
+            } else {
+                HStack(spacing: 8) {
+                    Button {
+                        showRenameFolderSheet = true
+                    } label: {
+                        Label("Rename", systemImage: "pencil")
+                            .font(PocketTypography.controlMedium)
+                            .labelStyle(.titleAndIcon)
+                    }
+                    .controlSize(.regular)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .accessibilityLabel("Rename folder \(folder.name)")
+
+                    Button {
+                        onCreateNewQR()
+                    } label: {
+                        Label("New QR", systemImage: "qrcode")
+                            .font(PocketTypography.controlMedium)
+                            .labelStyle(.titleAndIcon)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.regular)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .accessibilityLabel("Create a new QR code in Studio")
+                }
             }
         }
         .padding(.horizontal, 20)
@@ -669,15 +1055,68 @@ struct QRFolderGalleryView: View {
     }
 }
 
+private struct QRFolderCardFramesPreferenceKey: PreferenceKey {
+    static let defaultValue: [UUID: CGRect] = [:]
+
+    static func reduce(value: inout [UUID: CGRect], nextValue: () -> [UUID: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+    }
+}
+
+private struct GalleryFolderRenameConflict: Identifiable {
+    let id = UUID()
+    let sourceFolder: QRFolder
+    let conflictFolder: QRFolder
+    let proposedName: String
+}
+
+private struct GalleryItemsPendingDeletion: Identifiable {
+    let id = UUID()
+    let folderID: UUID
+    let folderName: String
+    let items: [QRSavedQRItem]
+    let totalFolderItemCount: Int
+
+    var itemIDs: Set<UUID> {
+        Set(items.map(\.id))
+    }
+
+    var alertTitle: String {
+        let count = items.count
+        if count == 1, let single = items.first {
+            return "Delete \"\(QRHistoryPopoverView.truncatedAlertTitle(single.title))\"?"
+        }
+        if count > 1 && count == totalFolderItemCount {
+            return "Delete All \(count) QR Codes?"
+        }
+        return "Delete \(count) Selected QR Codes?"
+    }
+
+    var alertMessage: String {
+        let count = items.count
+        if count == 1 {
+            return "This saved QR code will be permanently removed from \"\(folderName)\"."
+        }
+        if count > 1 && count == totalFolderItemCount {
+            return "All \(count) saved QR codes will be permanently removed from \"\(folderName)\"."
+        }
+        return "These \(count) saved QR codes will be permanently removed from \"\(folderName)\"."
+    }
+}
+
 private struct QRFolderItemCard: View {
     let viewModel: QRCodeViewModel
     let item: QRSavedQRItem
     let otherFolders: [QRFolder]
+    let isSelected: Bool
+    let selectedCount: Int
+    let onSelect: (Bool) -> Void
     let onOpen: () -> Void
     let onCopyPNG: () -> Void
     let onRename: () -> Void
     let onMove: (UUID) -> Void
-    let onDelete: () -> Void
+    let onDeleteSingle: () -> Void
+    let onDeleteSelected: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var thumbnailImage: NSImage?
@@ -686,10 +1125,18 @@ private struct QRFolderItemCard: View {
     @State private var copyResetTask: Task<Void, Never>?
 
     private var cardBackground: Color {
-        colorScheme == .light ? Color(nsColor: .controlBackgroundColor) : Color.white.opacity(0.05)
+        if isSelected {
+            return colorScheme == .light
+                ? Color.accentColor.opacity(0.08)
+                : Color.accentColor.opacity(0.16)
+        }
+        return colorScheme == .light ? Color(nsColor: .controlBackgroundColor) : Color.white.opacity(0.05)
     }
 
     private var cardBorder: Color {
+        if isSelected {
+            return Color.accentColor
+        }
         if isHovered {
             return colorScheme == .light ? Color.black.opacity(0.32) : Color.white.opacity(0.30)
         }
@@ -717,7 +1164,11 @@ private struct QRFolderItemCard: View {
     }
 
     private var thumbnailCacheKey: String {
-        "\(item.id.uuidString)-\(item.updatedAt.timeIntervalSinceReferenceDate)"
+        QRFolderGalleryView.thumbnailCacheKey(for: item) as String
+    }
+
+    private var displayedThumbnailImage: NSImage? {
+        thumbnailImage ?? QRFolderGalleryView.cachedThumbnail(for: item)
     }
 
     var body: some View {
@@ -727,7 +1178,7 @@ private struct QRFolderItemCard: View {
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
                     .fill(previewWellBackground)
 
-                if let thumbnailImage {
+                if let thumbnailImage = displayedThumbnailImage {
                     let isTransparent = item.entry.designSnapshot.isTransparentBackground
                     ZStack {
                         if isTransparent {
@@ -752,11 +1203,26 @@ private struct QRFolderItemCard: View {
                         .foregroundStyle(.secondary.opacity(0.6))
                 }
             }
+            .overlay(alignment: .topTrailing) {
+                if isSelected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 18, weight: .semibold))
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(.white, Color.accentColor)
+                        .shadow(color: Color.black.opacity(0.18), radius: 2, x: 0, y: 1)
+                        .padding(8)
+                        .allowsHitTesting(false)
+                }
+            }
             .frame(maxWidth: .infinity)
             .frame(height: 172)
             .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
             .onTapGesture(count: 2) {
-                onOpen()
+                if NSEvent.modifierFlags.contains(.command) {
+                    onSelect(true)
+                } else {
+                    onOpen()
+                }
             }
 
             // Title & Subtitle
@@ -770,8 +1236,10 @@ private struct QRFolderItemCard: View {
                 Text(item.entry.displaySubtitle)
                     .font(PocketTypography.helper)
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                    .lineLimit(2, reservesSpace: true)
+                    .multilineTextAlignment(.leading)
                     .truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
             }
 
             // Template Badge & Formatted Date
@@ -799,10 +1267,13 @@ private struct QRFolderItemCard: View {
             }
 
             // Primary Open in Studio + Quick Copy PNG Buttons
-            HStack(spacing: 7) {
+            HStack(spacing: 8) {
                 Button(action: onOpen) {
                     Text("Open in Studio")
                         .font(PocketTypography.fieldLabel)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, 4)
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
@@ -819,6 +1290,9 @@ private struct QRFolderItemCard: View {
                     )
                     .font(PocketTypography.fieldLabel)
                     .labelStyle(.titleAndIcon)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, 2)
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
@@ -832,13 +1306,25 @@ private struct QRFolderItemCard: View {
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(cardBorder, lineWidth: 1)
+                .strokeBorder(cardBorder, lineWidth: isSelected ? 2 : 1)
         )
+        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .onTapGesture {
+            onSelect(NSEvent.modifierFlags.contains(.command))
+        }
         .onHover { hovering in
             isHovered = hovering
         }
         .task(id: thumbnailCacheKey) {
-            thumbnailImage = viewModel.savedQRThumbnailImage(for: item)
+            if let cached = QRFolderGalleryView.cachedThumbnail(for: item) {
+                thumbnailImage = cached
+                return
+            }
+            let rendered = viewModel.savedQRThumbnailImage(for: item)
+            if let rendered {
+                QRFolderGalleryView.cacheThumbnail(rendered, for: item)
+            }
+            thumbnailImage = rendered
         }
         .onDisappear {
             copyResetTask?.cancel()
@@ -882,12 +1368,21 @@ private struct QRFolderItemCard: View {
 
             Divider()
 
-            Button(role: .destructive) {
-                onDelete()
-            } label: {
-                Label("Delete", systemImage: "trash")
+            if isSelected && selectedCount > 1 {
+                Button(role: .destructive) {
+                    onDeleteSelected()
+                } label: {
+                    Label("Delete \(selectedCount) Selected", systemImage: "trash")
+                }
+            } else {
+                Button(role: .destructive) {
+                    onDeleteSingle()
+                } label: {
+                    Label("Delete", systemImage: "trash")
+                }
             }
         }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private func triggerCopyIndicator() {

@@ -383,11 +383,13 @@ struct QRFolder: Codable, Identifiable, Hashable, Sendable {
 }
 
 /// Offline atomic JSON persistence store for saved QR folders
-/// (`Application Support/PocketKit/qr-folders.json`) and lightweight cached gallery
-/// PNG previews (`QRFolderThumbnails/<itemID>.png`).
+/// (`Application Support/PocketKit/qr-folders.json`).
+///
+/// Saved folder thumbnails are rendered strictly in memory from redacted
+/// `QRSavedQRItem.entry` snapshots; no QR PNG thumbnail files are ever written to disk.
 struct QRFolderStore: Sendable {
     nonisolated static let foldersFilename = "qr-folders.json"
-    nonisolated static let thumbnailsDirectoryName = "QRFolderThumbnails"
+    nonisolated static let legacyThumbnailsDirectoryName = "QRFolderThumbnails"
 
     nonisolated static var defaultFileURL: URL {
         let appSupport = FileManager.default.urls(
@@ -401,18 +403,18 @@ struct QRFolderStore: Sendable {
     }
 
     let fileURL: URL
-    let thumbnailsDirectoryURL: URL
 
     nonisolated init(fileURL: URL = QRFolderStore.defaultFileURL) {
         self.fileURL = fileURL
-        self.thumbnailsDirectoryURL = fileURL
-            .deletingLastPathComponent()
-            .appendingPathComponent(Self.thumbnailsDirectoryName, isDirectory: true)
+        cleanupLegacyThumbnailsIfNeeded()
     }
 
     /// Loads saved folders from disk, returning an empty array gracefully if the file
-    /// does not exist or contains corrupt data.
+    /// does not exist or contains corrupt data. Also silently removes any legacy
+    /// `QRFolderThumbnails` directory if present.
     nonisolated func loadFolders() -> [QRFolder] {
+        cleanupLegacyThumbnailsIfNeeded()
+
         guard FileManager.default.fileExists(atPath: fileURL.path),
               let data = try? Data(contentsOf: fileURL),
               !data.isEmpty else {
@@ -437,70 +439,18 @@ struct QRFolderStore: Sendable {
         try data.write(to: fileURL, options: .atomic)
     }
 
-    // MARK: - Cached Gallery PNG Previews
-
-    /// Writes a rendered QR PNG preview atomically to `QRFolderThumbnails/<itemID>.png`.
-    nonisolated func saveThumbnailPNG(_ pngData: Data, for itemID: UUID) {
-        do {
-            try FileManager.default.createDirectory(
-                at: thumbnailsDirectoryURL,
-                withIntermediateDirectories: true
-            )
-            let url = thumbnailFileURL(for: itemID)
-            try pngData.write(to: url, options: .atomic)
-        } catch {
-            // Non-fatal: gallery falls back to live CoreImage preview if cache write fails.
-        }
-    }
-
-    /// Reads the cached PNG bytes for a saved QR item, if present.
-    nonisolated func loadThumbnailPNG(for itemID: UUID) -> Data? {
-        let url = thumbnailFileURL(for: itemID)
-        guard FileManager.default.fileExists(atPath: url.path) else {
-            return nil
-        }
-        return try? Data(contentsOf: url)
-    }
-
-    /// Loads the cached `NSImage` preview for a saved QR item, if present.
-    nonisolated func loadThumbnailImage(for itemID: UUID) -> NSImage? {
-        guard let data = loadThumbnailPNG(for: itemID) else {
-            return nil
-        }
-        return NSImage(data: data)
-    }
-
-    /// Removes the cached PNG thumbnail for a deleted saved QR item.
-    nonisolated func deleteThumbnail(for itemID: UUID) {
-        let url = thumbnailFileURL(for: itemID)
-        guard FileManager.default.fileExists(atPath: url.path) else {
-            return
-        }
-        try? FileManager.default.removeItem(at: url)
-    }
-
-    /// Prunes any orphaned thumbnail PNGs that no longer belong to any saved item.
-    nonisolated func pruneUnusedThumbnails(keeping activeItemIDs: Set<UUID>) {
+    /// Safely and silently removes any legacy `QRFolderThumbnails` directory inside
+    /// the store's base directory so previously cached QR PNG thumbnails are wiped cleanly.
+    nonisolated func cleanupLegacyThumbnailsIfNeeded() {
+        let legacyDirectoryURL = fileURL
+            .deletingLastPathComponent()
+            .appendingPathComponent(Self.legacyThumbnailsDirectoryName, isDirectory: true)
         let fm = FileManager.default
-        guard fm.fileExists(atPath: thumbnailsDirectoryURL.path),
-              let contents = try? fm.contentsOfDirectory(
-                at: thumbnailsDirectoryURL,
-                includingPropertiesForKeys: nil,
-                options: [.skipsHiddenFiles]
-              ) else {
+        var isDirectory: ObjCBool = false
+        guard fm.fileExists(atPath: legacyDirectoryURL.path, isDirectory: &isDirectory),
+              isDirectory.boolValue else {
             return
         }
-
-        let activeNames = Set(activeItemIDs.map(\.uuidString))
-        for fileURL in contents where fileURL.pathExtension.caseInsensitiveCompare("png") == .orderedSame {
-            let stem = fileURL.deletingPathExtension().lastPathComponent
-            if !activeNames.contains(stem) {
-                try? fm.removeItem(at: fileURL)
-            }
-        }
-    }
-
-    private nonisolated func thumbnailFileURL(for itemID: UUID) -> URL {
-        thumbnailsDirectoryURL.appendingPathComponent("\(itemID.uuidString).png", isDirectory: false)
+        try? fm.removeItem(at: legacyDirectoryURL)
     }
 }
