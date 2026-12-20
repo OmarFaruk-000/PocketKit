@@ -61,7 +61,7 @@ struct ContentView: View {
             DetailContainer(selectedTool: $selectedTool)
         }
         .navigationSplitViewStyle(.balanced)
-        .frame(minWidth: 960, minHeight: 600)
+        .frame(minWidth: 1040, minHeight: 730)
         .dismissTextFocusOnOutsideClick()
         .onAppear {
             // One-time cleanup of legacy persisted disclosure defaults from
