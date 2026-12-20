@@ -109,8 +109,10 @@ struct ContentView: View {
 
                     developerToolsSection
                 }
+                .padding(.bottom, 16)
             }
         }
+        .scrollBounceBehavior(.basedOnSize)
         .frame(maxHeight: .infinity, alignment: .top)
         .ignoresSafeArea(.all, edges: .top)
     }

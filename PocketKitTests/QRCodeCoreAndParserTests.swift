@@ -1418,6 +1418,688 @@ final class QRCodeCoreAndParserTests: XCTestCase {
             XCTAssertEqual(collector.textContents, [maliciousCaption])
         }
     }
+
+    // MARK: - 14. Phase 1 Sidebar Templates Order, Symbols, `inputMode` Sync, `Sample` & `Clear`
+
+    @MainActor
+    func testPhase1SidebarTemplatesOrderTitlesSymbolsAndSampleClearLifecycle() {
+        XCTAssertEqual(
+            QRType.sidebarTemplates,
+            [.urlText, .wifi, .vcard, .email, .sms, .phone, .event, .location]
+        )
+        XCTAssertEqual(
+            QRType.sidebarTemplates.map(\.displayTitle),
+            ["URL / Text", "Wi-Fi", "Contact", "Email", "SMS", "Phone", "Event", "Location"]
+        )
+        XCTAssertEqual(
+            QRType.sidebarTemplates.map(\.sidebarIcon),
+            ["link", "wifi", "person.crop.rectangle", "envelope", "message", "phone", "calendar", "mappin.and.ellipse"]
+        )
+
+        let (vm, tempRoot, suiteName) = makeIsolatedViewModel()
+        defer { cleanupIsolatedViewModel(tempRoot: tempRoot, suiteName: suiteName) }
+
+        for mode in [QRInputMode.email, .sms, .phone, .event, .location] {
+            vm.inputMode = mode
+            XCTAssertEqual(vm.selectedType, mode)
+            XCTAssertEqual(vm.inputMode, mode)
+
+            // Initially empty
+            XCTAssertFalse(vm.isPayloadValid)
+            XCTAssertEqual(vm.payload, "")
+            XCTAssertEqual(vm.rawEncodedPayload, "")
+
+            // Load Sample -> becomes valid and reverse-parses back to the same mode
+            vm.applySample()
+            XCTAssertTrue(vm.isPayloadValid, "Sample must produce a valid payload for \(mode.displayTitle)")
+            XCTAssertFalse(vm.payload.isEmpty)
+            let parsedSample = QRCodeService.parseRawPayload(vm.payload)
+            XCTAssertEqual(parsedSample.qrType, mode)
+
+            // Clear -> returns cleanly to empty invalid state
+            switch mode {
+            case .email:
+                XCTAssertTrue(vm.hasEmailFormInput)
+                vm.clearEmailFields()
+                XCTAssertFalse(vm.hasEmailFormInput)
+            case .sms:
+                XCTAssertTrue(vm.hasSMSFormInput)
+                vm.clearSMSFields()
+                XCTAssertFalse(vm.hasSMSFormInput)
+            case .phone:
+                XCTAssertTrue(vm.hasPhoneFormInput)
+                vm.clearPhoneFields()
+                XCTAssertFalse(vm.hasPhoneFormInput)
+            case .event:
+                XCTAssertTrue(vm.hasEventFormInput)
+                vm.clearEventFields()
+                XCTAssertFalse(vm.hasEventFormInput)
+            case .location:
+                XCTAssertTrue(vm.hasLocationFormInput)
+                vm.clearLocationFields()
+                XCTAssertFalse(vm.hasLocationFormInput)
+            case .urlText, .wifi, .vcard:
+                break
+            }
+
+            XCTAssertFalse(vm.isPayloadValid)
+            XCTAssertEqual(vm.payload, "")
+        }
+    }
+
+    // MARK: - 15. `Email` (`mailto:` — RFC 6068) Production Round-Trip (`vm.payload` → `parseRawPayload`)
+
+    @MainActor
+    func testEmailTemplateProductionRoundTripRFC6068AndBengaliUTF8() {
+        let (vm, tempRoot, suiteName) = makeIsolatedViewModel()
+        defer { cleanupIsolatedViewModel(tempRoot: tempRoot, suiteName: suiteName) }
+
+        vm.inputMode = .email
+
+        // Empty `To` must emit empty payload even if optional fields are populated
+        vm.emailTo = "   "
+        vm.emailSubject = "Draft Subject"
+        XCTAssertFalse(vm.isPayloadValid)
+        XCTAssertEqual(vm.payload, "")
+
+        // `To`-only must omit trailing `?`
+        vm.clearEmailFields()
+        vm.emailTo = "  hello+studio@pocketkit.app  "
+        XCTAssertTrue(vm.isPayloadValid)
+        XCTAssertEqual(vm.payload, "mailto:hello+studio@pocketkit.app")
+        XCTAssertFalse(vm.payload.contains("?"))
+        XCTAssertEqual(
+            QRCodeService.parseRawPayload(vm.payload),
+            .email(QREmailPayload(to: "hello+studio@pocketkit.app"))
+        )
+
+        // Full `To`, `CC`, `BCC`, `Subject`, multi-line `Body` with `& ? = # +` and Bengali UTF-8
+        let expectedTo = "support+qr@pocketkit.app"
+        let expectedCC = "cc1@pocketkit.app, cc2+dev@pocketkit.app"
+        let expectedBCC = "audit@pocketkit.app"
+        let expectedSubject = "রিলিজ আপডেট: Q&A? v1=2+3 #বাংলা"
+        let expectedBody = "প্রিয় টিম,\nপ্রশ্ন? param1=a&param2=b+c #ট্যাগ\nধন্যবাদ!"
+
+        vm.emailTo = "  \(expectedTo)  "
+        vm.emailCC = expectedCC
+        vm.emailBCC = expectedBCC
+        vm.emailSubject = expectedSubject
+        vm.emailBody = expectedBody
+
+        XCTAssertTrue(vm.isPayloadValid)
+        let productionPayload = vm.payload
+        XCTAssertTrue(productionPayload.hasPrefix("mailto:support+qr@pocketkit.app?"))
+        XCTAssertFalse(productionPayload.contains(" "), "Spaces must be percent-encoded as %20")
+        XCTAssertFalse(productionPayload.contains("\n"), "Newlines must be percent-encoded as %0A")
+        XCTAssertTrue(productionPayload.contains("%20"))
+        XCTAssertTrue(productionPayload.contains("%0A"))
+        XCTAssertTrue(productionPayload.contains("%26"))
+        XCTAssertTrue(productionPayload.contains("%3F"))
+        XCTAssertTrue(productionPayload.contains("%3D"))
+        XCTAssertTrue(productionPayload.contains("%2B"))
+
+        let parsed = QRCodeService.parseRawPayload(productionPayload)
+        XCTAssertEqual(parsed.qrType, .email)
+        XCTAssertEqual(
+            parsed,
+            .email(
+                QREmailPayload(
+                    to: expectedTo,
+                    cc: expectedCC,
+                    bcc: expectedBCC,
+                    subject: expectedSubject,
+                    body: expectedBody
+                )
+            )
+        )
+
+        // Case-insensitive `MAILTO:` reverse-parse
+        let upperParsed = QRCodeService.parseRawPayload("MAILTO:info@pocketkit.app?SUBJECT=Hello%20 C%2B%2B")
+        XCTAssertEqual(
+            upperParsed,
+            .email(QREmailPayload(to: "info@pocketkit.app", subject: "Hello  C++"))
+        )
+    }
+
+    // MARK: - 16. `SMS` (`SMSTO:` & `sms:`) Production Round-Trip (`vm.payload` → `parseRawPayload`)
+
+    @MainActor
+    func testSMSTemplateProductionRoundTripColonsBengaliAndLegacySMSURI() {
+        let (vm, tempRoot, suiteName) = makeIsolatedViewModel()
+        defer { cleanupIsolatedViewModel(tempRoot: tempRoot, suiteName: suiteName) }
+
+        vm.inputMode = .sms
+
+        // Empty / non-digit phone must produce empty payload
+        vm.smsPhoneNumber = " + () -- "
+        vm.smsMessage = "Hello"
+        XCTAssertFalse(vm.isPayloadValid)
+        XCTAssertEqual(vm.payload, "")
+
+        // Phone-only emits `SMSTO:<sanitizedNumber>:`
+        vm.clearSMSFields()
+        vm.smsPhoneNumber = "+880 (1712) 345-678"
+        XCTAssertTrue(vm.isPayloadValid)
+        XCTAssertEqual(vm.payload, "SMSTO:+8801712345678:")
+        XCTAssertEqual(
+            QRCodeService.parseRawPayload(vm.payload),
+            .sms(QRSMSPayload(phoneNumber: "+8801712345678", message: ""))
+        )
+
+        // International number + multi-line Bengali UTF-8 message containing colons (`:`)
+        let colonRichMessage = "মিটিং: সকাল ১০:৩০\nNote: Gate A:B:04 — সময়মতো আসবেন"
+        vm.smsPhoneNumber = "  +880 1712-345678  "
+        vm.smsMessage = colonRichMessage
+
+        XCTAssertTrue(vm.isPayloadValid)
+        let productionPayload = vm.payload
+        XCTAssertEqual(productionPayload, "SMSTO:+8801712345678:\(colonRichMessage)")
+
+        let parsed = QRCodeService.parseRawPayload(productionPayload)
+        XCTAssertEqual(parsed.qrType, .sms)
+        XCTAssertEqual(
+            parsed,
+            .sms(
+                QRSMSPayload(
+                    phoneNumber: "+8801712345678",
+                    message: colonRichMessage
+                )
+            )
+        )
+
+        // Backward-compatible decoding of `sms:+8801712345678?body=Hello%20World` and `sms:+8801712345678`
+        let decodedSMSURIWithBody = QRCodeService.parseRawPayload("sms:+8801712345678?body=Hello%20World%20%2B%20%E0%A6%AC%E0%A6%BE%E0%A6%82%E0%A6%B2%E0%A6%BE")
+        XCTAssertEqual(
+            decodedSMSURIWithBody,
+            .sms(QRSMSPayload(phoneNumber: "+8801712345678", message: "Hello World + বাংলা"))
+        )
+
+        let decodedBareSMSURI = QRCodeService.parseRawPayload("SMS:+880-1712-345678")
+        XCTAssertEqual(
+            decodedBareSMSURI,
+            .sms(QRSMSPayload(phoneNumber: "+8801712345678", message: ""))
+        )
+    }
+
+    // MARK: - 17. `Phone` (`tel:`) Production Sanitization & Round-Trip (`vm.payload` → `parseRawPayload`)
+
+    @MainActor
+    func testPhoneTemplateProductionSanitizationAndRoundTrip() {
+        let (vm, tempRoot, suiteName) = makeIsolatedViewModel()
+        defer { cleanupIsolatedViewModel(tempRoot: tempRoot, suiteName: suiteName) }
+
+        vm.inputMode = .phone
+
+        vm.phoneNumber = "   --- ()   "
+        XCTAssertFalse(vm.isPayloadValid)
+        XCTAssertEqual(vm.payload, "")
+
+        vm.phoneNumber = "+880 1712-345678"
+        XCTAssertTrue(vm.isPayloadValid)
+        let productionPayload = vm.payload
+        XCTAssertEqual(productionPayload, "tel:+8801712345678")
+
+        let parsed = QRCodeService.parseRawPayload(productionPayload)
+        XCTAssertEqual(parsed.qrType, .phone)
+        XCTAssertEqual(parsed, .phone(QRPhonePayload(phoneNumber: "+8801712345678")))
+
+        // Local formatted number without leading `+` and case-insensitive `TEL:`
+        vm.phoneNumber = "(415) 555-0199"
+        XCTAssertEqual(vm.payload, "tel:4155550199")
+        XCTAssertEqual(
+            QRCodeService.parseRawPayload("TEL:+880 (1811) 222-333"),
+            .phone(QRPhonePayload(phoneNumber: "+8801811222333"))
+        )
+    }
+
+    // MARK: - 18. `Event` (`VCALENDAR` / `VEVENT` — RFC 5545) Timed UTC, All-Day Exclusive `DTEND` & Bare `VEVENT`
+
+    @MainActor
+    func testEventTemplateTimedUTCAllDayExclusiveDTENDAutoGuardAndBareVEvent() throws {
+        let (vm, tempRoot, suiteName) = makeIsolatedViewModel()
+        defer { cleanupIsolatedViewModel(tempRoot: tempRoot, suiteName: suiteName) }
+
+        vm.inputMode = .event
+
+        // Empty title must emit empty payload
+        vm.eventTitle = "   "
+        XCTAssertFalse(vm.isPayloadValid)
+        XCTAssertEqual(vm.payload, "")
+
+        // 1. Timed UTC Event with RFC 5545 special characters (`; , \ \n`) and Bengali UTF-8
+        var utcCalendar = Calendar(identifier: .gregorian)
+        utcCalendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let timedStart = try XCTUnwrap(
+            utcCalendar.date(from: DateComponents(year: 2026, month: 12, day: 25, hour: 9, minute: 30, second: 0))
+        )
+        let timedEnd = try XCTUnwrap(
+            utcCalendar.date(from: DateComponents(year: 2026, month: 12, day: 25, hour: 11, minute: 0, second: 0))
+        )
+
+        let specialTitle = #"রিলিজ মিটিং; Phase 1, v2\core"#
+        let specialLocation = #"ঢাকা স্টুডিও; রুম ৪, ব্লক এ\বি"#
+        let specialDescription = "Line 1: Review; QA, Path C:\\Docs\\QR\nলাইন ২: বাংলা বিবরণ"
+
+        vm.eventTitle = specialTitle
+        vm.eventLocation = specialLocation
+        vm.eventIsAllDay = false
+        vm.eventStartDate = timedStart
+        vm.eventEndDate = timedEnd
+        vm.eventDescription = specialDescription
+
+        XCTAssertTrue(vm.isPayloadValid)
+        let timedPayload = vm.payload
+        let timedLines = timedPayload.components(separatedBy: "\r\n")
+        XCTAssertEqual(timedLines.first, "BEGIN:VCALENDAR")
+        XCTAssertEqual(timedLines.last, "END:VCALENDAR")
+        XCTAssertTrue(timedLines.contains("VERSION:2.0"))
+        XCTAssertTrue(timedLines.contains("BEGIN:VEVENT"))
+        XCTAssertTrue(timedLines.contains("END:VEVENT"))
+        XCTAssertTrue(timedLines.contains("DTSTART:20261225T093000Z"))
+        XCTAssertTrue(timedLines.contains("DTEND:20261225T110000Z"))
+        XCTAssertTrue(timedLines.contains(#"SUMMARY:রিলিজ মিটিং\; Phase 1\, v2\\core"#))
+        XCTAssertTrue(timedLines.contains(#"LOCATION:ঢাকা স্টুডিও\; রুম ৪\, ব্লক এ\\বি"#))
+        XCTAssertTrue(timedLines.contains(#"DESCRIPTION:Line 1: Review\; QA\, Path C:\\Docs\\QR\nলাইন ২: বাংলা বিবরণ"#))
+
+        let parsedTimed = QRCodeService.parseRawPayload(timedPayload)
+        XCTAssertEqual(parsedTimed.qrType, .event)
+        XCTAssertEqual(
+            parsedTimed,
+            .event(
+                QREventPayload(
+                    title: specialTitle,
+                    location: specialLocation,
+                    isAllDay: false,
+                    startDate: timedStart,
+                    endDate: timedEnd,
+                    eventDescription: specialDescription
+                )
+            )
+        )
+
+        // 2. All-Day Event (single-day AND multi-day) verifying RFC 5545 exclusive `DTEND` (+1 day encode / -1 day decode)
+        var localCalendar = Calendar(identifier: .gregorian)
+        localCalendar.timeZone = .current
+        let singleDayStart = try XCTUnwrap(
+            localCalendar.date(from: DateComponents(year: 2026, month: 12, day: 25))
+        )
+        let multiDayEnd = try XCTUnwrap(
+            localCalendar.date(from: DateComponents(year: 2026, month: 12, day: 27))
+        )
+
+        vm.clearEventFields()
+        vm.eventTitle = "বিজয় মেলা ও বার্ষিক ছুটি"
+        vm.eventLocation = "ঢাকা, বাংলাদেশ"
+        vm.eventIsAllDay = true
+        vm.eventStartDate = singleDayStart
+        vm.eventEndDate = singleDayStart
+
+        let singleAllDayPayload = vm.payload
+        let singleAllDayLines = singleAllDayPayload.components(separatedBy: "\r\n")
+        XCTAssertTrue(singleAllDayLines.contains("DTSTART;VALUE=DATE:20261225"))
+        XCTAssertTrue(
+            singleAllDayLines.contains("DTEND;VALUE=DATE:20261226"),
+            "Single-day all-day RFC 5545 VEVENT must encode exclusive DTEND = startDay + 1 day"
+        )
+
+        let parsedSingleAllDay = QRCodeService.parseRawPayload(singleAllDayPayload)
+        XCTAssertEqual(
+            parsedSingleAllDay,
+            .event(
+                QREventPayload(
+                    title: "বিজয় মেলা ও বার্ষিক ছুটি",
+                    location: "ঢাকা, বাংলাদেশ",
+                    isAllDay: true,
+                    startDate: singleDayStart,
+                    endDate: singleDayStart,
+                    eventDescription: ""
+                )
+            )
+        )
+
+        // Multi-day All-Day event (Dec 25 through Dec 27 inclusive -> wire DTEND 20261228 -> decoded Dec 27)
+        vm.eventEndDate = multiDayEnd
+        let multiAllDayPayload = vm.payload
+        XCTAssertTrue(multiAllDayPayload.contains("DTSTART;VALUE=DATE:20261225"))
+        XCTAssertTrue(multiAllDayPayload.contains("DTEND;VALUE=DATE:20261228"))
+        XCTAssertEqual(
+            QRCodeService.parseRawPayload(multiAllDayPayload),
+            .event(
+                QREventPayload(
+                    title: "বিজয় মেলা ও বার্ষিক ছুটি",
+                    location: "ঢাকা, বাংলাদেশ",
+                    isAllDay: true,
+                    startDate: singleDayStart,
+                    endDate: multiDayEnd,
+                    eventDescription: ""
+                )
+            )
+        )
+
+        // 3. Date Auto-Guard: moving Start past End advances End; moving End before Start clamps End >= Start
+        let laterDate = singleDayStart.addingTimeInterval(86_400 * 5)
+        let earlierDate = singleDayStart.addingTimeInterval(-86_400 * 2)
+        vm.eventStartDate = laterDate
+        XCTAssertEqual(vm.eventEndDate, laterDate)
+        vm.eventEndDate = earlierDate
+        XCTAssertEqual(vm.eventEndDate, laterDate)
+
+        // 4. Bare `BEGIN:VEVENT ... END:VEVENT` decoding (without `VCALENDAR` wrapper, floating local time)
+        let floatingStart = try XCTUnwrap(
+            localCalendar.date(from: DateComponents(year: 2026, month: 11, day: 10, hour: 14, minute: 15, second: 0))
+        )
+        let floatingEnd = try XCTUnwrap(
+            localCalendar.date(from: DateComponents(year: 2026, month: 11, day: 10, hour: 15, minute: 45, second: 0))
+        )
+        let bareVEvent = """
+        BEGIN:VEVENT
+        SUMMARY:Bare Event\\; স্টুডিও সেশন
+        DTSTART:20261110T141500
+        DTEND:20261110T154500
+        LOCATION:Rajshahi\\, BD
+        DESCRIPTION:Offline calendar QR
+        END:VEVENT
+        """
+        let parsedBare = QRCodeService.parseRawPayload(bareVEvent)
+        XCTAssertEqual(parsedBare.qrType, .event)
+        XCTAssertEqual(
+            parsedBare,
+            .event(
+                QREventPayload(
+                    title: "Bare Event; স্টুডিও সেশন",
+                    location: "Rajshahi, BD",
+                    isAllDay: false,
+                    startDate: floatingStart,
+                    endDate: floatingEnd,
+                    eventDescription: "Offline calendar QR"
+                )
+            )
+        )
+    }
+
+    // MARK: - 19. `Location` (3 Map Formats, Bengali Labels, Validation & Normal URL Fallback)
+
+    @MainActor
+    func testLocationTemplateThreeFormatsBengaliLabelsValidationAndURLFallback() {
+        let (vm, tempRoot, suiteName) = makeIsolatedViewModel()
+        defer { cleanupIsolatedViewModel(tempRoot: tempRoot, suiteName: suiteName) }
+
+        vm.inputMode = .location
+
+        // Verify exact Compatibility Info Strip copy for all 3 formats
+        XCTAssertEqual(
+            QRLocationFormat.googleMaps.compatibilitySummary,
+            "Universal iOS & Android Camera Ready • Opens Google Maps"
+        )
+        XCTAssertEqual(
+            QRLocationFormat.appleMaps.compatibilitySummary,
+            "Best for iOS & macOS • Opens Apple Maps"
+        )
+        XCTAssertEqual(
+            QRLocationFormat.geoURI.compatibilitySummary,
+            "Native on Android • iOS Camera may not open geo: links"
+        )
+
+        let lat = "23.7340"
+        let lon = "90.3928"
+        let bengaliLabel = "ঢাকা বিশ্ববিদ্যালয় (TSC) & শাহবাগ"
+
+        for format in QRLocationFormat.allCases {
+            // A. Without place label
+            vm.clearLocationFields()
+            vm.locationFormat = format
+            vm.locationLatitude = lat
+            vm.locationLongitude = lon
+            vm.locationLabel = ""
+
+            XCTAssertNil(vm.locationCoordinateValidationMessage)
+            XCTAssertTrue(vm.isPayloadValid)
+            let unlabeledPayload = vm.payload
+
+            switch format {
+            case .googleMaps:
+                XCTAssertEqual(unlabeledPayload, "https://maps.google.com/?q=23.7340,90.3928")
+            case .appleMaps:
+                XCTAssertEqual(unlabeledPayload, "https://maps.apple.com/?ll=23.7340,90.3928")
+            case .geoURI:
+                XCTAssertEqual(unlabeledPayload, "geo:23.7340,90.3928")
+            }
+
+            let parsedUnlabeled = QRCodeService.parseRawPayload(unlabeledPayload)
+            XCTAssertEqual(parsedUnlabeled.qrType, .location)
+            XCTAssertEqual(
+                parsedUnlabeled,
+                .location(QRLocationPayload(latitude: lat, longitude: lon, label: "", format: format))
+            )
+
+            // B. With spaced / parenthesized / Bengali UTF-8 place label
+            vm.locationLabel = bengaliLabel
+            XCTAssertTrue(vm.isPayloadValid)
+            let labeledPayload = vm.payload
+            XCTAssertFalse(labeledPayload.contains(" "))
+
+            switch format {
+            case .googleMaps:
+                XCTAssertTrue(labeledPayload.hasPrefix("https://maps.google.com/?q=23.7340,90.3928("))
+                XCTAssertTrue(labeledPayload.hasSuffix(")"))
+            case .appleMaps:
+                XCTAssertTrue(labeledPayload.hasPrefix("https://maps.apple.com/?ll=23.7340,90.3928&q="))
+            case .geoURI:
+                XCTAssertTrue(labeledPayload.hasPrefix("geo:23.7340,90.3928?q=23.7340,90.3928("))
+                XCTAssertTrue(labeledPayload.hasSuffix(")"))
+            }
+
+            let parsedLabeled = QRCodeService.parseRawPayload(labeledPayload)
+            XCTAssertEqual(parsedLabeled.qrType, .location)
+            XCTAssertEqual(
+                parsedLabeled,
+                .location(QRLocationPayload(latitude: lat, longitude: lon, label: bengaliLabel, format: format)),
+                "Location round-trip failed for format=\(format.rawValue)"
+            )
+        }
+
+        // Verify `google.com/maps` coordinate link parses into `.location`
+        XCTAssertEqual(
+            QRCodeService.parseRawPayload("https://www.google.com/maps?q=23.8103,90.4125"),
+            .location(QRLocationPayload(latitude: "23.8103", longitude: "90.4125", label: "", format: .googleMaps))
+        )
+
+        // Out-of-range & non-numeric coordinate rejection (`lat: 95`, `lon: 200` -> empty payload + inline warning)
+        let invalidCoordinatePairs: [(lat: String, lon: String)] = [
+            ("95", "90.4125"),
+            ("23.8103", "200"),
+            ("95", "200"),
+            ("-90.01", "0"),
+            ("0", "-180.01"),
+            ("north", "90.4125")
+        ]
+        for pair in invalidCoordinatePairs {
+            vm.locationLatitude = pair.lat
+            vm.locationLongitude = pair.lon
+            XCTAssertFalse(
+                vm.isPayloadValid,
+                "Expected out-of-range/invalid coordinates (\(pair.lat), \(pair.lon)) to be invalid"
+            )
+            XCTAssertEqual(
+                vm.payload,
+                "",
+                "Expected empty payload for invalid coordinates (\(pair.lat), \(pair.lon))"
+            )
+            XCTAssertNotNil(
+                vm.locationCoordinateValidationMessage,
+                "Expected inline coordinate validation message for (\(pair.lat), \(pair.lon))"
+            )
+        }
+
+        // Confirm normal non-map URLs (and non-coordinate search URLs) remain `.urlText`
+        for normalURL in [
+            "https://apple.com",
+            "https://www.google.com/search?q=swift+macos",
+            "https://pocketkit.app/?q=23.8103,90.4125",
+            "https://maps.google.com/?q=Cupertino+CA"
+        ] {
+            let parsed = QRCodeService.parseRawPayload(normalURL)
+            XCTAssertEqual(parsed.qrType, .urlText, "Normal URL must remain .urlText: \(normalURL)")
+            XCTAssertEqual(parsed, .urlOrText(normalURL))
+        }
+    }
+
+    // MARK: - 20. History Backward Compatibility & New Templates Disk Persistence / Restoration
+
+    @MainActor
+    func testHistoryBackwardCompatibilityAndNewTemplatesPersistenceAndRestore() throws {
+        // 1. Legacy pre-Phase-1 History JSON without any new template keys decodes cleanly
+        let legacyJSON = Data(
+            #"""
+            [
+              {
+                "schemaVersion": 1,
+                "id": "11111111-2222-3333-4444-555555555555",
+                "createdAt": "2026-12-01T10:00:00Z",
+                "captionText": "Apple",
+                "payload": {
+                  "kind": "urlOrText",
+                  "content": "https://apple.com"
+                }
+              },
+              {
+                "schemaVersion": 1,
+                "id": "66666666-7777-8888-9999-AAAAAAAAAAAA",
+                "createdAt": "2026-12-01T10:05:00Z",
+                "payload": {
+                  "kind": "wifi",
+                  "ssid": "StudioNet",
+                  "encryption": "WPA/WPA2",
+                  "isHidden": false
+                }
+              }
+            ]
+            """#.utf8
+        )
+        let legacyDecoder = JSONDecoder()
+        legacyDecoder.dateDecodingStrategy = .iso8601
+        let decodedLegacy = try legacyDecoder.decode([QRHistoryEntry].self, from: legacyJSON)
+        XCTAssertEqual(decodedLegacy.count, 2)
+        XCTAssertEqual(decodedLegacy[0].payload, .urlOrText(content: "https://apple.com"))
+        XCTAssertEqual(
+            decodedLegacy[1].payload,
+            .wifi(ssid: "StudioNet", encryption: "WPA/WPA2", isHidden: false)
+        )
+
+        // 2. Sparse new-template History JSON (missing optional fields) decodes cleanly via `decodeIfPresent`
+        let sparseNewTemplatesJSON = Data(
+            #"""
+            [
+              { "payload": { "kind": "email", "to": "minimal@pocketkit.app" } },
+              { "payload": { "kind": "sms", "phoneNumber": "+8801712345678" } },
+              { "payload": { "kind": "phone", "phoneNumber": "+8801712345678" } },
+              { "payload": { "kind": "location", "latitude": "23.8103", "longitude": "90.4125" } }
+            ]
+            """#.utf8
+        )
+        let decodedSparse = try legacyDecoder.decode([QRHistoryEntry].self, from: sparseNewTemplatesJSON)
+        XCTAssertEqual(decodedSparse.count, 4)
+        XCTAssertEqual(decodedSparse[0].payload, .email(QREmailPayload(to: "minimal@pocketkit.app")))
+        XCTAssertEqual(decodedSparse[1].payload, .sms(QRSMSPayload(phoneNumber: "+8801712345678", message: "")))
+        XCTAssertEqual(decodedSparse[2].payload, .phone(QRPhonePayload(phoneNumber: "+8801712345678")))
+        XCTAssertEqual(
+            decodedSparse[3].payload,
+            .location(QRLocationPayload(latitude: "23.8103", longitude: "90.4125", label: "", format: .googleMaps))
+        )
+
+        // 3. Full History record -> disk reload -> clear -> restore round-trip for all 5 new templates
+        let (vm, tempRoot, suiteName) = makeIsolatedViewModel()
+        defer { cleanupIsolatedViewModel(tempRoot: tempRoot, suiteName: suiteName) }
+
+        let emailSample = QREmailPayload(
+            to: "hello@pocketkit.app",
+            cc: "team@pocketkit.app",
+            bcc: "archive@pocketkit.app",
+            subject: "বাংলা সাবজেক্ট",
+            body: "Line 1\nLine 2"
+        )
+        let smsSample = QRSMSPayload(phoneNumber: "+8801712345678", message: "কোড: 42:99")
+        let phoneSample = QRPhonePayload(phoneNumber: "+8801712345678")
+        let eventSample = QREventPayload(
+            title: "PocketKit Launch",
+            location: "Dhaka",
+            isAllDay: false,
+            startDate: Date(timeIntervalSince1970: 1_798_000_000),
+            endDate: Date(timeIntervalSince1970: 1_798_003_600),
+            eventDescription: "Offline templates launch"
+        )
+        let locationSample = QRLocationPayload(
+            latitude: "23.8103",
+            longitude: "90.4125",
+            label: "ঢাকা",
+            format: .appleMaps
+        )
+
+        vm.inputMode = .email
+        vm.applyEmailPayload(emailSample)
+        vm.recordCurrentQRInHistory(force: true)
+
+        vm.inputMode = .sms
+        vm.applySMSPayload(smsSample)
+        vm.recordCurrentQRInHistory(force: true)
+
+        vm.inputMode = .phone
+        vm.applyPhonePayload(phoneSample)
+        vm.recordCurrentQRInHistory(force: true)
+
+        vm.inputMode = .event
+        vm.applyEventPayload(eventSample)
+        vm.recordCurrentQRInHistory(force: true)
+
+        vm.inputMode = .location
+        vm.applyLocationPayload(locationSample)
+        vm.recordCurrentQRInHistory(force: true)
+
+        XCTAssertEqual(vm.historyEntries.count, 5)
+
+        // Reload fresh from disk store
+        let reloadedStore = QRHistoryStore(baseDirectoryURL: vm.historyStore.baseDirectoryURL)
+        let persisted = reloadedStore.loadEntries()
+        XCTAssertEqual(persisted.count, 5)
+
+        // Most-recent first: Location, Event, Phone, SMS, Email
+        XCTAssertEqual(persisted[0].displayTitle, "ঢাকা")
+        XCTAssertTrue(persisted[0].displaySubtitle.contains("Apple Maps"))
+        XCTAssertEqual(persisted[1].displayTitle, "PocketKit Launch")
+        XCTAssertEqual(persisted[2].displayTitle, "+8801712345678")
+        XCTAssertEqual(persisted[3].displayTitle, "+8801712345678")
+        XCTAssertTrue(persisted[3].displaySubtitle.contains("কোড: 42:99"))
+        XCTAssertEqual(persisted[4].displayTitle, "hello@pocketkit.app")
+        XCTAssertTrue(persisted[4].displaySubtitle.contains("বাংলা সাবজেক্ট"))
+
+        // Clear all template forms and switch back to `.urlText`, then restore each entry
+        vm.clearEmailFields()
+        vm.clearSMSFields()
+        vm.clearPhoneFields()
+        vm.clearEventFields()
+        vm.clearLocationFields()
+        vm.inputMode = .urlText
+
+        vm.restoreHistoryEntry(persisted[4])
+        XCTAssertEqual(vm.inputMode, .email)
+        XCTAssertEqual(vm.currentEmailPayload, emailSample)
+
+        vm.restoreHistoryEntry(persisted[3])
+        XCTAssertEqual(vm.inputMode, .sms)
+        XCTAssertEqual(vm.currentSMSPayload, smsSample)
+
+        vm.restoreHistoryEntry(persisted[2])
+        XCTAssertEqual(vm.inputMode, .phone)
+        XCTAssertEqual(vm.currentPhonePayload, phoneSample)
+
+        vm.restoreHistoryEntry(persisted[1])
+        XCTAssertEqual(vm.inputMode, .event)
+        XCTAssertEqual(vm.currentEventPayload, eventSample)
+
+        vm.restoreHistoryEntry(persisted[0])
+        XCTAssertEqual(vm.inputMode, .location)
+        XCTAssertEqual(vm.currentLocationPayload, locationSample)
+    }
 }
 
 // MARK: - XMLParserDelegate Helper

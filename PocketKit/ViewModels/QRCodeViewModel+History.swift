@@ -42,6 +42,21 @@ extension QRCodeViewModel {
 
         case .vcard:
             return .contact(currentContactPayload)
+
+        case .email:
+            return .email(currentEmailPayload)
+
+        case .sms:
+            return .sms(currentSMSPayload)
+
+        case .phone:
+            return .phone(currentPhonePayload)
+
+        case .event:
+            return .event(currentEventPayload)
+
+        case .location:
+            return .location(currentLocationPayload)
         }
     }
 
@@ -183,6 +198,26 @@ extension QRCodeViewModel {
         case .contact(let contact):
             selectedType = .vcard
             applyContactPayload(contact)
+
+        case .email(let email):
+            selectedType = .email
+            applyEmailPayload(email)
+
+        case .sms(let sms):
+            selectedType = .sms
+            applySMSPayload(sms)
+
+        case .phone(let phone):
+            selectedType = .phone
+            applyPhonePayload(phone)
+
+        case .event(let event):
+            selectedType = .event
+            applyEventPayload(event)
+
+        case .location(let location):
+            selectedType = .location
+            applyLocationPayload(location)
         }
 
         captionText = entry.captionText
@@ -208,7 +243,7 @@ extension QRCodeViewModel {
             } else {
                 postFeedback("Restored Wi-Fi QR — re-enter password for privacy")
             }
-        case .urlOrText, .contact:
+        case .urlOrText, .contact, .email, .sms, .phone, .event, .location:
             postFeedback("Restored QR from History")
         }
     }
