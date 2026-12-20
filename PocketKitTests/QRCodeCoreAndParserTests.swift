@@ -342,7 +342,9 @@ final class QRCodeCoreAndParserTests: XCTestCase {
         }
 
         // Strict Privacy Guarantee: recording a WPA2-Enterprise (EAP) QR into History
-        // MUST NEVER serialize the EAP password to disk, and restoring MUST clear wifiPassword.
+        // MUST NEVER serialize the EAP password, eapIdentity, or eapAnonymousIdentity to disk,
+        // and restoring MUST clear wifiPassword, wifiEAPIdentity, and wifiEAPAnonymousIdentity
+        // while preserving SSID, security type, EAP method, Phase 2 method, and hidden flag.
         vm.clearWiFiFields()
         vm.wifiSSID = "EnterpriseLab"
         vm.wifiPassword = secretEAPPassword
@@ -361,10 +363,21 @@ final class QRCodeCoreAndParserTests: XCTestCase {
         XCTAssertEqual(saved.displayTitle, "EnterpriseLab")
         XCTAssertTrue(saved.displaySubtitle.contains("WPA2-Enterprise (EAP)"))
         XCTAssertTrue(saved.displaySubtitle.contains("Password not stored"))
+        XCTAssertEqual(
+            saved.payload,
+            .wifi(
+                ssid: "EnterpriseLab",
+                encryption: QRWiFiSecurityType.wpa2EAP.rawValue,
+                isHidden: true,
+                eapMethod: "PEAP",
+                eapPhase2Method: "MSCHAPV2"
+            )
+        )
 
         let rawHistoryJSON = try String(contentsOf: vm.historyStore.historyFileURL, encoding: .utf8)
         XCTAssertTrue(rawHistoryJSON.contains("EnterpriseLab"))
-        XCTAssertTrue(rawHistoryJSON.contains("engineer@corp.example"))
+        XCTAssertTrue(rawHistoryJSON.contains(QRWiFiSecurityType.wpa2EAP.rawValue))
+        XCTAssertTrue(rawHistoryJSON.contains("PEAP"))
         XCTAssertTrue(rawHistoryJSON.contains("MSCHAPV2"))
         XCTAssertFalse(
             rawHistoryJSON.contains(secretEAPPassword),
@@ -374,27 +387,95 @@ final class QRCodeCoreAndParserTests: XCTestCase {
             rawHistoryJSON.localizedCaseInsensitiveContains("\"password\""),
             "history.json must never contain a password key"
         )
+        XCTAssertFalse(
+            rawHistoryJSON.contains("engineer@corp.example"),
+            "WPA2-Enterprise EAP identity must NEVER be written to history.json"
+        )
+        XCTAssertFalse(
+            rawHistoryJSON.localizedCaseInsensitiveContains("\"eapIdentity\""),
+            "history.json must never contain an eapIdentity key"
+        )
+        XCTAssertFalse(
+            rawHistoryJSON.contains("anonymous@corp.example"),
+            "WPA2-Enterprise EAP anonymous identity must NEVER be written to history.json"
+        )
+        XCTAssertFalse(
+            rawHistoryJSON.localizedCaseInsensitiveContains("\"eapAnonymousIdentity\""),
+            "history.json must never contain an eapAnonymousIdentity key"
+        )
 
-        // Mutate to a different network with a sensitive password, then restore the EAP entry
+        // Mutate to a different network with sensitive credentials/identities, then restore the EAP entry
         vm.wifiSSID = "OtherWiFi"
         vm.wifiPassword = "OtherSecretPassword!"
         vm.wifiSecurityType = .wpa
+        vm.wifiEAPIdentity = "stale-user@other.example"
+        vm.wifiEAPAnonymousIdentity = "stale-anon@other.example"
         vm.wifiIsHidden = false
 
         vm.restoreHistoryEntry(saved)
         XCTAssertEqual(vm.selectedType, .wifi)
         XCTAssertEqual(vm.wifiSSID, "EnterpriseLab")
         XCTAssertEqual(vm.wifiSecurityType, .wpa2EAP)
-        XCTAssertEqual(vm.wifiEAPIdentity, "engineer@corp.example")
         XCTAssertEqual(vm.wifiEAPMethod, .peap)
         XCTAssertEqual(vm.wifiEAPPhase2Method, .mschapv2)
-        XCTAssertEqual(vm.wifiEAPAnonymousIdentity, "anonymous@corp.example")
         XCTAssertTrue(vm.wifiIsHidden)
         XCTAssertEqual(
             vm.wifiPassword,
             "",
             "Restoring an EAP Wi-Fi history entry must always clear wifiPassword"
         )
+        XCTAssertEqual(
+            vm.wifiEAPIdentity,
+            "",
+            "Restoring an EAP Wi-Fi history entry must always clear wifiEAPIdentity"
+        )
+        XCTAssertEqual(
+            vm.wifiEAPAnonymousIdentity,
+            "",
+            "Restoring an EAP Wi-Fi history entry must always clear wifiEAPAnonymousIdentity"
+        )
+
+        // Backward-compatible decoding of legacy history.json entries containing EAP identities
+        let legacyEAPHistoryJSON = Data(
+            #"""
+            [{
+              "schemaVersion": 1,
+              "payload": {
+                "kind": "wifi",
+                "ssid": "LegacyCorpWiFi",
+                "encryption": "WPA2-Enterprise (EAP)",
+                "isHidden": true,
+                "eapIdentity": "legacy-user@corp.example",
+                "eapMethod": "TTLS",
+                "eapPhase2Method": "GTC",
+                "eapAnonymousIdentity": "legacy-anon@corp.example"
+              }
+            }]
+            """#.utf8
+        )
+        let decodedLegacyEAP = try JSONDecoder().decode([QRHistoryEntry].self, from: legacyEAPHistoryJSON)
+        let legacyEAPEntry = try XCTUnwrap(decodedLegacyEAP.first)
+        XCTAssertEqual(
+            legacyEAPEntry.payload,
+            .wifi(
+                ssid: "LegacyCorpWiFi",
+                encryption: QRWiFiSecurityType.wpa2EAP.rawValue,
+                isHidden: true,
+                eapMethod: "TTLS",
+                eapPhase2Method: "GTC"
+            )
+        )
+        let reencodedLegacyJSON = String(
+            decoding: try JSONEncoder().encode(legacyEAPEntry),
+            as: UTF8.self
+        )
+        XCTAssertTrue(reencodedLegacyJSON.contains("LegacyCorpWiFi"))
+        XCTAssertTrue(reencodedLegacyJSON.contains("TTLS"))
+        XCTAssertTrue(reencodedLegacyJSON.contains("GTC"))
+        XCTAssertFalse(reencodedLegacyJSON.contains("legacy-user@corp.example"))
+        XCTAssertFalse(reencodedLegacyJSON.contains("legacy-anon@corp.example"))
+        XCTAssertFalse(reencodedLegacyJSON.localizedCaseInsensitiveContains("\"eapIdentity\""))
+        XCTAssertFalse(reencodedLegacyJSON.localizedCaseInsensitiveContains("\"eapAnonymousIdentity\""))
     }
 
     // MARK: - 2. vCard Production Encoder → Reverse-Parser Round-Trip (`vm.payload` → `parseRawPayload`)
