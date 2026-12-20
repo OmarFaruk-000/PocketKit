@@ -10,19 +10,18 @@ import Foundation
 /// Privacy-first, version-stable snapshot of the QR payload saved in offline history.
 ///
 /// **Strict Privacy Guarantee (Option A):**
-/// The `.wifi` case intentionally omits any password field so it is structurally
-/// impossible for a Wi-Fi password to be stored in `QRHistoryEntry`, serialized to
-/// `history.json`, or written anywhere on disk.
+/// The `.wifi` case intentionally omits password and EAP identity fields
+/// (`wifiPassword`, `eapIdentity`, `eapAnonymousIdentity`) so it is structurally
+/// impossible for Wi-Fi credentials or user identities to be stored in
+/// `QRHistoryEntry`, serialized to `history.json`, or written anywhere on disk.
 enum QRHistoryPayloadSnapshot: Codable, Sendable, Equatable {
     case urlOrText(content: String)
     case wifi(
         ssid: String,
         encryption: String,
         isHidden: Bool,
-        eapIdentity: String = "",
         eapMethod: String = "",
-        eapPhase2Method: String = "",
-        eapAnonymousIdentity: String = ""
+        eapPhase2Method: String = ""
     )
     case contact(QRContactPayload)
 
@@ -48,12 +47,12 @@ enum QRHistoryPayloadSnapshot: Codable, Sendable, Equatable {
         }
     }
 
-    /// True when this entry represents a Wi-Fi QR whose password was intentionally
+    /// True when this entry represents a Wi-Fi QR whose credentials were intentionally
     /// omitted for privacy (always `true` for password-protected Wi-Fi entries,
     /// including `WPA2-Enterprise (EAP)`).
     nonisolated var isWiFiPasswordRedacted: Bool {
         switch self {
-        case .wifi(_, let encryption, _, _, _, _, _):
+        case .wifi(_, let encryption, _, _, _):
             let trimmed = encryption.trimmingCharacters(in: .whitespacesAndNewlines)
             return !trimmed.isEmpty && trimmed.caseInsensitiveCompare("None") != .orderedSame
         case .urlOrText, .contact:
@@ -73,10 +72,8 @@ enum QRHistoryPayloadSnapshot: Codable, Sendable, Equatable {
         case ssid
         case encryption
         case isHidden
-        case eapIdentity
         case eapMethod
         case eapPhase2Method
-        case eapAnonymousIdentity
         // Legacy & structured contact keys
         case name
         case firstName
@@ -117,18 +114,14 @@ enum QRHistoryPayloadSnapshot: Codable, Sendable, Equatable {
             let ssid = try container.decodeIfPresent(String.self, forKey: .ssid) ?? ""
             let encryption = try container.decodeIfPresent(String.self, forKey: .encryption) ?? QRWiFiSecurityType.wpa.rawValue
             let isHidden = try container.decodeIfPresent(Bool.self, forKey: .isHidden) ?? false
-            let eapIdentity = try container.decodeIfPresent(String.self, forKey: .eapIdentity) ?? ""
             let eapMethod = try container.decodeIfPresent(String.self, forKey: .eapMethod) ?? ""
             let eapPhase2Method = try container.decodeIfPresent(String.self, forKey: .eapPhase2Method) ?? ""
-            let eapAnonymousIdentity = try container.decodeIfPresent(String.self, forKey: .eapAnonymousIdentity) ?? ""
             self = .wifi(
                 ssid: ssid,
                 encryption: encryption,
                 isHidden: isHidden,
-                eapIdentity: eapIdentity,
                 eapMethod: eapMethod,
-                eapPhase2Method: eapPhase2Method,
-                eapAnonymousIdentity: eapAnonymousIdentity
+                eapPhase2Method: eapPhase2Method
             )
 
         case .contact:
@@ -219,22 +212,16 @@ enum QRHistoryPayloadSnapshot: Codable, Sendable, Equatable {
             try container.encode(Kind.urlOrText.rawValue, forKey: .kind)
             try container.encode(content, forKey: .content)
 
-        case .wifi(let ssid, let encryption, let isHidden, let eapIdentity, let eapMethod, let eapPhase2Method, let eapAnonymousIdentity):
+        case .wifi(let ssid, let encryption, let isHidden, let eapMethod, let eapPhase2Method):
             try container.encode(Kind.wifi.rawValue, forKey: .kind)
             try container.encode(ssid, forKey: .ssid)
             try container.encode(encryption, forKey: .encryption)
             try container.encode(isHidden, forKey: .isHidden)
-            if !eapIdentity.isEmpty {
-                try container.encode(eapIdentity, forKey: .eapIdentity)
-            }
             if !eapMethod.isEmpty {
                 try container.encode(eapMethod, forKey: .eapMethod)
             }
             if !eapPhase2Method.isEmpty {
                 try container.encode(eapPhase2Method, forKey: .eapPhase2Method)
-            }
-            if !eapAnonymousIdentity.isEmpty {
-                try container.encode(eapAnonymousIdentity, forKey: .eapAnonymousIdentity)
             }
 
         case .contact(let contact):
@@ -294,9 +281,10 @@ enum QRHistoryPayloadSnapshot: Codable, Sendable, Equatable {
 
 /// Forward-compatible, privacy-first offline QR history entry.
 ///
-/// Captures the active QR payload (with Wi-Fi passwords structurally omitted),
-/// caption text, and `QRDesignSnapshot` referencing any custom center logo
-/// strictly via an external UUID (`logoAssetID`) inside `HistoryLogos/`.
+/// Captures the active QR payload (with Wi-Fi passwords and EAP identities
+/// structurally omitted), caption text, and `QRDesignSnapshot` referencing any
+/// custom center logo strictly via an external UUID (`logoAssetID`) inside
+/// `HistoryLogos/`.
 struct QRHistoryEntry: Identifiable, Codable, Sendable, Equatable {
     nonisolated static let currentSchemaVersion: Int = 1
 
@@ -384,7 +372,7 @@ struct QRHistoryEntry: Identifiable, Codable, Sendable, Equatable {
             let singleLine = Self.singleLineTrimmed(content)
             return singleLine.isEmpty ? "URL / Text" : singleLine
 
-        case .wifi(let ssid, _, _, _, _, _, _):
+        case .wifi(let ssid, _, _, _, _):
             let trimmed = Self.singleLineTrimmed(ssid)
             return trimmed.isEmpty ? "Wi-Fi Network" : trimmed
 
@@ -413,7 +401,7 @@ struct QRHistoryEntry: Identifiable, Codable, Sendable, Equatable {
             }
             return kindLabel
 
-        case .wifi(_, let encryption, let isHidden, _, _, _, _):
+        case .wifi(_, let encryption, let isHidden, _, _):
             let trimmedEncryption = Self.singleLineTrimmed(encryption)
             let isOpen = trimmedEncryption.isEmpty
                 || trimmedEncryption.caseInsensitiveCompare("None") == .orderedSame

@@ -363,6 +363,12 @@ private struct DynamicInputCard: View {
         }
     }
 
+    private var wifiHistoryPrivacySummary: String {
+        viewModel.wifiSecurityType.isEnterpriseEAP
+            ? "Wi-Fi passwords & EAP identities are never saved to History"
+            : "Wi-Fi passwords are never saved to History"
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center, spacing: 8) {
@@ -506,7 +512,7 @@ private struct DynamicInputCard: View {
                     .foregroundStyle(.secondary)
                     .frame(width: 14, alignment: .center)
 
-                Text("Wi-Fi passwords are never saved to History")
+                Text(wifiHistoryPrivacySummary)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -522,7 +528,7 @@ private struct DynamicInputCard: View {
                 .strokeBorder(adaptiveSubtleSurfaceBorder, lineWidth: 1)
         )
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Scanning and privacy: \(wifiCompatibilitySummary). Wi-Fi passwords are never saved to History.")
+        .accessibilityLabel("Scanning and privacy: \(wifiCompatibilitySummary). \(wifiHistoryPrivacySummary).")
     }
 
     private var wifiFooterRow: some View {

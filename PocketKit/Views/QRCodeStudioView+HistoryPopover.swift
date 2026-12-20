@@ -57,38 +57,46 @@ struct QRHistoryPopoverView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             // Header: Title + Count Badge + Compact Save History Switch
-            HStack(spacing: 8) {
-                HStack(spacing: 6) {
-                    Text("History")
-                        .font(.headline)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    HStack(spacing: 6) {
+                        Text("History")
+                            .font(.headline)
 
-                    Text(countBadgeText)
-                        .font(.system(size: 10, weight: .medium, design: .monospaced))
-                        .foregroundStyle(countBadgeForegroundColor)
-                        .lineLimit(1)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(pillBackgroundColor)
-                        .clipShape(Capsule())
-                        .overlay(
-                            Capsule()
-                                .strokeBorder(pillBorderColor, lineWidth: 0.75)
-                        )
+                        Text(countBadgeText)
+                            .font(.system(size: 10, weight: .medium, design: .monospaced))
+                            .foregroundStyle(countBadgeForegroundColor)
+                            .lineLimit(1)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(pillBackgroundColor)
+                            .clipShape(Capsule())
+                            .overlay(
+                                Capsule()
+                                    .strokeBorder(pillBorderColor, lineWidth: 0.75)
+                            )
+                    }
+
+                    Spacer(minLength: 8)
+
+                    Toggle(isOn: Binding(
+                        get: { viewModel.isHistoryEnabled },
+                        set: { viewModel.isHistoryEnabled = $0 }
+                    )) {
+                        Text("Save")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .help("Automatically save exported, copied, or imported QR codes offline")
                 }
 
-                Spacer(minLength: 8)
-
-                Toggle(isOn: Binding(
-                    get: { viewModel.isHistoryEnabled },
-                    set: { viewModel.isHistoryEnabled = $0 }
-                )) {
-                    Text("Save")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .help("Automatically save exported, copied, or imported QR codes offline")
+                Text("Stored locally on this Mac • Pause saving for sensitive data")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.9)
             }
 
             Divider()

@@ -20,8 +20,8 @@ extension QRCodeViewModel {
     }
 
     /// Captures the active QR payload into a privacy-first `QRHistoryPayloadSnapshot`.
-    /// For `.wifi`, captures strictly non-sensitive network metadata — NEVER `wifiPassword`
-    /// (including for `WPA2-Enterprise (EAP)` networks).
+    /// For `.wifi`, captures strictly non-sensitive network metadata — NEVER `wifiPassword`,
+    /// `wifiEAPIdentity`, or `wifiEAPAnonymousIdentity`.
     @MainActor
     func currentHistoryPayloadSnapshot() -> QRHistoryPayloadSnapshot? {
         guard isPayloadValid else { return nil }
@@ -36,10 +36,8 @@ extension QRCodeViewModel {
                 ssid: wifiSSID.trimmingCharacters(in: .whitespacesAndNewlines),
                 encryption: wifiEncryption,
                 isHidden: wifiIsHidden,
-                eapIdentity: isEAP ? wifiEAPIdentity.trimmingCharacters(in: .whitespacesAndNewlines) : "",
                 eapMethod: isEAP ? wifiEAPMethod.rawValue : "",
-                eapPhase2Method: isEAP && wifiEAPMethod.supportsPhase2 ? wifiEAPPhase2Method.rawValue : "",
-                eapAnonymousIdentity: isEAP ? wifiEAPAnonymousIdentity.trimmingCharacters(in: .whitespacesAndNewlines) : ""
+                eapPhase2Method: isEAP && wifiEAPMethod.supportsPhase2 ? wifiEAPPhase2Method.rawValue : ""
             )
 
         case .vcard:
@@ -140,8 +138,9 @@ extension QRCodeViewModel {
 
     /// Restores a saved history entry's payload, caption text, and visual design snapshot.
     ///
-    /// - For `.wifi`, explicitly resets `wifiPassword` to `""` so a previous network's
-    ///   password never leaks into the restored SSID.
+    /// - For `.wifi`, explicitly resets `wifiPassword`, `wifiEAPIdentity`, and
+    ///   `wifiEAPAnonymousIdentity` to `""` so a previous network's credentials or
+    ///   identities never leak into the restored SSID.
     /// - Wraps the design snapshot restoration inside Step 2's undoable style mutation
     ///   (`"Restore History"`) so `⌘Z` cleanly reverts the visual styling.
     @MainActor
@@ -168,20 +167,18 @@ extension QRCodeViewModel {
             let ssid,
             let encryption,
             let isHidden,
-            let eapIdentity,
             let eapMethod,
-            let eapPhase2Method,
-            let eapAnonymousIdentity
+            let eapPhase2Method
         ):
             selectedType = .wifi
             wifiSSID = ssid
             wifiPassword = ""
             wifiEncryption = encryption
             wifiIsHidden = isHidden
-            wifiEAPIdentity = eapIdentity
+            wifiEAPIdentity = ""
             wifiEAPMethod = QRWiFiEAPMethod.from(rawValue: eapMethod) ?? .peap
             wifiEAPPhase2Method = QRWiFiPhase2Method.from(rawValue: eapPhase2Method)
-            wifiEAPAnonymousIdentity = eapAnonymousIdentity
+            wifiEAPAnonymousIdentity = ""
 
         case .contact(let contact):
             selectedType = .vcard
@@ -205,8 +202,12 @@ extension QRCodeViewModel {
 
         isHistoryPopoverPresented = false
         switch entry.payload {
-        case .wifi:
-            postFeedback("Restored Wi-Fi QR — re-enter password for privacy")
+        case .wifi(_, let encryption, _, _, _):
+            if QRWiFiSecurityType.from(rawOrWireValue: encryption) == .wpa2EAP {
+                postFeedback("Restored Wi-Fi QR — re-enter credentials for privacy")
+            } else {
+                postFeedback("Restored Wi-Fi QR — re-enter password for privacy")
+            }
         case .urlOrText, .contact:
             postFeedback("Restored QR from History")
         }
