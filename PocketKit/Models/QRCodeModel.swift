@@ -836,6 +836,75 @@ enum QRSocialPlatform: String, CaseIterable, Identifiable, Hashable, Sendable, C
     nonisolated var label: String { rawValue }
     nonisolated var displayTitle: String { rawValue }
 
+    /// Concise display name for compact grid tiles and action buttons (e.g. `"X"`).
+    nonisolated var shortName: String {
+        switch self {
+        case .x:
+            return "X"
+        case .linkedin, .github, .instagram, .threads, .reddit, .youtube, .facebook, .telegram:
+            return rawValue
+        }
+    }
+
+    /// Live inline URL prefix displayed ahead of the handle input field.
+    nonisolated var urlDisplayPrefix: String {
+        switch self {
+        case .linkedin: return "linkedin.com/in/"
+        case .github: return "github.com/"
+        case .instagram: return "instagram.com/"
+        case .x: return "x.com/"
+        case .threads: return "threads.com/@"
+        case .reddit: return "reddit.com/u/"
+        case .youtube: return "youtube.com/@"
+        case .facebook: return "facebook.com/"
+        case .telegram: return "t.me/"
+        }
+    }
+
+    /// Clean placeholder shown after `urlDisplayPrefix` without duplicating `@` or `u/`.
+    nonisolated var inlineHandlePlaceholder: String {
+        switch self {
+        case .threads, .youtube:
+            return "handle"
+        case .linkedin, .github, .instagram, .x, .reddit, .facebook, .telegram:
+            return "username"
+        }
+    }
+
+    /// High-contrast, scan-safe solid brand foreground color applied to the QR code.
+    nonisolated var brandForegroundColor: Color {
+        switch self {
+        case .linkedin:
+            return Color(red: 0x0A / 255.0, green: 0x66 / 255.0, blue: 0xC2 / 255.0)
+        case .github:
+            return Color(red: 0x18 / 255.0, green: 0x17 / 255.0, blue: 0x17 / 255.0)
+        case .instagram:
+            return Color(red: 0xC1 / 255.0, green: 0x35 / 255.0, blue: 0x84 / 255.0)
+        case .x:
+            return Color(red: 0x0F / 255.0, green: 0x14 / 255.0, blue: 0x19 / 255.0)
+        case .threads:
+            return Color(red: 0x10 / 255.0, green: 0x10 / 255.0, blue: 0x10 / 255.0)
+        case .reddit:
+            return Color(red: 0xD9 / 255.0, green: 0x3A / 255.0, blue: 0x00 / 255.0)
+        case .youtube:
+            return Color(red: 0xCC / 255.0, green: 0x00 / 255.0, blue: 0x00 / 255.0)
+        case .facebook:
+            return Color(red: 0x18 / 255.0, green: 0x77 / 255.0, blue: 0xF2 / 255.0)
+        case .telegram:
+            return Color(red: 0x00 / 255.0, green: 0x77 / 255.0, blue: 0xB5 / 255.0)
+        }
+    }
+
+    /// Indicates monochrome dark brand marks that require light ink in Dark Mode UI chrome.
+    nonisolated var isDarkBrandAccent: Bool {
+        switch self {
+        case .github, .x, .threads:
+            return true
+        case .linkedin, .instagram, .reddit, .youtube, .facebook, .telegram:
+            return false
+        }
+    }
+
     nonisolated var handlePlaceholder: String {
         switch self {
         case .reddit:

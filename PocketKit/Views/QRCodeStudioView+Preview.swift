@@ -14,15 +14,15 @@ import UniformTypeIdentifiers
 
 extension QRCodeStudioView {
     /// Computes a balanced square QR preview dimension that scales smoothly from
-    /// 960x600 up to wide/fullscreen windows so Preview, Inspector, and Export Resolution
-    /// fit cleanly in the right column without clipping or overflow.
+    /// 960x600 up to wide/fullscreen windows so Preview and the full spacious Inspector
+    /// appear immediately on launch inside the scrollable right column without clipping.
     private func previewImageSize(
         availableWidth: CGFloat,
         availableHeight: CGFloat
     ) -> CGFloat {
-        let maxByHeight = max(116, min(320, (availableHeight - 360) * 0.48))
-        let maxByWidth = max(116, availableWidth - 88)
-        return min(320, min(maxByHeight, maxByWidth))
+        let maxByHeight = max(148, min(268, (availableHeight - 320) * 0.46))
+        let maxByWidth = max(148, availableWidth - 88)
+        return min(268, min(maxByHeight, maxByWidth))
     }
 
     // Live QR Preview Card: Import button, QR image, WCAG contrast badge, metadata pills, export actions, and drop target

@@ -175,7 +175,7 @@ struct QRCodeStudioView: View {
         let innerHeight = max(0, size.height - outerPadding * 2)
 
         return HStack(alignment: .top, spacing: columnSpacing) {
-            // Left Column (~55%): Full-Height Content Card (flush top) + Bottom-Pinned Export Resolution
+            // Left Column (~55%): Full-Height Content Card (flush top & bottom)
             leftWorkspaceContent(
                 isCompactHeight: isCompactHeight,
                 fillsAvailableHeight: true
@@ -183,11 +183,10 @@ struct QRCodeStudioView: View {
             .frame(width: columnWidths.left, height: innerHeight, alignment: .top)
             .padding(.vertical, outerPadding)
 
-            // Right Column (~45%): Live Preview & Tabbed Studio Inspector
+            // Right Column (~45%): Single Smooth ScrollView (Preview + Full-Height Inspector + Export Resolution)
             rightWorkspaceColumn(
                 columnWidth: columnWidths.right,
                 availableHeight: size.height,
-                innerHeight: innerHeight,
                 verticalPadding: outerPadding,
                 isCompactHeight: isCompactHeight
             )
@@ -226,9 +225,9 @@ struct QRCodeStudioView: View {
                     StudioInspectorCard(
                         viewModel: viewModel,
                         selectedTab: $selectedInspectorTab,
-                        isCompactHeight: true,
-                        fillsAvailableHeight: false
+                        isCompactHeight: true
                     )
+                    .fixedSize(horizontal: false, vertical: true)
 
                     ExportResolutionCard(
                         viewModel: viewModel,
@@ -262,45 +261,47 @@ struct QRCodeStudioView: View {
         )
     }
 
-    // MARK: - Right Column: Live Preview, Tabbed Studio Inspector & Export Resolution
+    // MARK: - Right Column: Single Smooth ScrollView (Preview + Full-Height Inspector + Export Resolution)
 
     private func rightWorkspaceColumn(
         columnWidth: CGFloat,
         availableHeight: CGFloat,
-        innerHeight: CGFloat,
         verticalPadding: CGFloat,
         isCompactHeight: Bool
     ) -> some View {
-        let cardSpacing: CGFloat = isCompactHeight ? 10 : 14
+        let cardSpacing: CGFloat = isCompactHeight ? 12 : 14
 
-        return VStack(alignment: .center, spacing: cardSpacing) {
-            previewCard(
-                columnWidth: columnWidth,
-                availableHeight: availableHeight,
-                isCompactHeight: isCompactHeight,
-                fixedImageSize: nil,
-                fillsAvailableHeight: false
-            )
-            .fixedSize(horizontal: false, vertical: true)
+        return ScrollView(.vertical, showsIndicators: true) {
+            VStack(alignment: .center, spacing: cardSpacing) {
+                previewCard(
+                    columnWidth: columnWidth,
+                    availableHeight: availableHeight,
+                    isCompactHeight: isCompactHeight,
+                    fixedImageSize: nil,
+                    fillsAvailableHeight: false
+                )
+                .fixedSize(horizontal: false, vertical: true)
 
-            StudioInspectorCard(
-                viewModel: viewModel,
-                selectedTab: $selectedInspectorTab,
-                isCompactHeight: isCompactHeight,
-                fillsAvailableHeight: true
-            )
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                StudioInspectorCard(
+                    viewModel: viewModel,
+                    selectedTab: $selectedInspectorTab,
+                    isCompactHeight: isCompactHeight
+                )
+                .fixedSize(horizontal: false, vertical: true)
 
-            ExportResolutionCard(
-                viewModel: viewModel,
-                exportSize: $exportSize,
-                isCompactHeight: isCompactHeight
-            )
-            .fixedSize(horizontal: false, vertical: true)
+                ExportResolutionCard(
+                    viewModel: viewModel,
+                    exportSize: $exportSize,
+                    isCompactHeight: isCompactHeight
+                )
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .top)
+            .padding(.vertical, verticalPadding)
         }
-        .frame(width: columnWidth, height: innerHeight, alignment: .top)
-        .padding(.vertical, verticalPadding)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(width: columnWidth)
+        .frame(maxHeight: .infinity, alignment: .top)
         .background(Color(nsColor: .controlBackgroundColor))
         .overlay(feedbackOverlay)
     }

@@ -59,40 +59,24 @@ extension QRCodeStudioView {
 
         var body: some View {
             let horizontalPadding: CGFloat = isCompactHeight ? 12 : 14
-            let verticalPadding: CGFloat = isCompactHeight ? 10 : 14
+            let verticalPadding: CGFloat = isCompactHeight ? 12 : 14
 
-            VStack(alignment: .leading, spacing: isCompactHeight ? 8 : 12) {
-                // Pinned Inspector Header + Native Liquid Glass Tab Switcher
+            VStack(alignment: .leading, spacing: isCompactHeight ? 10 : 12) {
+                // Inspector Header + Native Liquid Glass Tab Switcher
                 ViewThatFits(in: .horizontal) {
                     inspectorHeaderRow(tabControlSize: .regular)
                     inspectorHeaderRow(tabControlSize: .small)
                 }
-                .padding(.horizontal, horizontalPadding)
 
                 Divider()
-                    .padding(.horizontal, horizontalPadding)
 
-                // Tab Body: smoothly scrollable inside the card when vertical space is tight
-                if fillsAvailableHeight {
-                    ScrollView(.vertical, showsIndicators: true) {
-                        inspectorTabBody
-                            .padding(.horizontal, horizontalPadding)
-                            .padding(.bottom, 2)
-                    }
-                    .scrollBounceBehavior(.basedOnSize)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                } else {
-                    inspectorTabBody
-                        .padding(.horizontal, horizontalPadding)
-                }
+                // Natural full-height Tab Body (parent right-column ScrollView handles scrolling)
+                inspectorTabBody
             }
+            .padding(.horizontal, horizontalPadding)
             .padding(.vertical, verticalPadding)
-            .frame(
-                maxWidth: .infinity,
-                minHeight: fillsAvailableHeight ? 96 : nil,
-                maxHeight: fillsAvailableHeight ? .infinity : nil,
-                alignment: .topLeading
-            )
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .fixedSize(horizontal: false, vertical: true)
             .background(adaptiveCardBackground)
             .cornerRadius(12)
             .overlay(

@@ -7,6 +7,7 @@
 //
 
 import Foundation
+import AppKit
 
 extension QRCodeViewModel {
     // MARK: - Email (`mailto:` — RFC 6068)
@@ -335,6 +336,94 @@ extension QRCodeViewModel {
 
     func clearSocialFields() {
         socialDraft = QRSocialPayload()
+    }
+
+    /// Applies the active social platform's scan-safe solid brand foreground color
+    /// as a single undoable style mutation (disabling gradient if active).
+    @MainActor
+    func applySocialBrandColor() {
+        let platform = socialPlatform
+        let targetColor = platform.brandForegroundColor
+        guard useGradient || foregroundColor != targetColor else { return }
+        performUndoableStyleMutation(actionName: "\(platform.shortName) Brand Color") {
+            if useGradient {
+                useGradient = false
+            }
+            foregroundColor = targetColor
+        }
+    }
+
+    /// Clean caption text for the active social profile (`"@<handle>"` when a handle
+    /// is entered, or `"Follow on <Platform>"` when empty).
+    var suggestedSocialCaption: String {
+        let platform = socialPlatform
+        let trimmedRaw = socialHandle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedRaw.isEmpty else {
+            return "Follow on \(platform.shortName)"
+        }
+
+        let extracted: String
+        if let url = URL(string: encodedSocialPayload),
+           let host = url.host,
+           !host.isEmpty {
+            let components = url.pathComponents.filter { $0 != "/" && !$0.isEmpty }
+            if let last = components.last, !last.isEmpty {
+                extracted = last
+            } else {
+                extracted = trimmedRaw
+            }
+        } else {
+            extracted = trimmedRaw
+        }
+
+        let cleaned = extracted
+            .trimmingCharacters(in: CharacterSet(charactersIn: "@/"))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        guard !cleaned.isEmpty else {
+            return "Follow on \(platform.shortName)"
+        }
+
+        return String("@\(cleaned)".prefix(Self.maxCaptionLength))
+    }
+
+    /// Applies a rendered vector brand badge to the active mode's Center Logo slot
+    /// as a single undoable style mutation, ensuring High error correction for scanning.
+    @MainActor
+    func applySocialCenterLogo(_ image: NSImage) {
+        let platform = socialPlatform
+        performUndoableStyleMutation(actionName: "\(platform.shortName) Center Logo") {
+            let wasSuppressing = isSuppressingGeneration
+            isSuppressingGeneration = true
+            logo = image
+            centerImageFitMode = .fit
+            if !autoBoostErrorCorrectionForCenterMark && storedCorrectionLevel != .high {
+                storedCorrectionLevel = .high
+            }
+            isSuppressingGeneration = wasSuppressing
+            if !wasSuppressing {
+                generateQRCode()
+            }
+        }
+    }
+
+    /// Enables and populates the active mode's bottom Caption with a clean handle or
+    /// platform label as a single undoable style mutation.
+    @MainActor
+    func applySocialQuickCaption() {
+        let platform = socialPlatform
+        let targetCaption = suggestedSocialCaption
+        guard captionText != targetCaption || captionPosition != .bottom else { return }
+        performUndoableStyleMutation(actionName: "\(platform.shortName) Quick Caption") {
+            let wasSuppressing = isSuppressingGeneration
+            isSuppressingGeneration = true
+            captionPosition = .bottom
+            captionText = targetCaption
+            isSuppressingGeneration = wasSuppressing
+            if !wasSuppressing {
+                generateQRCode()
+            }
+        }
     }
 
     // MARK: - Unified Template Payload & Sample Helpers
