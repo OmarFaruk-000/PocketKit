@@ -1181,11 +1181,206 @@ struct NamedDimension: Identifiable, Hashable, Sendable {
 }
 
 struct ConversionRecord: Identifiable, Codable, Equatable, Hashable, Sendable {
-    var id: UUID = UUID()
+    var id: UUID
     let category: String
     let fromValue: String
     let fromUnit: String
     let toValue: String
     let toUnit: String
     let timestamp: Date
+    let fromUnitID: String?
+    let toUnitID: String?
+    let storageModeRawValue: String?
+
+    nonisolated init(
+        id: UUID = UUID(),
+        category: String,
+        fromValue: String,
+        fromUnit: String,
+        toValue: String,
+        toUnit: String,
+        timestamp: Date,
+        fromUnitID: String? = nil,
+        toUnitID: String? = nil,
+        storageModeRawValue: String? = nil
+    ) {
+        self.id = id
+        self.category = category
+        self.fromValue = fromValue
+        self.fromUnit = fromUnit
+        self.toValue = toValue
+        self.toUnit = toUnit
+        self.timestamp = timestamp
+        self.fromUnitID = fromUnitID
+        self.toUnitID = toUnitID
+        self.storageModeRawValue = storageModeRawValue
+    }
+
+    nonisolated var formattedEquation: String {
+        let fromDisplay = Self.displayUnitLabel(for: fromUnit)
+        let toDisplay = Self.displayUnitLabel(for: toUnit)
+        return "\(fromValue) \(fromDisplay) = \(toValue) \(toDisplay)"
+    }
+
+    nonisolated private static func displayUnitLabel(for rawUnit: String) -> String {
+        let trimmed = rawUnit.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasSuffix(")"),
+              let openParenIndex = trimmed.lastIndex(of: "("),
+              openParenIndex < trimmed.index(before: trimmed.endIndex) else {
+            return trimmed
+        }
+
+        let symbolStart = trimmed.index(after: openParenIndex)
+        let symbolEnd = trimmed.index(before: trimmed.endIndex)
+        let extracted = trimmed[symbolStart..<symbolEnd]
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return extracted.isEmpty ? trimmed : extracted
+    }
+}
+
+struct PinnedConversionPair: Identifiable, Codable, Equatable, Hashable, Sendable {
+    var id: UUID
+    let categoryRawValue: String
+    let fromUnitID: String
+    let toUnitID: String
+    let fromUnitName: String
+    let toUnitName: String
+    let fromSymbol: String
+    let toSymbol: String
+    let storageModeRawValue: String
+    let createdAt: Date
+
+    nonisolated init(
+        id: UUID = UUID(),
+        categoryRawValue: String,
+        fromUnitID: String,
+        toUnitID: String,
+        fromUnitName: String,
+        toUnitName: String,
+        fromSymbol: String,
+        toSymbol: String,
+        storageModeRawValue: String = DigitalStorageMode.siDecimal.rawValue,
+        createdAt: Date = Date()
+    ) {
+        self.id = id
+        self.categoryRawValue = categoryRawValue
+        self.fromUnitID = fromUnitID
+        self.toUnitID = toUnitID
+        self.fromUnitName = fromUnitName
+        self.toUnitName = toUnitName
+        self.fromSymbol = fromSymbol
+        self.toSymbol = toSymbol
+        self.storageModeRawValue = storageModeRawValue
+        self.createdAt = createdAt
+    }
+
+    nonisolated var pairSignature: String {
+        "\(categoryRawValue)|\(storageModeRawValue)|\(fromUnitID)->\(toUnitID)"
+    }
+}
+
+struct CategoryUnitPreference: Codable, Equatable, Hashable, Sendable {
+    let fromUnitID: String
+    let toUnitID: String
+    let storageModeRawValue: String?
+
+    nonisolated init(
+        fromUnitID: String,
+        toUnitID: String,
+        storageModeRawValue: String? = nil
+    ) {
+        self.fromUnitID = fromUnitID
+        self.toUnitID = toUnitID
+        self.storageModeRawValue = storageModeRawValue
+    }
+}
+
+struct UnitConverterPreferences: Codable, Equatable, Sendable {
+    var lastSelectedCategoryRawValue: String?
+    var digitalStorageModeRawValue: String
+    var decimalPrecision: Int
+    var typographyBasePx: Double
+    var categoryUnits: [String: CategoryUnitPreference]
+
+    nonisolated init(
+        lastSelectedCategoryRawValue: String? = nil,
+        digitalStorageModeRawValue: String = DigitalStorageMode.siDecimal.rawValue,
+        decimalPrecision: Int = 2,
+        typographyBasePx: Double = 16.0,
+        categoryUnits: [String: CategoryUnitPreference] = [:]
+    ) {
+        self.lastSelectedCategoryRawValue = lastSelectedCategoryRawValue
+        self.digitalStorageModeRawValue = digitalStorageModeRawValue
+        self.decimalPrecision = decimalPrecision
+        self.typographyBasePx = typographyBasePx
+        self.categoryUnits = categoryUnits
+    }
+
+    nonisolated static let `default` = UnitConverterPreferences()
+
+    private enum CodingKeys: String, CodingKey {
+        case lastSelectedCategoryRawValue
+        case digitalStorageModeRawValue
+        case decimalPrecision
+        case typographyBasePx
+        case categoryUnits
+    }
+
+    nonisolated init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.lastSelectedCategoryRawValue = try container.decodeIfPresent(
+            String.self,
+            forKey: .lastSelectedCategoryRawValue
+        )
+        self.digitalStorageModeRawValue = try container.decodeIfPresent(
+            String.self,
+            forKey: .digitalStorageModeRawValue
+        ) ?? DigitalStorageMode.siDecimal.rawValue
+        self.decimalPrecision = try container.decodeIfPresent(
+            Int.self,
+            forKey: .decimalPrecision
+        ) ?? 2
+        self.typographyBasePx = try container.decodeIfPresent(
+            Double.self,
+            forKey: .typographyBasePx
+        ) ?? 16.0
+        self.categoryUnits = try container.decodeIfPresent(
+            [String: CategoryUnitPreference].self,
+            forKey: .categoryUnits
+        ) ?? [:]
+    }
+
+    nonisolated func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(lastSelectedCategoryRawValue, forKey: .lastSelectedCategoryRawValue)
+        try container.encode(digitalStorageModeRawValue, forKey: .digitalStorageModeRawValue)
+        try container.encode(decimalPrecision, forKey: .decimalPrecision)
+        try container.encode(typographyBasePx, forKey: .typographyBasePx)
+        try container.encode(categoryUnits, forKey: .categoryUnits)
+    }
+}
+
+struct UnitConverterSnapshot: Equatable, Sendable {
+    let category: ConversionCategory
+    let digitalStorageMode: DigitalStorageMode
+    let fromUnitIndex: Int
+    let toUnitIndex: Int
+    let fromValueString: String
+    let decimalPrecision: Int
+
+    nonisolated init(
+        category: ConversionCategory,
+        digitalStorageMode: DigitalStorageMode,
+        fromUnitIndex: Int,
+        toUnitIndex: Int,
+        fromValueString: String,
+        decimalPrecision: Int
+    ) {
+        self.category = category
+        self.digitalStorageMode = digitalStorageMode
+        self.fromUnitIndex = fromUnitIndex
+        self.toUnitIndex = toUnitIndex
+        self.fromValueString = fromValueString
+        self.decimalPrecision = decimalPrecision
+    }
 }
