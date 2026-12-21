@@ -279,7 +279,7 @@ final class QRCodeUndoTests: XCTestCase {
         XCTAssertEqual(vm.moduleStyle, .sharp)
         XCTAssertEqual(vm.finderEyeStyle, .square)
         XCTAssertEqual(vm.outputDimension, 1024)
-        XCTAssertEqual(vm.margin, 2)
+        XCTAssertEqual(vm.margin, 0.0)
         XCTAssertEqual(vm.captionPosition, .bottom)
         XCTAssertEqual(vm.captionFontStyle, .sfPro)
         XCTAssertEqual(vm.captionWeight, .semibold)

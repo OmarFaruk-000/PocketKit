@@ -18,14 +18,15 @@ struct QRLocationMapPreview: View {
 
     @State private var reachability = QRNetworkReachability()
     @State private var locationHelper = QRLocationRequestHelper()
-    @State private var lastPlacedCoordinate: QRMapCoordinate?
+    @State private var mapTapNonce: Int = 0
     @State private var isLocating = false
     @State private var statusMessage: String?
     @State private var messageDismissTask: Task<Void, Never>?
 
     @Environment(\.colorScheme) private var colorScheme
 
-    private static let defaultSpan = MKCoordinateSpan(latitudeDelta: 0.05, longitudeDelta: 0.05)
+    private static let localZoomMeters: CLLocationDistance = 1_000
+    private static let closeZoomLatitudeDeltaThreshold: CLLocationDegrees = 0.015
 
     /// Validated map coordinate derived from the latitude/longitude text fields.
     fileprivate struct QRMapCoordinate: Equatable {
@@ -81,11 +82,6 @@ struct QRLocationMapPreview: View {
             messageDismissTask?.cancel()
             messageDismissTask = nil
         }
-        .onChange(of: coordinate) { _, newValue in
-            if newValue != lastPlacedCoordinate {
-                lastPlacedCoordinate = nil
-            }
-        }
     }
 
     // MARK: - Online Map
@@ -94,8 +90,10 @@ struct QRLocationMapPreview: View {
         QRLocationMKMapView(
             coordinate: coordinate,
             markerTitle: markerTitle,
-            lastPlacedCoordinate: lastPlacedCoordinate,
-            defaultSpan: Self.defaultSpan,
+            forceLocalZoomNonce: viewModel.locationMapFocusNonce,
+            mapTapNonce: mapTapNonce,
+            localZoomMeters: Self.localZoomMeters,
+            closeZoomLatitudeDeltaThreshold: Self.closeZoomLatitudeDeltaThreshold,
             onTapCoordinate: { tapped in
                 placePin(at: tapped)
             }
@@ -190,11 +188,7 @@ struct QRLocationMapPreview: View {
         let latitudeText = String(format: "%.6f", latitude)
         let longitudeText = String(format: "%.6f", longitude)
 
-        if let parsedLat = QRCodeService.parseLatitude(latitudeText),
-           let parsedLon = QRCodeService.parseLongitude(longitudeText) {
-            lastPlacedCoordinate = QRMapCoordinate(latitude: parsedLat.value, longitude: parsedLon.value)
-        }
-
+        mapTapNonce &+= 1
         viewModel.locationLatitude = latitudeText
         viewModel.locationLongitude = longitudeText
     }
@@ -208,10 +202,8 @@ struct QRLocationMapPreview: View {
             isLocating = false
             switch outcome {
             case .located(let latitude, let longitude):
-                // Clear the tap marker so the camera follows the located coordinate.
-                lastPlacedCoordinate = nil
-                viewModel.locationLatitude = String(format: "%.6f", latitude)
-                viewModel.locationLongitude = String(format: "%.6f", longitude)
+                viewModel.applyCurrentLocation(latitude: latitude, longitude: longitude)
+                viewModel.locationMapFocusNonce &+= 1
             case .denied:
                 showStatusMessage("Location access is off. Allow PocketKit in System Settings › Privacy & Security › Location Services, or enter coordinates manually.")
             case .unavailable:
@@ -238,6 +230,7 @@ struct QRLocationMapPreview: View {
 @MainActor
 private final class QRLocationMapHostView: NSView {
     let mapView: MKMapView
+    var onDidMoveToWindow: (() -> Void)?
 
     override init(frame frameRect: NSRect) {
         self.mapView = MKMapView(frame: NSRect(origin: .zero, size: frameRect.size))
@@ -267,6 +260,13 @@ private final class QRLocationMapHostView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil {
+            onDidMoveToWindow?()
+        }
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -310,18 +310,30 @@ private final class QRLocationMapHostView: NSView {
 private struct QRLocationMKMapView: NSViewRepresentable {
     let coordinate: QRLocationMapPreview.QRMapCoordinate?
     let markerTitle: String
-    let lastPlacedCoordinate: QRLocationMapPreview.QRMapCoordinate?
-    let defaultSpan: MKCoordinateSpan
+    let forceLocalZoomNonce: Int
+    let mapTapNonce: Int
+    let localZoomMeters: CLLocationDistance
+    let closeZoomLatitudeDeltaThreshold: CLLocationDegrees
     let onTapCoordinate: (CLLocationCoordinate2D) -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(defaultSpan: defaultSpan, onTapCoordinate: onTapCoordinate)
+        Coordinator(
+            localZoomMeters: localZoomMeters,
+            closeZoomLatitudeDeltaThreshold: closeZoomLatitudeDeltaThreshold,
+            onTapCoordinate: onTapCoordinate
+        )
     }
 
     func makeNSView(context: Context) -> QRLocationMapHostView {
         let hostView = QRLocationMapHostView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
         let mapView = hostView.mapView
         mapView.delegate = context.coordinator
+
+        let coordinator = context.coordinator
+        hostView.onDidMoveToWindow = { [weak mapView, weak coordinator] in
+            guard let mapView, let coordinator else { return }
+            coordinator.applyPendingRegionIfNeeded(on: mapView)
+        }
 
         let clickRecognizer = NSClickGestureRecognizer(
             target: context.coordinator,
@@ -336,7 +348,8 @@ private struct QRLocationMKMapView: NSViewRepresentable {
             mapView: mapView,
             coordinate: coordinate,
             markerTitle: markerTitle,
-            lastPlacedCoordinate: lastPlacedCoordinate
+            forceLocalZoomNonce: forceLocalZoomNonce,
+            mapTapNonce: mapTapNonce
         )
         return hostView
     }
@@ -347,7 +360,8 @@ private struct QRLocationMKMapView: NSViewRepresentable {
             mapView: hostView.mapView,
             coordinate: coordinate,
             markerTitle: markerTitle,
-            lastPlacedCoordinate: lastPlacedCoordinate
+            forceLocalZoomNonce: forceLocalZoomNonce,
+            mapTapNonce: mapTapNonce
         )
     }
 
@@ -355,20 +369,24 @@ private struct QRLocationMKMapView: NSViewRepresentable {
     final class Coordinator: NSObject, MKMapViewDelegate, NSGestureRecognizerDelegate {
         private static let markerReuseID = "QRLocationPinMarker"
 
-        private let defaultSpan: MKCoordinateSpan
+        private let localZoomMeters: CLLocationDistance
+        private let closeZoomLatitudeDeltaThreshold: CLLocationDegrees
         var onTapCoordinate: (CLLocationCoordinate2D) -> Void
 
-        private var visibleSpan: MKCoordinateSpan
+        private var hasPerformedInitialSync = false
         private var lastSyncedCoordinate: QRLocationMapPreview.QRMapCoordinate?
+        private var lastForceLocalZoomNonce: Int = 0
+        private var lastMapTapNonce: Int = 0
+        private var pendingWindowRegion: MKCoordinateRegion?
         private var currentAnnotation: MKPointAnnotation?
-        private var isUpdatingRegionProgrammatically = false
 
         init(
-            defaultSpan: MKCoordinateSpan,
+            localZoomMeters: CLLocationDistance,
+            closeZoomLatitudeDeltaThreshold: CLLocationDegrees,
             onTapCoordinate: @escaping (CLLocationCoordinate2D) -> Void
         ) {
-            self.defaultSpan = defaultSpan
-            self.visibleSpan = defaultSpan
+            self.localZoomMeters = localZoomMeters
+            self.closeZoomLatitudeDeltaThreshold = closeZoomLatitudeDeltaThreshold
             self.onTapCoordinate = onTapCoordinate
         }
 
@@ -376,12 +394,22 @@ private struct QRLocationMKMapView: NSViewRepresentable {
             mapView: MKMapView,
             coordinate: QRLocationMapPreview.QRMapCoordinate?,
             markerTitle: String,
-            lastPlacedCoordinate: QRLocationMapPreview.QRMapCoordinate?
+            forceLocalZoomNonce: Int,
+            mapTapNonce: Int
         ) {
+            let isInitialSync = !hasPerformedInitialSync
+            hasPerformedInitialSync = true
+
             let previousCoordinate = lastSyncedCoordinate
+            let didForceLocalZoom = !isInitialSync && forceLocalZoomNonce != lastForceLocalZoomNonce
+            let didTapMap = !isInitialSync && mapTapNonce != lastMapTapNonce
+
             lastSyncedCoordinate = coordinate
+            lastForceLocalZoomNonce = forceLocalZoomNonce
+            lastMapTapNonce = mapTapNonce
 
             guard let coordinate else {
+                pendingWindowRegion = nil
                 if let existing = currentAnnotation {
                     mapView.removeAnnotation(existing)
                     currentAnnotation = nil
@@ -412,15 +440,67 @@ private struct QRLocationMKMapView: NSViewRepresentable {
                 currentAnnotation = annotation
             }
 
-            // Recenter camera only when coordinates changed externally (not from clicking the map).
-            guard coordinate != previousCoordinate else { return }
-            if coordinate == lastPlacedCoordinate { return }
+            let coordinateChanged = coordinate != previousCoordinate
+            guard isInitialSync || coordinateChanged || didForceLocalZoom || didTapMap else {
+                return
+            }
 
-            let span = previousCoordinate == nil ? defaultSpan : visibleSpan
-            let region = MKCoordinateRegion(center: clCoord, span: span)
-            isUpdatingRegionProgrammatically = true
+            // Smart close-zoom preservation: if the user already manually zoomed in
+            // to street/neighborhood level and clicks on the map to fine-tune the pin,
+            // smoothly re-center on the new pin without zooming back out.
+            if didTapMap, !didForceLocalZoom, !isInitialSync, previousCoordinate != nil {
+                let currentSpan = mapView.region.span
+                let isAlreadyCloseZoom = currentSpan.latitudeDelta.isFinite
+                    && currentSpan.longitudeDelta.isFinite
+                    && currentSpan.latitudeDelta > 0
+                    && currentSpan.longitudeDelta > 0
+                    && currentSpan.latitudeDelta <= closeZoomLatitudeDeltaThreshold
+
+                if isAlreadyCloseZoom {
+                    pendingWindowRegion = nil
+                    mapView.setCenter(clCoord, animated: true)
+                    return
+                }
+            }
+
+            // Frame a crisp ~1,000m × 1,000m local neighborhood region centered on the pin.
+            let region = localNeighborhoodRegion(for: clCoord)
+            if mapView.window == nil {
+                pendingWindowRegion = region
+                mapView.setRegion(region, animated: false)
+            } else {
+                pendingWindowRegion = nil
+                mapView.setRegion(region, animated: !isInitialSync)
+            }
+        }
+
+        func applyPendingRegionIfNeeded(on mapView: MKMapView) {
+            guard mapView.window != nil, let region = pendingWindowRegion else { return }
+            pendingWindowRegion = nil
             mapView.setRegion(region, animated: false)
-            isUpdatingRegionProgrammatically = false
+        }
+
+        private func localNeighborhoodRegion(for coordinate: CLLocationCoordinate2D) -> MKCoordinateRegion {
+            let region = MKCoordinateRegion(
+                center: coordinate,
+                latitudinalMeters: localZoomMeters,
+                longitudinalMeters: localZoomMeters
+            )
+            let latDelta = region.span.latitudeDelta
+            let lonDelta = region.span.longitudeDelta
+            if latDelta.isFinite, lonDelta.isFinite, latDelta > 0, lonDelta > 0 {
+                return MKCoordinateRegion(
+                    center: coordinate,
+                    span: MKCoordinateSpan(
+                        latitudeDelta: min(latDelta, 180),
+                        longitudeDelta: min(lonDelta, 360)
+                    )
+                )
+            }
+            return MKCoordinateRegion(
+                center: coordinate,
+                span: MKCoordinateSpan(latitudeDelta: 0.009, longitudeDelta: 0.009)
+            )
         }
 
         @objc func handleMapClick(_ recognizer: NSClickGestureRecognizer) {
@@ -439,14 +519,6 @@ private struct QRLocationMKMapView: NSViewRepresentable {
             shouldRecognizeSimultaneouslyWith otherGestureRecognizer: NSGestureRecognizer
         ) -> Bool {
             true
-        }
-
-        func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
-            guard !isUpdatingRegionProgrammatically else { return }
-            let span = mapView.region.span
-            if span.latitudeDelta > 0, span.longitudeDelta > 0 {
-                visibleSpan = span
-            }
         }
 
         func mapView(_ mapView: MKMapView, viewFor annotation: any MKAnnotation) -> MKAnnotationView? {

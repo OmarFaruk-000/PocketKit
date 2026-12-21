@@ -9,6 +9,10 @@ import SwiftUI
 
 @main
 struct PocketKitApp: App {
+    init() {
+        QRCodeService.cleanupTemporaryShareFiles()
+    }
+
     var body: some Scene {
         WindowGroup(id: "main") {
             ContentView()

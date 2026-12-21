@@ -2725,14 +2725,21 @@ final class QRCodeCoreAndParserTests: XCTestCase {
         // 5. Verify in-memory live thumbnail rendering succeeds and never encodes redacted credentials
         let wpa2Thumbnail = try XCTUnwrap(vm.savedQRThumbnailImage(for: savedWPA2))
         let eapThumbnail = try XCTUnwrap(vm.savedQRThumbnailImage(for: savedEAP))
-        if let decodedWPA2 = QRCodeService.decodeQRPayload(from: wpa2Thumbnail) {
-            XCTAssertFalse(decodedWPA2.contains(wpa2Password))
-        }
-        if let decodedEAP = QRCodeService.decodeQRPayload(from: eapThumbnail) {
-            XCTAssertFalse(decodedEAP.contains(eapPassword))
-            XCTAssertFalse(decodedEAP.contains(eapIdentity))
-            XCTAssertFalse(decodedEAP.contains(eapAnonIdentity))
-        }
+        let decodedWPA2 = try XCTUnwrap(
+            QRCodeService.decodeQRPayload(from: wpa2Thumbnail),
+            "Expected in-memory saved WPA2 QR thumbnail to decode cleanly"
+        )
+        XCTAssertTrue(decodedWPA2.contains("HomeWPA2Net"))
+        XCTAssertFalse(decodedWPA2.contains(wpa2Password))
+
+        let decodedEAP = try XCTUnwrap(
+            QRCodeService.decodeQRPayload(from: eapThumbnail),
+            "Expected in-memory saved WPA2-EAP QR thumbnail to decode cleanly"
+        )
+        XCTAssertTrue(decodedEAP.contains("CorpEAPNet"))
+        XCTAssertFalse(decodedEAP.contains(eapPassword))
+        XCTAssertFalse(decodedEAP.contains(eapIdentity))
+        XCTAssertFalse(decodedEAP.contains(eapAnonIdentity))
 
         // 6. Recursively verify the store directory contains ZERO `.png` thumbnail files
         //    and NO `QRFolderThumbnails` directory
@@ -2881,6 +2888,103 @@ final class QRCodeCoreAndParserTests: XCTestCase {
         XCTAssertEqual(reloadedAfterRenameReplace[0].id, workFolder.id)
         XCTAssertEqual(reloadedAfterRenameReplace[0].name, "WIFI")
         XCTAssertEqual(reloadedAfterRenameReplace[0].items.map(\.id), [workItem.id])
+    }
+
+    // MARK: - 23. Silent Temporary QR Share File Cleanup & Live GPS Location Label Reset
+
+    func testCleanupTemporaryShareFilesRemovesOnlyPocketKitShareArtifacts() throws {
+        let isolatedRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PocketKitShareCleanupTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: isolatedRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: isolatedRoot) }
+
+        let fileManager = FileManager.default
+
+        // 1. PocketKit share directory with nested exported QR PNGs (e.g. Wi-Fi, Contact)
+        let shareDir = isolatedRoot.appendingPathComponent(
+            QRCodeService.temporaryShareDirectoryName,
+            isDirectory: true
+        )
+        try fileManager.createDirectory(at: shareDir, withIntermediateDirectories: true)
+        let nestedWiFiPNG = shareDir.appendingPathComponent("PocketKit-WiFi.png", isDirectory: false)
+        let nestedContactPNG = shareDir.appendingPathComponent("PocketKit-Contact.png", isDirectory: false)
+        try Data([0x89, 0x50, 0x4E, 0x47]).write(to: nestedWiFiPNG, options: .atomic)
+        try Data([0x89, 0x50, 0x4E, 0x47]).write(to: nestedContactPNG, options: .atomic)
+
+        // 2. Top-level PocketKit-QR*.png files
+        let directSharePNG = isolatedRoot.appendingPathComponent("PocketKit-QR.png", isDirectory: false)
+        let suffixedSharePNG = isolatedRoot.appendingPathComponent("PocketKit-QR-12345.png", isDirectory: false)
+        try Data([0x89, 0x50, 0x4E, 0x47]).write(to: directSharePNG, options: .atomic)
+        try Data([0x89, 0x50, 0x4E, 0x47]).write(to: suffixedSharePNG, options: .atomic)
+
+        // 3. Unrelated sibling files & subdirectories that MUST remain untouched
+        let unrelatedPNG = isolatedRoot.appendingPathComponent("OtherApp-Export.png", isDirectory: false)
+        let unrelatedText = isolatedRoot.appendingPathComponent("PocketKit-QR.txt", isDirectory: false)
+        let unrelatedDir = isolatedRoot.appendingPathComponent("UnrelatedTempFolder", isDirectory: true)
+        let unrelatedNestedPNG = unrelatedDir.appendingPathComponent("PocketKit-QR.png", isDirectory: false)
+        try Data([0x89, 0x50, 0x4E, 0x47]).write(to: unrelatedPNG, options: .atomic)
+        try Data("keep me".utf8).write(to: unrelatedText, options: .atomic)
+        try fileManager.createDirectory(at: unrelatedDir, withIntermediateDirectories: true)
+        try Data([0x89, 0x50, 0x4E, 0x47]).write(to: unrelatedNestedPNG, options: .atomic)
+
+        QRCodeService.cleanupTemporaryShareFiles(in: isolatedRoot)
+
+        XCTAssertFalse(fileManager.fileExists(atPath: shareDir.path))
+        XCTAssertFalse(fileManager.fileExists(atPath: nestedWiFiPNG.path))
+        XCTAssertFalse(fileManager.fileExists(atPath: nestedContactPNG.path))
+        XCTAssertFalse(fileManager.fileExists(atPath: directSharePNG.path))
+        XCTAssertFalse(fileManager.fileExists(atPath: suffixedSharePNG.path))
+
+        XCTAssertTrue(fileManager.fileExists(atPath: unrelatedPNG.path))
+        XCTAssertTrue(fileManager.fileExists(atPath: unrelatedText.path))
+        XCTAssertTrue(fileManager.fileExists(atPath: unrelatedDir.path))
+        XCTAssertTrue(fileManager.fileExists(atPath: unrelatedNestedPNG.path))
+
+        // Missing directory must be a safe silent no-op
+        let missingDir = isolatedRoot.appendingPathComponent("DoesNotExist", isDirectory: true)
+        QRCodeService.cleanupTemporaryShareFiles(in: missingDir)
+    }
+
+    @MainActor
+    func testApplyCurrentLocationClearsStaleSampleLabelAndUpdatesCoordinates() {
+        let (vm, tempRoot, suiteName) = makeIsolatedViewModel()
+        defer { cleanupIsolatedViewModel(tempRoot: tempRoot, suiteName: suiteName) }
+
+        vm.inputMode = .location
+        vm.locationFormat = .appleMaps
+
+        // Sample fills Dhaka coordinates + "Dhaka, Bangladesh" while preserving format
+        vm.applySample()
+        XCTAssertEqual(vm.locationLatitude, "23.8103")
+        XCTAssertEqual(vm.locationLongitude, "90.4125")
+        XCTAssertEqual(vm.locationLabel, "Dhaka, Bangladesh")
+        XCTAssertEqual(vm.locationFormat, .appleMaps)
+        XCTAssertTrue(vm.payload.contains("Dhaka"))
+
+        // Applying live GPS coordinates updates lat/lon, clears stale label, and preserves format
+        vm.applyCurrentLocation(latitude: 37.334606, longitude: -122.009102)
+        XCTAssertEqual(vm.locationLatitude, "37.334606")
+        XCTAssertEqual(vm.locationLongitude, "-122.009102")
+        XCTAssertEqual(vm.locationLabel, "")
+        XCTAssertEqual(vm.locationFormat, .appleMaps)
+        XCTAssertTrue(vm.isPayloadValid)
+        XCTAssertEqual(vm.payload, "https://maps.apple.com/?ll=37.334606,-122.009102")
+        XCTAssertFalse(vm.payload.contains("Dhaka"))
+
+        // Manual Place Label editing remains intact after locating
+        vm.locationLabel = "Apple Park"
+        XCTAssertEqual(vm.locationLabel, "Apple Park")
+        XCTAssertEqual(vm.payload, "https://maps.apple.com/?ll=37.334606,-122.009102&q=Apple%20Park")
+
+        // Subsequent live GPS locate also clears any previously entered custom label
+        vm.locationFormat = .googleMaps
+        vm.applyCurrentLocation(latitude: 51.507351, longitude: -0.127758)
+        XCTAssertEqual(vm.locationLatitude, "51.507351")
+        XCTAssertEqual(vm.locationLongitude, "-0.127758")
+        XCTAssertEqual(vm.locationLabel, "")
+        XCTAssertEqual(vm.locationFormat, .googleMaps)
+        XCTAssertEqual(vm.payload, "https://maps.google.com/?q=51.507351,-0.127758")
+        XCTAssertFalse(vm.payload.contains("Apple"))
     }
 }
 
