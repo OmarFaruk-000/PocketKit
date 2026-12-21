@@ -169,7 +169,7 @@ struct QRBatchExportSheet: View {
                 HStack(spacing: 6) {
                     Image(systemName: "paintbrush")
                         .font(PocketTypography.meta)
-                    Text("Uses active Studio style, colors & logo • Fast batch mode")
+                    Text("Uses active Studio style, colors & logo • Offline Batch Export")
                         .font(PocketTypography.helper)
                 }
                 .foregroundStyle(.secondary)
