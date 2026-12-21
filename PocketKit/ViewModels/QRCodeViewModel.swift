@@ -46,17 +46,10 @@ struct ShareableQRPNG: Transferable, Sendable {
     }
 
     nonisolated static var transferRepresentation: some TransferRepresentation {
-        FileRepresentation(exportedContentType: .png) { item in
-            let directory = FileManager.default.temporaryDirectory
-                .appendingPathComponent("PocketKitShare", isDirectory: true)
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let fileURL = directory.appendingPathComponent(item.suggestedFilename, isDirectory: false)
-            try item.pngData.write(to: fileURL, options: .atomic)
-            return SentTransferredFile(fileURL)
-        }
         DataRepresentation(exportedContentType: .png) { item in
             item.pngData
         }
+        .suggestedFileName { $0.suggestedFilename }
     }
 }
 
