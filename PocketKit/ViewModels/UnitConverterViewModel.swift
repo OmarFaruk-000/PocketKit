@@ -8,6 +8,7 @@
 import SwiftUI
 import Observation
 
+@MainActor
 @Observable
 final class UnitConverterViewModel {
     var selectedCategory: ConversionCategory = .length {
@@ -65,21 +66,35 @@ final class UnitConverterViewModel {
     }
 
     var fromUnit: NamedDimension {
-        guard fromUnitIndex < currentUnits.count else { return currentUnits[0] }
+        guard fromUnitIndex >= 0, fromUnitIndex < currentUnits.count else { return currentUnits[0] }
         return currentUnits[fromUnitIndex]
     }
 
     var toUnit: NamedDimension {
-        guard toUnitIndex < currentUnits.count else { return currentUnits[min(1, currentUnits.count - 1)] }
+        guard toUnitIndex >= 0, toUnitIndex < currentUnits.count else { return currentUnits[min(1, currentUnits.count - 1)] }
         return currentUnits[toUnitIndex]
     }
 
     var isBelowAbsoluteZero: Bool {
-        guard selectedCategory == .temperature,
-              let value = sanitizeValue(fromValueString),
-              let kelvinUnit = currentUnits.first(where: { $0.name.contains("Kelvin") }) else { return false }
-        let kelvin = UnitConversionService.shared.convert(value: value, from: fromUnit, to: kelvinUnit)
-        return kelvin < -1e-9
+        guard let value = sanitizeValue(fromValueString) else { return false }
+        return UnitConversionService.shared.isBelowAbsoluteZero(value: value, unit: fromUnit)
+    }
+
+    var activeFormula: UnitFormulaInfo {
+        UnitFormulaAndCompoundService.shared.formula(from: fromUnit, to: toUnit)
+    }
+
+    var activeCompoundReadout: CompoundMeasurement? {
+        guard let value = sanitizeValue(fromValueString) else { return nil }
+        return UnitFormulaAndCompoundService.shared.compoundReadout(
+            value: value,
+            unit: fromUnit,
+            category: selectedCategory
+        )
+    }
+
+    var isExpressionInput: Bool {
+        UnitExpressionParser.isExpression(fromValueString)
     }
 
     init() { resetUnits() }
@@ -92,7 +107,7 @@ final class UnitConverterViewModel {
     }
 
     private func sanitizeValue(_ string: String) -> Double? {
-        Double(string.replacingOccurrences(of: ",", with: ""))
+        UnitExpressionParser.parseValue(string)
     }
 
     func convertFromSource() {
@@ -153,9 +168,15 @@ final class UnitConverterViewModel {
     }
 
     func loadFromHistory(_ record: ConversionRecord) {
-        if let category = ConversionCategory(rawValue: record.category) { selectedCategory = category }
-        if let fromIndex = currentUnits.firstIndex(where: { $0.name == record.fromUnit }) { fromUnitIndex = fromIndex }
-        if let toIndex = currentUnits.firstIndex(where: { $0.name == record.toUnit }) { toUnitIndex = toIndex }
+        if let category = ConversionCategory(rawValue: record.category) {
+            selectedCategory = category
+        }
+        if let fromIndex = selectedCategory.unitIndex(matchingStoredName: record.fromUnit, mode: digitalStorageMode) {
+            fromUnitIndex = fromIndex
+        }
+        if let toIndex = selectedCategory.unitIndex(matchingStoredName: record.toUnit, mode: digitalStorageMode) {
+            toUnitIndex = toIndex
+        }
         fromValueString = record.fromValue
         convertFromSource()
     }
@@ -175,7 +196,7 @@ final class UnitConverterViewModel {
     }
 }
 
-struct ConvertedValue: Identifiable {
+struct ConvertedValue: Identifiable, Sendable {
     var id: String { name }
     let name: String
     let value: String
