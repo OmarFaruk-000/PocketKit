@@ -2,735 +2,507 @@
 //  UnitConverterView.swift
 //  PocketKit
 //
-//  Created by Md. Omar Faruk on 12/9/26.
-//
 
-import SwiftUI
 import AppKit
+import SwiftUI
+
+// MARK: - Focused Scene Menu Bar Command Target
+
+/// Stable scene-level reference target published via `.focusedSceneValue` while
+/// `UnitConverterView` is active. Keeping object identity (`===`) constant across
+/// view updates prevents macOS menu re-diffing and flickering while open.
+@Observable
+@MainActor
+final class UnitConverterCommandTarget: Equatable {
+    var canSave: Bool = false
+    var canCopyResult: Bool = false
+    var canSwap: Bool = false
+    var canUndo: Bool = false
+    var canRedo: Bool = false
+
+    @ObservationIgnored var focusSmartBar: () -> Void = {}
+    @ObservationIgnored var swapUnits: () -> Void = {}
+    @ObservationIgnored var saveToHistory: () -> Void = {}
+    @ObservationIgnored var copyResult: () -> Void = {}
+    @ObservationIgnored var copyEquation: () -> Void = {}
+    @ObservationIgnored var togglePin: () -> Void = {}
+    @ObservationIgnored var toggleHistory: () -> Void = {}
+    @ObservationIgnored var toggleFavorites: () -> Void = {}
+    @ObservationIgnored var toggleGuide: () -> Void = {}
+    @ObservationIgnored var undo: () -> Void = {}
+    @ObservationIgnored var redo: () -> Void = {}
+
+    nonisolated static func == (lhs: UnitConverterCommandTarget, rhs: UnitConverterCommandTarget) -> Bool {
+        lhs === rhs
+    }
+
+    func clearHandlers() {
+        focusSmartBar = {}
+        swapUnits = {}
+        saveToHistory = {}
+        copyResult = {}
+        copyEquation = {}
+        togglePin = {}
+        toggleHistory = {}
+        toggleFavorites = {}
+        toggleGuide = {}
+        undo = {}
+        redo = {}
+    }
+}
+
+private struct UnitConverterCommandTargetKey: FocusedValueKey {
+    typealias Value = UnitConverterCommandTarget
+}
+
+extension FocusedValues {
+    var unitConverterCommandTarget: UnitConverterCommandTarget? {
+        get { self[UnitConverterCommandTargetKey.self] }
+        set { self[UnitConverterCommandTargetKey.self] = newValue }
+    }
+}
+
+// MARK: - Text-Field-Safe Scoped Undo/Redo Key Monitor
+
+/// Lifecycle-managed local key-down monitor that handles `⌘Z` / `⇧⌘Z` for
+/// converter state undo/redo without intercepting native undo/redo inside text
+/// controls or modal sheets.
+@MainActor
+private final class UnitConverterUndoKeyMonitor {
+    nonisolated(unsafe) private var eventMonitor: Any?
+    private var onUndo: (() -> Bool)?
+    private var onRedo: (() -> Bool)?
+
+    func start(
+        onUndo: @escaping () -> Bool,
+        onRedo: @escaping () -> Bool
+    ) {
+        self.onUndo = onUndo
+        self.onRedo = onRedo
+        guard eventMonitor == nil else { return }
+
+        eventMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard Thread.isMainThread else { return event }
+            let handled = MainActor.assumeIsolated {
+                self?.handleKeyDown(event) ?? false
+            }
+            return handled ? nil : event
+        }
+    }
+
+    func stop() {
+        onUndo = nil
+        onRedo = nil
+        guard let monitor = eventMonitor else { return }
+        NSEvent.removeMonitor(monitor)
+        eventMonitor = nil
+    }
+
+    deinit {
+        if let monitor = eventMonitor {
+            NSEvent.removeMonitor(monitor)
+        }
+    }
+
+    private func handleKeyDown(_ event: NSEvent) -> Bool {
+        guard event.charactersIgnoringModifiers?.lowercased() == "z" else {
+            return false
+        }
+
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let isUndo = modifiers == .command
+        let isRedo = modifiers == [.command, .shift]
+        guard isUndo || isRedo else {
+            return false
+        }
+
+        guard let keyWindow = NSApp.keyWindow,
+              keyWindow.attachedSheet == nil,
+              !Self.isTextInputResponder(keyWindow.firstResponder) else {
+            return false
+        }
+
+        return isUndo ? (onUndo?() ?? false) : (onRedo?() ?? false)
+    }
+
+    private static func isTextInputResponder(_ responder: NSResponder?) -> Bool {
+        responder is NSTextView || responder is NSTextField || responder is NSText
+    }
+}
 
 struct UnitConverterView: View {
-    @State private var viewModel = UnitConverterViewModel()
-    @State private var inputText: String = "1"
-    @State private var lastValidInput: String = "1"
-    @State private var showInvalidInputAlert: Bool = false
-    @State private var history: [ConversionRecord] = []
+    private struct CommandSyncState: Equatable {
+        let fromValueString: String
+        let toValueString: String
+        let fromUnitIndex: Int
+        let toUnitIndex: Int
+        let selectedCategory: ConversionCategory
+        let canUndo: Bool
+        let canRedo: Bool
+    }
+
+    @State private var viewModel: UnitConverterViewModel
+    @State private var commandTarget = UnitConverterCommandTarget()
+    @State private var undoKeyMonitor = UnitConverterUndoKeyMonitor()
+    @FocusState private var isSmartBarFocused: Bool
+
+    @State private var isFavoritesPresented: Bool = false
+    @State private var isHistoryPresented: Bool = false
+    @State private var isGuidePresented: Bool = false
+
     @State private var showFeedback: Bool = false
     @State private var feedbackMessage: String = ""
     @State private var feedbackIsError: Bool = false
-    @State private var copiedHistoryID: UUID?
+    @State private var feedbackTask: Task<Void, Never>?
+
     @State private var pendingDeleteEntry: ConversionRecord?
     @State private var showDeleteConfirmation: Bool = false
-    @State private var showClearConfirmation: Bool = false
     @State private var showBulkDeleteConfirmation: Bool = false
-    private let historyService = HistoryStorageService.shared
+    @State private var showClearConfirmation: Bool = false
+    @State private var showInvalidInputAlert: Bool = false
 
-    var body: some View {
-        ZStack(alignment: .bottom) {
-            GeometryReader { geometry in
-                let detailWidth = geometry.size.width
-                let showSideHistory = detailWidth >= 1000
-                let contentWidth = showSideHistory ? detailWidth - 281 : detailWidth
-                let horizontalPadding: CGFloat = contentWidth >= 820 ? 24 : 16
-
-                if showSideHistory {
-                    HStack(spacing: 0) {
-                        mainConverterScroll(
-                            includeHistoryBelow: false,
-                            horizontalPadding: horizontalPadding
-                        )
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                        Divider()
-
-                        HistorySidebar(
-                            history: $history,
-                            viewModel: viewModel,
-                            copiedHistoryID: $copiedHistoryID,
-                            onDelete: { item in
-                                pendingDeleteEntry = item
-                                showDeleteConfirmation = true
-                            },
-                            onClear: { showClearConfirmation = true },
-                            onBulkDelete: { showBulkDeleteConfirmation = true },
-                            onLoad: loadHistoryItem
-                        )
-                            .frame(width: 280)
-                            .background(Color(nsColor: .windowBackgroundColor))
-                    }
-                } else {
-                    mainConverterScroll(
-                        includeHistoryBelow: true,
-                        horizontalPadding: horizontalPadding
-                    )
-                }
-            }
-
-            if showFeedback {
-                Text(feedbackMessage)
-                    .font(PocketTypography.controlMedium)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .background(feedbackIsError ? Color.red.opacity(0.9) : Color(nsColor: .controlBackgroundColor))
-                    .foregroundColor(feedbackIsError ? .white : .primary)
-                    .cornerRadius(8)
-                    .shadow(color: .black.opacity(0.15), radius: 8, x: 0, y: 4)
-                    .padding(.bottom, 20)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                    .zIndex(1)
-            }
-        }
-        .animation(.spring(response: 0.3, dampingFraction: 0.8), value: showFeedback)
-        .onAppear {
-            loadHistory()
-            syncInputFromViewModel(viewModel.fromValueString)
-        }
-        .onChange(of: viewModel.fromValueString) { _, newValue in
-            syncInputFromViewModel(newValue)
-        }
-        .alert("Numbers Only", isPresented: $showInvalidInputAlert) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text("Enter digits (0–9), a decimal point (.), a minus sign (-), or 'e' for scientific notation.")
-        }
-        .alert(Text("Delete This Calculation?"), isPresented: $showDeleteConfirmation, actions: {
-            Button("Delete", role: .destructive) {
-                if let item = pendingDeleteEntry { deleteHistoryItem(item) }
-            }
-            Button("Cancel", role: .cancel) {}
-        }, message: { Text("This entry will be permanently removed from your conversion history.") })
-        .alert("Clear History?", isPresented: $showClearConfirmation, actions: {
-            Button("Clear History", role: .destructive) {
-                history.removeAll()
-                historyService.saveHistory(history)
-            }
-            Button("Cancel", role: .cancel) {}
-        }, message: { Text("All calculations will be deleted. This action cannot be undone.") })
-        .alert(Text(viewModel.selectedHistoryIDs.count == 1 ? "Delete 1 Calculation?" : "Delete \(viewModel.selectedHistoryIDs.count) Calculations?"), isPresented: $showBulkDeleteConfirmation, actions: {
-            Button("Delete", role: .destructive) {
-                history.removeAll { viewModel.selectedHistoryIDs.contains($0.id) }
-                historyService.saveHistory(history)
-                viewModel.selectedHistoryIDs.removeAll()
-                viewModel.isEditingHistory = false
-            }
-            Button("Cancel", role: .cancel) {}
-        }, message: { Text(viewModel.selectedHistoryIDs.count == 1 ? "This entry will be permanently removed from your conversion history." : "This will permanently remove the selected entries from your conversion history.") })
-    }
-
-    private func mainConverterScroll(includeHistoryBelow: Bool = false, horizontalPadding: CGFloat = 24) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                categoryBar
-                    .padding(.horizontal, horizontalPadding)
-                    .padding(.top, 16)
-                heroInputCard
-                    .padding(.horizontal, horizontalPadding)
-                equivalentGrid
-                    .padding(.horizontal, horizontalPadding)
-
-                if includeHistoryBelow && !history.isEmpty {
-                    StackedHistorySection(
-                        history: $history,
-                        viewModel: viewModel,
-                        copiedHistoryID: $copiedHistoryID,
-                        onDelete: { item in
-                            pendingDeleteEntry = item
-                            showDeleteConfirmation = true
-                        },
-                        onClear: { showClearConfirmation = true },
-                        onBulkDelete: { showBulkDeleteConfirmation = true },
-                        onLoad: loadHistoryItem
-                    )
-                    .padding(.horizontal, horizontalPadding)
-                }
-            }
-            .padding(.vertical, 16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .background(Color(nsColor: .controlBackgroundColor))
-    }
-
-    private var categoryBar: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            LiquidGlassSegmentedControl(
-                selection: $viewModel.selectedCategory,
-                items: ConversionCategory.allCases,
-                controlSize: .regular,
-                label: { $0.rawValue }
-            )
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityLabel("Unit Category")
-
-            TextField("Filter units...", text: Binding(
-                get: { viewModel.searchText },
-                set: { viewModel.searchText = $0 }
-            ))
-            .font(PocketTypography.control)
-            .textFieldStyle(.plain)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
-            .background(Color(nsColor: .textBackgroundColor))
-            .cornerRadius(8)
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.secondary.opacity(0.2), lineWidth: 1))
-        }
-    }
-
-    private var heroInputCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 12) {
-                Text("CONVERT FROM")
-                    .font(PocketTypography.fieldLabel)
-                    .tracking(0.4)
-                    .foregroundColor(.secondary)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                Spacer()
-                sourceUnitPicker
-            }
-
-            if viewModel.selectedCategory == .digitalStorage {
-                HStack(spacing: 12) {
-                    Text("Storage Standard")
-                        .font(PocketTypography.fieldLabel)
-                        .foregroundColor(.secondary)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                    Spacer()
-                    Picker("Storage Standard", selection: $viewModel.digitalStorageMode) {
-                        Text("SI (1000)").tag(DigitalStorageMode.siDecimal)
-                        Text("IEC (1024)").tag(DigitalStorageMode.binaryIEC)
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.segmented)
-                    .frame(width: 164)
-                    .controlSize(.regular)
-                }
-            }
-
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 10) {
-                    TextField("0.0", text: $inputText)
-                        .font(.system(size: 32, weight: .bold, design: .rounded))
-                        .monospacedDigit()
-                        .textFieldStyle(.plain)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 10)
-                        .background(Color(nsColor: .textBackgroundColor))
-                        .cornerRadius(8)
-                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.secondary.opacity(0.2), lineWidth: 1))
-                        .onChange(of: inputText) { _, newValue in
-                            handleUserInputChange(newValue)
-                        }
-
-                    Button { viewModel.fromValueString = "0" } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 16))
-                            .foregroundColor(.secondary)
-                    }
-                    .buttonStyle(.plain)
-
-                    Button {
-                        PasteboardHelper.copy(text: viewModel.fromValueString)
-                        showFeedback(message: "Copied value", isError: false)
-                    } label: {
-                        Image(systemName: "doc.on.doc")
-                            .font(.system(size: 15))
-                            .foregroundColor(.accentColor)
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                if viewModel.isBelowAbsoluteZero {
-                    Text("Below absolute zero (-273.15 °C / 0 K) — physically impossible temperature")
-                        .font(PocketTypography.helper)
-                        .foregroundColor(.orange)
-                        .padding(.leading, 4)
-                }
-            }
-
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .center, spacing: 12) {
-                    precisionPicker
-                    Spacer()
-                    saveToHistoryButton
-                }
-                VStack(alignment: .leading, spacing: 10) {
-                    precisionPicker
-                    saveToHistoryButton
-                }
-            }
-        }
-        .padding(18)
-        .background(Color(nsColor: .controlBackgroundColor))
-        .cornerRadius(12)
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.secondary.opacity(0.2), lineWidth: 1))
-    }
-
-    private var sourceUnitPicker: some View {
-        Picker("", selection: $viewModel.fromUnitIndex) {
-            ForEach(0..<viewModel.currentUnits.count, id: \.self) { index in
-                Text(viewModel.currentUnits[index].name).tag(index)
-            }
-        }
-        .font(PocketTypography.control)
-        .labelsHidden()
-        .pickerStyle(.menu)
-        .frame(minWidth: 148)
-    }
-
-    private var precisionPicker: some View {
-        HStack(spacing: 10) {
-            Text("Precision")
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-                .font(PocketTypography.fieldLabel)
-                .foregroundColor(.secondary)
-
-            Picker("Precision", selection: $viewModel.decimalPrecision) {
-                ForEach([2, 4, 6, 8], id: \.self) { prec in
-                    Text("\(prec)").tag(prec)
-                }
-            }
-            .labelsHidden()
-            .pickerStyle(.segmented)
-            .frame(width: 148)
-        }
-    }
-
-    private var saveToHistoryButton: some View {
-        Button {
-            guard let record = viewModel.makeRecord() else {
-                showFeedback(message: "Nothing to save", isError: true)
-                return
-            }
-            history.insert(record, at: 0)
-            historyService.saveHistory(history)
-            showFeedback(message: "Saved to history", isError: false)
-        } label: {
-            Text("Save to History")
-                .font(PocketTypography.controlMedium)
-        }
-        .buttonStyle(.borderedProminent)
-        .fixedSize(horizontal: true, vertical: false)
-    }
-
-    private var equivalentGrid: some View {
-        LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 204, maximum: 360), spacing: 12)],
-            spacing: 12
-        ) {
-            ForEach(viewModel.allConversions.filter { viewModel.searchText.isEmpty || $0.name.localizedCaseInsensitiveContains(viewModel.searchText) }) { conversion in
-                UnitResultCard(
-                    conversion: conversion,
-                    fromUnit: viewModel.fromUnit,
-                    onUse: {
-                        if let index = viewModel.currentUnits.firstIndex(where: { $0.name == conversion.name }) {
-                            viewModel.fromUnitIndex = index
-                            viewModel.fromValueString = conversion.value.replacingOccurrences(of: ",", with: "")
-                        }
-                    },
-                    onCopy: {
-                        PasteboardHelper.copy(text: conversion.value)
-                        showFeedback(message: "Copied \(conversion.value)", isError: false)
-                    }
-                )
-            }
-        }
-    }
-
-    private func loadHistoryItem(_ item: ConversionRecord) {
-        viewModel.loadFromHistory(item)
-        let normalized = viewModel.fromValueString.replacingOccurrences(of: ",", with: "")
-        if normalized != viewModel.fromValueString {
-            viewModel.fromValueString = normalized
-        }
-        syncInputFromViewModel(viewModel.fromValueString)
-        showFeedback(message: "Loaded \(item.fromValue) \(item.fromUnit)", isError: false)
-    }
-
-    private func handleUserInputChange(_ newValue: String) {
-        // Ignore no-op updates caused by programmatic syncs or invalid-edit restoration.
-        if newValue == lastValidInput {
-            return
-        }
-
-        if Self.isValidNumericInput(newValue) {
-            lastValidInput = newValue
-            if viewModel.fromValueString != newValue {
-                viewModel.fromValueString = newValue
-            }
-        } else {
-            inputText = lastValidInput
-            NSSound.beep()
-            if !showInvalidInputAlert {
-                showInvalidInputAlert = true
-            }
-        }
-    }
-
-    private func syncInputFromViewModel(_ value: String) {
-        let normalized = value.replacingOccurrences(of: ",", with: "")
-        if lastValidInput != normalized {
-            lastValidInput = normalized
-        }
-        if inputText != normalized {
-            inputText = normalized
-        }
-    }
-
-    /// Validates numeric editing inputs: empty, optional leading `-`, ASCII digits `0-9`,
-    /// at most one `.` before any exponent, and optional scientific notation (`e`/`E` after
-    /// at least one digit, optionally followed by a single `+` or `-` and digits).
-    private static func isValidNumericInput(_ text: String) -> Bool {
-        if text.isEmpty { return true }
-
-        var hasMantissaDigit = false
-        var hasDecimalPoint = false
-        var hasExponent = false
-        var hasExponentSign = false
-        var hasExponentDigit = false
-
-        for (index, scalar) in text.unicodeScalars.enumerated() {
-            switch scalar {
-            case "0"..."9":
-                if hasExponent {
-                    hasExponentDigit = true
-                } else {
-                    hasMantissaDigit = true
-                }
-
-            case ".":
-                if hasDecimalPoint || hasExponent {
-                    return false
-                }
-                hasDecimalPoint = true
-
-            case "-":
-                if index == 0 {
-                    continue
-                } else if hasExponent && !hasExponentSign && !hasExponentDigit {
-                    hasExponentSign = true
-                } else {
-                    return false
-                }
-
-            case "+":
-                if hasExponent && !hasExponentSign && !hasExponentDigit {
-                    hasExponentSign = true
-                } else {
-                    return false
-                }
-
-            case "e", "E":
-                if hasExponent || !hasMantissaDigit {
-                    return false
-                }
-                hasExponent = true
-
-            default:
-                return false
-            }
-        }
-
-        return true
-    }
-
-    private func deleteHistoryItem(_ item: ConversionRecord) {
-        history.removeAll(where: { $0.id == item.id })
-        historyService.saveHistory(history)
-    }
-
-    private func loadHistory() {
-        history = historyService.loadHistory()
-    }
-
-    private func showFeedback(message: String, isError: Bool) {
-        feedbackMessage = message
-        feedbackIsError = isError
-        withAnimation { showFeedback = true }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-            withAnimation { showFeedback = false }
-        }
-    }
-}
-
-private struct HistorySidebar: View {
-    @Binding var history: [ConversionRecord]
-    var viewModel: UnitConverterViewModel
-    @Binding var copiedHistoryID: UUID?
-    let onDelete: (ConversionRecord) -> Void
-    let onClear: () -> Void
-    let onBulkDelete: () -> Void
-    let onLoad: (ConversionRecord) -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text("Recent")
-                    .font(PocketTypography.cardTitle)
-                Spacer()
-                if !history.isEmpty {
-                    if viewModel.isEditingHistory {
-                        Button("Done") { viewModel.isEditingHistory = false; viewModel.deselectAllHistory() }
-                            .font(PocketTypography.controlMedium)
-                    } else {
-                        Button("Edit") { viewModel.isEditingHistory = true }
-                            .font(PocketTypography.controlMedium)
-                        Button("Clear") { onClear() }
-                            .font(PocketTypography.controlMedium)
-                    }
-                }
-            }
-            .padding(16)
-
-            if viewModel.isEditingHistory {
-                HStack {
-                    Button(viewModel.selectedHistoryIDs.count == history.count ? "Deselect All" : "Select All") {
-                        if viewModel.selectedHistoryIDs.count == history.count { viewModel.deselectAllHistory() }
-                        else { viewModel.selectAllHistory(history) }
-                    }
-                    .font(PocketTypography.fieldLabel)
-                    .foregroundStyle(Color.accentColor)
-                    .buttonStyle(.plain)
-
-                    Spacer()
-
-                    let count = viewModel.selectedHistoryIDs.count
-                    Button("Delete Selected (\(count))") {
-                        onBulkDelete()
-                    }
-                    .disabled(count == 0)
-                    .font(PocketTypography.fieldLabel)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(
-                        Capsule()
-                            .fill(count > 0 ? Color.red : Color.primary.opacity(0.08))
-                    )
-                    .foregroundStyle(count > 0 ? Color.white : Color.secondary)
-                    .buttonStyle(.plain)
-                }
-                .padding(.horizontal, 14)
-                .padding(.bottom, 8)
-            }
-
-            List(history) { item in
-                historyRow(item)
-            }
-            .listStyle(.sidebar)
-        }
-    }
-
-    private func historyRow(_ item: ConversionRecord) -> some View {
-        HStack(spacing: 12) {
-            if viewModel.isEditingHistory {
-                Button { viewModel.toggleHistorySelection(item.id) } label: {
-                    Image(systemName: viewModel.selectedHistoryIDs.contains(item.id) ? "checkmark.circle.fill" : "circle")
-                        .foregroundStyle(viewModel.selectedHistoryIDs.contains(item.id) ? Color.accentColor : Color.secondary)
-                }
-                .buttonStyle(.plain)
-            }
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text("\(item.fromValue) \(extractSymbol(from: item.fromUnit))  →  \(item.toValue) \(extractSymbol(from: item.toUnit))")
-                    .font(PocketTypography.controlMedium.weight(.semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(Color.primary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-
-                Text("\(cleanUnitName(item.fromUnit)) to \(cleanUnitName(item.toUnit))")
-                    .font(PocketTypography.helper)
-                    .foregroundStyle(Color.secondary)
-                    .lineLimit(1)
-            }
-
-            Spacer()
-
-            if !viewModel.isEditingHistory {
-                if copiedHistoryID == item.id {
-                    Image(systemName: "checkmark").foregroundColor(.green)
-                } else {
-                    Button {
-                        PasteboardHelper.copy(text: item.toValue)
-                        copiedHistoryID = item.id
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { copiedHistoryID = nil }
-                    } label: { Image(systemName: "doc.on.doc") }.buttonStyle(.plain)
-
-                    Button { onDelete(item) } label: { Image(systemName: "trash") }.buttonStyle(.plain)
-                }
-            }
-        }
-        .padding(.vertical, 8)
-        .padding(.horizontal, 14)
-        .contentShape(Rectangle())
-        .onTapGesture { if !viewModel.isEditingHistory { onLoad(item) } else { viewModel.toggleHistorySelection(item.id) } }
-        .contextMenu {
-            Button("Restore Conversion") { onLoad(item) }
-            Button("Copy Converted Value") { PasteboardHelper.copy(text: item.toValue) }
-            Button("Delete") { onDelete(item) }
-        }
-    }
-
-    private func extractSymbol(from name: String) -> String {
-        if let open = name.firstIndex(of: "("),
-           let close = name.lastIndex(of: ")"),
-           open < close {
-            return String(name[name.index(after: open)..<close])
-        }
-        return ""
-    }
-
-    private func cleanUnitName(_ name: String) -> String {
-        if let range = name.range(of: " (", options: .backwards) {
-            return String(name[..<range.lowerBound])
-        }
-        return name
-    }
-}
-
-private struct StackedHistorySection: View {
-    @Binding var history: [ConversionRecord]
-    var viewModel: UnitConverterViewModel
-    @Binding var copiedHistoryID: UUID?
-    let onDelete: (ConversionRecord) -> Void
-    let onClear: () -> Void
-    let onBulkDelete: () -> Void
-    let onLoad: (ConversionRecord) -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Recent")
-                    .font(PocketTypography.cardTitle)
-                Spacer()
-                if !history.isEmpty {
-                    if viewModel.isEditingHistory {
-                        Button("Done") { viewModel.isEditingHistory = false; viewModel.deselectAllHistory() }
-                            .font(PocketTypography.controlMedium)
-                    } else {
-                        Button("Edit") { viewModel.isEditingHistory = true }
-                            .font(PocketTypography.controlMedium)
-                        Button("Clear") { onClear() }
-                            .font(PocketTypography.controlMedium)
-                    }
-                }
-            }
-            .padding(.horizontal, 14)
-
-            if viewModel.isEditingHistory {
-                HStack {
-                    Button(viewModel.selectedHistoryIDs.count == history.count ? "Deselect All" : "Select All") {
-                        if viewModel.selectedHistoryIDs.count == history.count { viewModel.deselectAllHistory() }
-                        else { viewModel.selectAllHistory(history) }
-                    }
-                    .font(PocketTypography.fieldLabel)
-                    .foregroundStyle(Color.accentColor)
-                    .buttonStyle(.plain)
-
-                    Spacer()
-
-                    let count = viewModel.selectedHistoryIDs.count
-                    Button("Delete Selected (\(count))") {
-                        onBulkDelete()
-                    }
-                    .disabled(count == 0)
-                    .font(PocketTypography.fieldLabel)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(
-                        Capsule()
-                            .fill(count > 0 ? Color.red : Color.primary.opacity(0.08))
-                    )
-                    .foregroundStyle(count > 0 ? Color.white : Color.secondary)
-                    .buttonStyle(.plain)
-                }
-                .padding(.horizontal, 14)
-            }
-
-            ForEach(history.prefix(10)) { item in
-                HStack {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("\(item.fromValue) \(extractSymbol(from: item.fromUnit))  →  \(item.toValue) \(extractSymbol(from: item.toUnit))")
-                            .font(PocketTypography.controlMedium.weight(.semibold))
-                            .monospacedDigit()
-                            .foregroundStyle(Color.primary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.85)
-
-                        Text("\(cleanUnitName(item.fromUnit)) to \(cleanUnitName(item.toUnit))")
-                            .font(PocketTypography.helper)
-                            .foregroundStyle(Color.secondary)
-                            .lineLimit(1)
-                    }
-                    Spacer()
-                    if !viewModel.isEditingHistory {
-                        Button { onDelete(item) } label: { Image(systemName: "trash") }.buttonStyle(.plain)
-                    } else {
-                        Button { viewModel.toggleHistorySelection(item.id) } label: {
-                            Image(systemName: viewModel.selectedHistoryIDs.contains(item.id) ? "checkmark.circle.fill" : "circle")
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.vertical, 9)
-                .padding(.horizontal, 14)
-                .background(Color(nsColor: .controlBackgroundColor))
-                .cornerRadius(8)
-                .contentShape(Rectangle())
-                .onTapGesture { if !viewModel.isEditingHistory { onLoad(item) } else { viewModel.toggleHistorySelection(item.id) } }
-                .contextMenu {
-                    Button("Restore Conversion") { onLoad(item) }
-                    Button("Copy Converted Value") { PasteboardHelper.copy(text: item.toValue) }
-                    Button("Delete") { onDelete(item) }
-                }
-            }
-        }
-    }
-
-    private func extractSymbol(from name: String) -> String {
-        if let open = name.firstIndex(of: "("),
-           let close = name.lastIndex(of: ")"),
-           open < close {
-            return String(name[name.index(after: open)..<close])
-        }
-        return ""
-    }
-
-    private func cleanUnitName(_ name: String) -> String {
-        if let range = name.range(of: " (", options: .backwards) {
-            return String(name[..<range.lowerBound])
-        }
-        return name
-    }
-}
-
-private struct UnitResultCard: View {
-    let conversion: ConvertedValue
-    let fromUnit: NamedDimension
-    let onUse: () -> Void
-    let onCopy: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(conversion.name)
-                .font(PocketTypography.fieldLabel)
-                .foregroundStyle(.secondary)
-            Text(conversion.value)
-                .font(.title2.bold().monospacedDigit())
-            HStack(spacing: 8) {
-                Button("Copy", action: onCopy)
-                    .font(PocketTypography.controlMedium)
-                Button("Use", action: onUse)
-                    .font(PocketTypography.controlMedium)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        .padding(16)
-        .background(Color(nsColor: .controlBackgroundColor).opacity(0.55))
-        .cornerRadius(10)
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.09), lineWidth: 1)
+    @MainActor
+    init(viewModel: UnitConverterViewModel? = nil) {
+        _viewModel = State(
+            initialValue: viewModel ?? UnitConverterViewModel(storage: .shared, persistsChanges: true)
         )
     }
+
+    private var bulkDeleteAlertTitle: String {
+        let count = viewModel.selectedHistoryIDs.count
+        return count == 1 ? "Delete 1 Selected Entry?" : "Delete \(count) Selected Entries?"
+    }
+
+    private var commandSyncState: CommandSyncState {
+        CommandSyncState(
+            fromValueString: viewModel.fromValueString,
+            toValueString: viewModel.toValueString,
+            fromUnitIndex: viewModel.fromUnitIndex,
+            toUnitIndex: viewModel.toUnitIndex,
+            selectedCategory: viewModel.selectedCategory,
+            canUndo: viewModel.canUndo,
+            canRedo: viewModel.canRedo
+        )
+    }
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    UnitConverterSmartBarSection(
+                        viewModel: viewModel,
+                        smartBarFocus: $isSmartBarFocused,
+                        isFavoritesPresented: $isFavoritesPresented,
+                        isHistoryPresented: $isHistoryPresented,
+                        isGuidePresented: $isGuidePresented,
+                        onApplySmartQuery: handleApplySmartQuery,
+                        onCopySmartResult: { value in
+                            PasteboardHelper.copy(text: value)
+                            triggerFeedback("Copied \(value)")
+                        },
+                        onSelectSearchResult: handleSelectSearchResult,
+                        favoritesPopover: { favoritesPopoverContent },
+                        historyPopover: { historyPopoverContent },
+                        guidePopover: { UnitGuidePopoverView() }
+                    )
+
+                    UnitConverterHeroCard(
+                        viewModel: viewModel,
+                        onCopyValue: { value, label in
+                            PasteboardHelper.copy(text: value)
+                            triggerFeedback("Copied \(label)")
+                        },
+                        onSaveToHistory: handleSaveToHistory,
+                        onTogglePin: handleTogglePin,
+                        onInvalidInput: {
+                            if !showInvalidInputAlert {
+                                showInvalidInputAlert = true
+                            }
+                        }
+                    )
+
+                    UnitCompareMatrixView(
+                        viewModel: viewModel,
+                        onCopyValue: { value, _ in
+                            PasteboardHelper.copy(text: value)
+                            triggerFeedback("Copied \(value)")
+                        },
+                        onSetAsSource: { index, value in
+                            viewModel.fromUnitIndex = index
+                            viewModel.fromValueString = value.replacingOccurrences(of: ",", with: "")
+                            triggerFeedback("Source set to \(viewModel.fromUnit.symbol)")
+                        },
+                        onSetAsTarget: { index in
+                            viewModel.toUnitIndex = index
+                            triggerFeedback("Target set to \(viewModel.toUnit.symbol)")
+                        }
+                    )
+                }
+                .padding(.horizontal, 22)
+                .padding(.vertical, 18)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .background(Color(nsColor: .controlBackgroundColor))
+
+            if showFeedback {
+                feedbackToastOverlay
+            }
+        }
+        .focusedSceneValue(\.unitConverterCommandTarget, commandTarget)
+        .onAppear {
+            syncCommandTarget()
+            startUndoKeyMonitor()
+        }
+        .onChange(of: commandSyncState) { _, _ in
+            syncCommandTarget()
+        }
+        .onDisappear {
+            undoKeyMonitor.stop()
+            commandTarget.clearHandlers()
+            feedbackTask?.cancel()
+            feedbackTask = nil
+        }
+        .onChange(of: isHistoryPresented) { _, isPresented in
+            if !isPresented && !showBulkDeleteConfirmation {
+                viewModel.isEditingHistory = false
+                viewModel.deselectAllHistory()
+            }
+        }
+        .alert("Numbers & Math Only", isPresented: $showInvalidInputAlert) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Enter digits (0–9), decimal point (.), scientific notation (e), or math operators (+, −, ×, ÷, ^, parentheses). Use the Smart Bar above to type unit names.")
+        }
+        .alert("Delete History Entry?", isPresented: $showDeleteConfirmation, presenting: pendingDeleteEntry) { item in
+            Button("Delete", role: .destructive) {
+                viewModel.deleteHistoryItem(item)
+                pendingDeleteEntry = nil
+                triggerFeedback("Deleted history entry")
+            }
+            Button("Cancel", role: .cancel) { pendingDeleteEntry = nil }
+        } message: { item in
+            Text("Remove \"\(item.formattedEquation)\" from your conversion history?")
+        }
+        .alert(bulkDeleteAlertTitle, isPresented: $showBulkDeleteConfirmation) {
+            Button("Delete", role: .destructive) {
+                let count = viewModel.selectedHistoryIDs.count
+                viewModel.deleteSelectedHistory()
+                if !isHistoryPresented {
+                    viewModel.isEditingHistory = false
+                    viewModel.deselectAllHistory()
+                }
+                triggerFeedback("Deleted \(count) \(count == 1 ? "entry" : "entries")")
+            }
+            Button("Cancel", role: .cancel) {
+                if !isHistoryPresented {
+                    viewModel.isEditingHistory = false
+                    viewModel.deselectAllHistory()
+                }
+            }
+        } message: {
+            Text("This will permanently remove the selected conversions from your history.")
+        }
+        .alert("Clear All History?", isPresented: $showClearConfirmation) {
+            Button("Clear All", role: .destructive) {
+                viewModel.clearHistory()
+                triggerFeedback("Cleared history")
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This will permanently remove all saved conversions from your history.")
+        }
+    }
+
+    // MARK: - Popovers
+
+    private var favoritesPopoverContent: some View {
+        UnitFavoritesPopoverView(
+            viewModel: viewModel,
+            onApply: { pair in
+                viewModel.applyPinnedPair(pair)
+                isFavoritesPresented = false
+                triggerFeedback("Loaded \(pair.fromSymbol) ⇄ \(pair.toSymbol)")
+            },
+            onUnpin: { pair in
+                viewModel.unpinPair(pair)
+                triggerFeedback("Unpinned pair")
+            },
+            onMove: { sourceIndex, destinationIndex in
+                viewModel.movePinnedPair(from: sourceIndex, to: destinationIndex)
+            }
+        )
+    }
+
+    private var historyPopoverContent: some View {
+        UnitHistoryPopoverView(
+            viewModel: viewModel,
+            onRestore: { record in
+                viewModel.loadFromHistory(record)
+                isHistoryPresented = false
+                triggerFeedback("Restored conversion")
+            },
+            onCopyValue: { record in
+                PasteboardHelper.copy(text: viewModel.copyableValue(for: record))
+                triggerFeedback("Copied \(record.toValue)")
+            },
+            onCopyEquation: { record in
+                PasteboardHelper.copy(text: viewModel.copyableEquation(for: record))
+                triggerFeedback("Copied equation")
+            },
+            onRequestDelete: { record in
+                pendingDeleteEntry = record
+                showDeleteConfirmation = true
+            },
+            onRequestBulkDelete: { showBulkDeleteConfirmation = true },
+            onRequestClearAll: { showClearConfirmation = true }
+        )
+    }
+
+    // MARK: - Toast Overlay
+
+    private var feedbackToastOverlay: some View {
+        HStack(spacing: 8) {
+            Image(systemName: feedbackIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(feedbackIsError ? Color.orange : Color.green)
+            Text(feedbackMessage)
+                .font(PocketTypography.controlMedium)
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .background(.regularMaterial, in: Capsule())
+        .overlay(
+            Capsule()
+                .stroke(feedbackIsError ? Color.orange.opacity(0.45) : Color.primary.opacity(0.12), lineWidth: 1)
+        )
+        .shadow(color: Color.black.opacity(0.14), radius: 10, x: 0, y: 4)
+        .padding(.top, 14)
+        .transition(.move(edge: .top).combined(with: .opacity))
+        .allowsHitTesting(false)
+    }
+
+    // MARK: - Command Synchronization & Undo Monitor
+
+    private func syncCommandTarget() {
+        commandTarget.canSave = viewModel.makeRecord() != nil
+        commandTarget.canCopyResult = !viewModel.toValueString.isEmpty
+        commandTarget.canSwap = viewModel.fromUnitIndex != viewModel.toUnitIndex
+        commandTarget.canUndo = viewModel.canUndo
+        commandTarget.canRedo = viewModel.canRedo
+
+        commandTarget.focusSmartBar = { isSmartBarFocused = true }
+        commandTarget.swapUnits = { handleSwapUnits() }
+        commandTarget.saveToHistory = { handleSaveToHistory() }
+        commandTarget.copyResult = { handleCopyResult() }
+        commandTarget.copyEquation = { handleCopyEquation() }
+        commandTarget.togglePin = { handleTogglePin() }
+        commandTarget.toggleHistory = { isHistoryPresented.toggle() }
+        commandTarget.toggleFavorites = { isFavoritesPresented.toggle() }
+        commandTarget.toggleGuide = { isGuidePresented.toggle() }
+        commandTarget.undo = { handleUndo() }
+        commandTarget.redo = { handleRedo() }
+    }
+
+    private func startUndoKeyMonitor() {
+        undoKeyMonitor.start(
+            onUndo: {
+                guard viewModel.canUndo else { return false }
+                handleUndo()
+                return true
+            },
+            onRedo: {
+                guard viewModel.canRedo else { return false }
+                handleRedo()
+                return true
+            }
+        )
+    }
+
+    // MARK: - Actions & Feedback
+
+    private func handleApplySmartQuery() {
+        let trimmedQuery = viewModel.smartQueryText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if viewModel.applySmartQuery() {
+            viewModel.clearSmartQuery()
+            isSmartBarFocused = false
+            triggerFeedback("Applied \(viewModel.fromUnit.symbol) → \(viewModel.toUnit.symbol)")
+        } else if !trimmedQuery.isEmpty {
+            triggerFeedback("Couldn't parse conversion query", isError: true)
+        }
+    }
+
+    private func handleSelectSearchResult(_ result: UnitSearchResult) {
+        viewModel.selectSearchResult(result)
+        viewModel.clearSmartQuery()
+        isSmartBarFocused = false
+        triggerFeedback("Switched to \(result.unit.name)")
+    }
+
+    private func handleSwapUnits() {
+        guard viewModel.fromUnitIndex != viewModel.toUnitIndex else { return }
+        viewModel.swapUnits()
+        triggerFeedback("Swapped \(viewModel.fromUnit.symbol) ⇄ \(viewModel.toUnit.symbol)")
+    }
+
+    private func handleSaveToHistory() {
+        if viewModel.saveCurrentToHistory() != nil {
+            triggerFeedback("Saved to history")
+        } else {
+            triggerFeedback("Nothing to save", isError: true)
+        }
+    }
+
+    private func handleCopyResult() {
+        guard !viewModel.toValueString.isEmpty else { return }
+        PasteboardHelper.copy(text: viewModel.toValueString)
+        triggerFeedback("Copied \(viewModel.toValueString)")
+    }
+
+    private func handleCopyEquation() {
+        guard !viewModel.toValueString.isEmpty else { return }
+        let equation = "\(viewModel.fromValueString) \(viewModel.fromUnit.symbol) = \(viewModel.toValueString) \(viewModel.toUnit.symbol)"
+        PasteboardHelper.copy(text: equation)
+        triggerFeedback("Copied equation")
+    }
+
+    private func handleTogglePin() {
+        let wasPinned = viewModel.isCurrentPairPinned
+        viewModel.togglePinCurrentPair()
+        triggerFeedback(wasPinned ? "Unpinned pair" : "Pinned \(viewModel.fromUnit.symbol) ⇄ \(viewModel.toUnit.symbol)")
+    }
+
+    private func handleUndo() {
+        guard viewModel.canUndo else { return }
+        viewModel.undo()
+        triggerFeedback("Undid change")
+    }
+
+    private func handleRedo() {
+        guard viewModel.canRedo else { return }
+        viewModel.redo()
+        triggerFeedback("Redid change")
+    }
+
+    private func triggerFeedback(_ message: String, isError: Bool = false) {
+        feedbackTask?.cancel()
+        feedbackMessage = message
+        feedbackIsError = isError
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+            showFeedback = true
+        }
+        feedbackTask = Task {
+            try? await Task.sleep(for: .seconds(1.6))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.2)) {
+                showFeedback = false
+            }
+        }
+    }
+}
+
+#Preview {
+    UnitConverterView(viewModel: UnitConverterViewModel(persistsChanges: false))
+        .frame(width: 900, height: 700)
 }

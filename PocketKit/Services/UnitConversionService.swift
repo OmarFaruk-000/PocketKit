@@ -7,39 +7,139 @@
 
 import Foundation
 
-final class UnitConversionService {
+final class UnitConversionService: Sendable {
     static let shared = UnitConversionService()
+    private static let cssPixelInMeters: Double = 0.0254 / 96.0
+    private static let relativeIntegerSnapTolerance: Double = 1e-12
+    private static let absoluteZeroToleranceKelvin: Double = -1e-9
+
     private init() {}
 
     func convert(value: Double, from: NamedDimension, to: NamedDimension) -> Double {
-        if from.isTemperature {
-            return convertTemperature(value: value, from: from.name, to: to.name)
-        }
-
-        // Base value math
-        let baseValue = value * from.baseValue
-        return baseValue / to.baseValue
+        convert(value: value, from: from, to: to, typographyBasePx: 16.0)
     }
 
-    private func convertTemperature(value: Double, from: String, to: String) -> Double {
-        var kelvin: Double = 0.0
-
-        // Convert input to Kelvin
-        if from.contains("Celsius") {
-            kelvin = value + 273.15
-        } else if from.contains("Fahrenheit") {
-            kelvin = (value - 32.0) * 5.0 / 9.0 + 273.15
-        } else {
-            kelvin = value // Already Kelvin
+    func convert(
+        value: Double,
+        from: NamedDimension,
+        to: NamedDimension,
+        typographyBasePx: Double
+    ) -> Double {
+        // Zero floating-point identity drift when converting a unit to itself.
+        if from.id == to.id {
+            return value
         }
 
-        // Convert Kelvin to target
-        if to.contains("Celsius") {
+        switch (from.scale, to.scale) {
+        case (.temperature(let fromScale), .temperature(let toScale)):
+            let converted = convertTemperature(value: value, from: fromScale, to: toScale)
+            return cleanFloatingPointNoise(converted)
+
+        case (.linear(let fromFactor), .linear(let toFactor)):
+            let effectiveFrom = effectiveLinearFactor(
+                for: from,
+                baseFactor: fromFactor,
+                typographyBasePx: typographyBasePx
+            )
+            let effectiveTo = effectiveLinearFactor(
+                for: to,
+                baseFactor: toFactor,
+                typographyBasePx: typographyBasePx
+            )
+            guard effectiveTo != 0.0 else { return .nan }
+            let converted = (value * effectiveFrom) / effectiveTo
+            return cleanFloatingPointNoise(converted)
+
+        case (.temperature, .linear), (.linear, .temperature):
+            return .nan
+        }
+    }
+
+    func cleanFloatingPointNoise(_ value: Double) -> Double {
+        guard value.isFinite else { return value }
+
+        if value == 0.0 {
+            return 0.0
+        }
+
+        let rounded = value.rounded()
+        if rounded != 0.0 {
+            let tolerance = abs(rounded) * Self.relativeIntegerSnapTolerance
+            if abs(value - rounded) <= tolerance {
+                return rounded
+            }
+        }
+
+        return value
+    }
+
+    func isBelowAbsoluteZero(value: Double, unit: NamedDimension) -> Bool {
+        guard case .temperature(let scale) = unit.scale else {
+            return false
+        }
+        guard !value.isNaN else {
+            return false
+        }
+        return toKelvin(value: value, scale: scale) < Self.absoluteZeroToleranceKelvin
+    }
+
+    private func effectiveLinearFactor(
+        for unit: NamedDimension,
+        baseFactor: Double,
+        typographyBasePx: Double
+    ) -> Double {
+        guard unit.id == "typo.rem" else {
+            return baseFactor
+        }
+        let safeBasePx = (typographyBasePx.isFinite && typographyBasePx > 0.0) ? typographyBasePx : 16.0
+        return safeBasePx * Self.cssPixelInMeters
+    }
+
+    private func convertTemperature(
+        value: Double,
+        from fromScale: TemperatureScale,
+        to toScale: TemperatureScale
+    ) -> Double {
+        var kelvin = toKelvin(value: value, scale: fromScale)
+
+        // Eliminate additive offset cancellation noise at absolute zero (e.g. -459.67 °F -> 0 K).
+        if (fromScale == .celsius || fromScale == .fahrenheit), abs(kelvin) < 1e-12 {
+            kelvin = 0.0
+        }
+
+        let result = fromKelvin(kelvin, to: toScale)
+
+        // Eliminate additive offset cancellation noise at 0 °C (e.g. 491.67 °R -> 0 °C).
+        if toScale == .celsius, abs(result) < 1e-12 {
+            return 0.0
+        }
+
+        return result
+    }
+
+    private func toKelvin(value: Double, scale: TemperatureScale) -> Double {
+        switch scale {
+        case .celsius:
+            return value + 273.15
+        case .fahrenheit:
+            return (value - 32.0) * 5.0 / 9.0 + 273.15
+        case .kelvin:
+            return value
+        case .rankine:
+            return value * 5.0 / 9.0
+        }
+    }
+
+    private func fromKelvin(_ kelvin: Double, to scale: TemperatureScale) -> Double {
+        switch scale {
+        case .celsius:
             return kelvin - 273.15
-        } else if to.contains("Fahrenheit") {
+        case .fahrenheit:
             return (kelvin - 273.15) * 9.0 / 5.0 + 32.0
-        } else {
+        case .kelvin:
             return kelvin
+        case .rankine:
+            return kelvin * 9.0 / 5.0
         }
     }
 }
