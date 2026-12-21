@@ -30,7 +30,7 @@ final class QRCodeQuickActionsTests: XCTestCase {
         let renderedImage = try XCTUnwrap(generated.image, "Expected rendered QR NSImage")
 
         let shareable = ShareableQRPNG(pngData: rawPNGData)
-        XCTAssertEqual(shareable.suggestedFilename, "PocketKit-QR.png")
+        XCTAssertEqual(shareable.exportFilename, "PocketKit-QR.png")
 
         let exportedPNGBytes = shareable.makePNGData()
         XCTAssertEqual(exportedPNGBytes, shareable.pngData)
