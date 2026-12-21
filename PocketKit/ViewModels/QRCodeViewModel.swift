@@ -38,18 +38,20 @@ struct QRFeedbackBanner: Equatable, Sendable {
 /// so AirDrop, Notes, Add to Photos, Freeform, and Mail reliably receive a crisp PNG.
 struct ShareableQRPNG: Transferable, Sendable {
     let pngData: Data
-    let suggestedFilename: String
+    let exportFilename: String
 
     nonisolated init(pngData: Data, suggestedFilename: String = "PocketKit-QR.png") {
         self.pngData = pngData
-        self.suggestedFilename = suggestedFilename
+        self.exportFilename = suggestedFilename
     }
 
     nonisolated static var transferRepresentation: some TransferRepresentation {
         DataRepresentation(exportedContentType: .png) { item in
             item.pngData
         }
-        .suggestedFileName { $0.suggestedFilename }
+        .suggestedFileName { item in
+            item.exportFilename
+        }
     }
 }
 
