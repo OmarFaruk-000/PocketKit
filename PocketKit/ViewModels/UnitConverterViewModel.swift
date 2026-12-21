@@ -233,7 +233,7 @@ final class UnitConverterViewModel {
     }
 
     var isBelowAbsoluteZero: Bool {
-        guard let value = sanitizeValue(fromValueString) else { return false }
+        guard let value = sanitizeValue(fromValueString, for: fromUnit) else { return false }
         return UnitConversionService.shared.isBelowAbsoluteZero(value: value, unit: fromUnit)
     }
 
@@ -246,7 +246,7 @@ final class UnitConverterViewModel {
     }
 
     var activeCompoundReadout: CompoundMeasurement? {
-        guard let value = sanitizeValue(fromValueString) else { return nil }
+        guard let value = sanitizeValue(fromValueString, for: fromUnit) else { return nil }
         return UnitFormulaAndCompoundService.shared.compoundReadout(
             value: value,
             unit: fromUnit,
@@ -482,12 +482,28 @@ final class UnitConverterViewModel {
     }
 
     private func sanitizeValue(_ string: String) -> Double? {
-        UnitExpressionParser.parseValue(string)
+        sanitizeValue(string, for: fromUnit)
+    }
+
+    private func sanitizeValue(_ string: String, for unit: NamedDimension) -> Double? {
+        if selectedCategory == .length && unit.symbol == "ft" {
+            let normalized = string
+                .replacingOccurrences(of: "\u{2019}", with: "'")
+                .replacingOccurrences(of: "\u{2018}", with: "'")
+                .replacingOccurrences(of: "\u{2032}", with: "'")
+                .replacingOccurrences(of: "\u{201D}", with: "\"")
+                .replacingOccurrences(of: "\u{201C}", with: "\"")
+                .replacingOccurrences(of: "\u{2033}", with: "\"")
+            if let feetValue = UnitExpressionParser.parseFeetAndInches(normalized) {
+                return feetValue
+            }
+        }
+        return UnitExpressionParser.parseValue(string)
     }
 
     func convertFromSource() {
         updateAllConversions()
-        guard let value = sanitizeValue(fromValueString) else {
+        guard let value = sanitizeValue(fromValueString, for: fromUnit) else {
             isUpdatingTarget = true; toValueString = ""; isUpdatingTarget = false
             return
         }
@@ -501,7 +517,7 @@ final class UnitConverterViewModel {
     }
 
     func convertFromTarget() {
-        guard let value = sanitizeValue(toValueString) else {
+        guard let value = sanitizeValue(toValueString, for: toUnit) else {
             isUpdatingSource = true; fromValueString = ""; isUpdatingSource = false
             return
         }
@@ -516,7 +532,7 @@ final class UnitConverterViewModel {
     }
 
     func updateAllConversions() {
-        guard let value = sanitizeValue(fromValueString) else {
+        guard let value = sanitizeValue(fromValueString, for: fromUnit) else {
             allConversions = []
             return
         }
@@ -669,7 +685,7 @@ final class UnitConverterViewModel {
 
     func makeRecord() -> ConversionRecord? {
         guard !fromValueString.isEmpty, !toValueString.isEmpty else { return nil }
-        guard let value = sanitizeValue(fromValueString),
+        guard let value = sanitizeValue(fromValueString, for: fromUnit),
               value.isFinite else { return nil }
         return ConversionRecord(
             category: selectedCategory.rawValue,
