@@ -124,9 +124,23 @@ final class QRDesignSnapshotTests: XCTestCase {
         XCTAssertEqual(decoded.finderEyeStyle, .square)
         XCTAssertEqual(decoded.correctionLevel, .medium)
         XCTAssertEqual(decoded.outputDimension, 1024.0)
-        XCTAssertEqual(decoded.margin, 2.0)
+        XCTAssertEqual(decoded.margin, 0.0)
         XCTAssertEqual(decoded.centerMark, .default)
         XCTAssertEqual(decoded.captionStyle, .default)
+    }
+
+    func testBackwardCompatibleExplicitMarginDecodingAndMissingFallback() throws {
+        let explicitMarginTwoJSON = Data(#"{"schemaVersion": 1, "margin": 2}"#.utf8)
+        let decodedTwo = try JSONDecoder().decode(QRDesignSnapshot.self, from: explicitMarginTwoJSON)
+        XCTAssertEqual(decodedTwo.margin, 2.0)
+
+        let explicitMarginFourJSON = Data(#"{"schemaVersion": 1, "margin": 4}"#.utf8)
+        let decodedFour = try JSONDecoder().decode(QRDesignSnapshot.self, from: explicitMarginFourJSON)
+        XCTAssertEqual(decodedFour.margin, 4.0)
+
+        let missingMarginJSON = Data(#"{"schemaVersion": 1}"#.utf8)
+        let decodedMissing = try JSONDecoder().decode(QRDesignSnapshot.self, from: missingMarginJSON)
+        XCTAssertEqual(decodedMissing.margin, 0.0)
     }
 
     func testForwardCompatibleDecodingHandlesUnknownEnumsAndOutOfRangeValues() throws {
@@ -397,7 +411,8 @@ final class QRDesignSnapshotTests: XCTestCase {
         XCTAssertFalse(vm.useGradient)
         XCTAssertEqual(vm.moduleStyle, .sharp)
         XCTAssertEqual(vm.finderEyeStyle, .square)
-        XCTAssertEqual(vm.margin, 2)
+        XCTAssertEqual(vm.margin, 0)
+        XCTAssertFalse(vm.canResetVisualStyle)
         XCTAssertEqual(vm.captionPosition, .bottom)
         XCTAssertEqual(vm.captionFontStyle, .sfPro)
         XCTAssertEqual(vm.captionWeight, .semibold)
@@ -409,5 +424,36 @@ final class QRDesignSnapshotTests: XCTestCase {
         XCTAssertEqual(vm.captionText, "Keep This Caption")
         XCTAssertEqual(vm.centerMarkType, .image)
         XCTAssertTrue(vm.activeCenterImage === userLogo)
+    }
+
+    @MainActor
+    func testFreshViewModelAndResetVisualStyleUseZeroQuietZoneDefault() {
+        let vm = QRCodeViewModel()
+        XCTAssertEqual(vm.margin, 0)
+        XCTAssertEqual(vm.captureDesignSnapshot().margin, 0.0)
+        XCTAssertTrue(vm.hasDefaultVisualStyle)
+        XCTAssertFalse(vm.canResetVisualStyle)
+
+        // Restoring a saved entry with an explicit legacy margin (2) preserves it.
+        let legacyHistoryEntry = QRHistoryEntry(
+            payload: .urlOrText(content: "https://pocketkit.app/legacy-margin"),
+            captionText: "",
+            designSnapshot: QRDesignSnapshot(margin: 2.0)
+        )
+        vm.restoreHistoryEntry(legacyHistoryEntry)
+        XCTAssertEqual(vm.margin, 2)
+        XCTAssertTrue(vm.canResetVisualStyle)
+
+        // Reset QR Style returns margin to 0 and marks defaults clean.
+        vm.resetVisualStyle()
+        XCTAssertEqual(vm.margin, 0)
+        XCTAssertTrue(vm.hasDefaultVisualStyle)
+        XCTAssertFalse(vm.canResetVisualStyle)
+
+        // Location Sample increments the map focus nonce so the map re-frames locally.
+        vm.inputMode = .location
+        let initialNonce = vm.locationMapFocusNonce
+        vm.applySample()
+        XCTAssertEqual(vm.locationMapFocusNonce, initialNonce + 1)
     }
 }

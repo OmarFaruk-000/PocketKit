@@ -336,6 +336,9 @@ final class QRCodeViewModel {
     var locationDraft = QRLocationPayload() {
         didSet { generateQRCode() }
     }
+    /// Incremented whenever an explicit action (`Sample`, `My Location`) asks the
+    /// Location map preview to smoothly re-frame its local neighborhood region.
+    var locationMapFocusNonce: Int = 0
     var whatsappDraft = QRWhatsAppPayload() {
         didSet { generateQRCode() }
     }
@@ -706,7 +709,7 @@ final class QRCodeViewModel {
     }
 
     var outputDimension: CGFloat = 1024
-    var margin: CGFloat = 2 {
+    var margin: CGFloat = CGFloat(QRDesignSnapshot.defaultMargin) {
         didSet { generateQRCode() }
     }
 
@@ -962,7 +965,10 @@ final class QRCodeViewModel {
                     website: "https://example.com"
                 )
             )
-        case .email, .phoneSMS, .event, .location, .whatsapp, .social:
+        case .location:
+            applyCoreTemplateSample(for: .location)
+            locationMapFocusNonce &+= 1
+        case .email, .phoneSMS, .event, .whatsapp, .social:
             applyCoreTemplateSample(for: selectedType)
         }
     }

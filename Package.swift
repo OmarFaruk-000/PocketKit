@@ -16,7 +16,7 @@ let package = Package(
             name: "PocketKitCore",
             dependencies: [],
             path: "PocketKit",
-            exclude: ["PocketKitApp.swift", "Assets.xcassets", "PocketKit.entitlements"]
+            exclude: ["PocketKitApp.swift", "Assets.xcassets", "PocketKit.entitlements", "Info.plist"]
         ),
         .testTarget(
             name: "PocketKitTests",
