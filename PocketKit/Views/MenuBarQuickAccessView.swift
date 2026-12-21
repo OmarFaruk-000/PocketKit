@@ -48,9 +48,11 @@ struct MenuBarQuickAccessView: View {
 
     // MARK: - Quick Convert State
     @State private var convertCategory: ConversionCategory = .length
+    @State private var digitalStorageMode: DigitalStorageMode = .siDecimal
     @State private var fromUnitIndex: Int = 4 // Meters
     @State private var toUnitIndex: Int = 7   // Feet
     @State private var fromValueText: String = "1"
+    @State private var pinnedPairs: [PinnedConversionPair] = []
 
     // MARK: - Quick QR State
     @State private var qrInputText: String = "https://apple.com"
@@ -104,9 +106,15 @@ struct MenuBarQuickAccessView: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
         }
-        .frame(width: 340, height: 420)
+        .frame(width: 364, height: 468)
         .onAppear {
+            reloadPinnedPairs()
             regenerateQRCode()
+        }
+        .onChange(of: selectedTab) { _, newTab in
+            if newTab == .convert {
+                reloadPinnedPairs()
+            }
         }
     }
 
@@ -183,8 +191,18 @@ struct MenuBarQuickAccessView: View {
 
     // MARK: - Mode 1: Quick Convert
 
+    private struct QuickConvertResolution {
+        let category: ConversionCategory
+        let storageMode: DigitalStorageMode
+        let inputValue: Double
+        let fromUnit: NamedDimension
+        let toUnit: NamedDimension
+        let convertedValue: Double
+        let smartQueryMatch: UnitQueryMatch?
+    }
+
     private var currentUnits: [NamedDimension] {
-        convertCategory.units()
+        convertCategory.units(mode: digitalStorageMode)
     }
 
     private var safeFromUnit: NamedDimension {
@@ -203,149 +221,410 @@ struct MenuBarQuickAccessView: View {
         return currentUnits[clampedIndex]
     }
 
+    private var categoryPickerBinding: Binding<ConversionCategory> {
+        Binding(
+            get: { convertCategory },
+            set: { newCategory in
+                guard newCategory != convertCategory else { return }
+                convertCategory = newCategory
+                let units = newCategory.units(mode: digitalStorageMode)
+                fromUnitIndex = 0
+                toUnitIndex = units.count > 1 ? 1 : 0
+            }
+        )
+    }
+
+    private var storageModePickerBinding: Binding<DigitalStorageMode> {
+        Binding(
+            get: { digitalStorageMode },
+            set: { newMode in
+                guard newMode != digitalStorageMode else { return }
+                digitalStorageMode = newMode
+                let units = convertCategory.units(mode: newMode)
+                if !units.isEmpty {
+                    fromUnitIndex = min(max(fromUnitIndex, 0), units.count - 1)
+                    toUnitIndex = min(max(toUnitIndex, 0), units.count - 1)
+                }
+            }
+        )
+    }
+
+    private var smartQueryMatch: UnitQueryMatch? {
+        UnitQueryParser.shared.parse(fromValueText, preferredStorageMode: digitalStorageMode)
+    }
+
+    private var parsedFallbackInputValue: Double? {
+        let trimmed = fromValueText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        if convertCategory == .length && safeFromUnit.symbol == "ft" {
+            let normalized = Self.normalizeFeetInchesQuotes(trimmed)
+            if let feetValue = UnitExpressionParser.parseFeetAndInches(normalized),
+               feetValue.isFinite {
+                return feetValue
+            }
+        }
+
+        if let evaluated = UnitExpressionParser.parseValue(trimmed),
+           evaluated.isFinite {
+            return evaluated
+        }
+
+        return nil
+    }
+
+    private var activeConversionResolution: QuickConvertResolution? {
+        if let match = smartQueryMatch,
+           let targetUnit = match.toUnit,
+           let converted = match.convertedValue,
+           converted.isFinite {
+            return QuickConvertResolution(
+                category: match.category,
+                storageMode: match.storageMode,
+                inputValue: match.value,
+                fromUnit: match.fromUnit,
+                toUnit: targetUnit,
+                convertedValue: converted,
+                smartQueryMatch: match
+            )
+        }
+
+        guard let inputValue = parsedFallbackInputValue else {
+            return nil
+        }
+
+        let result = UnitConversionService.shared.convert(
+            value: inputValue,
+            from: safeFromUnit,
+            to: safeToUnit
+        )
+        guard result.isFinite else {
+            return nil
+        }
+
+        return QuickConvertResolution(
+            category: convertCategory,
+            storageMode: digitalStorageMode,
+            inputValue: inputValue,
+            fromUnit: safeFromUnit,
+            toUnit: safeToUnit,
+            convertedValue: result,
+            smartQueryMatch: nil
+        )
+    }
+
+    private var activeFullSmartQueryMatch: UnitQueryMatch? {
+        activeConversionResolution?.smartQueryMatch
+    }
+
+    private var activeSingleUnitSmartQueryMatch: UnitQueryMatch? {
+        guard activeConversionResolution == nil,
+              let match = smartQueryMatch,
+              match.toUnit == nil else {
+            return nil
+        }
+        return match
+    }
+
+    private var activeTargetSymbol: String {
+        activeConversionResolution?.toUnit.symbol ?? safeToUnit.symbol
+    }
+
     private var convertedNumericResult: Double? {
-        let cleaned = fromValueText
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: ",", with: "")
-        guard let value = Double(cleaned), value.isFinite else { return nil }
-        let result = UnitConversionService.shared.convert(value: value, from: safeFromUnit, to: safeToUnit)
-        return result.isFinite ? result : nil
+        activeConversionResolution?.convertedValue
     }
 
     private var formattedConversionResult: String {
         guard let result = convertedNumericResult else { return "—" }
-        if abs(result) >= 1e12 || (abs(result) > 0 && abs(result) < 1e-4) {
-            let formatter = NumberFormatter()
-            formatter.numberStyle = .scientific
-            formatter.positiveFormat = "0.00e+00"
-            formatter.maximumFractionDigits = 4
-            formatter.exponentSymbol = "e"
-            return formatter.string(from: NSNumber(value: result)) ?? "\(result)"
+        return formatNumericValue(result)
+    }
+
+    private var activeCompoundReadout: CompoundMeasurement? {
+        guard let resolved = activeConversionResolution else {
+            return nil
         }
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .decimal
-        formatter.minimumFractionDigits = 0
-        formatter.maximumFractionDigits = 4
-        formatter.usesGroupingSeparator = true
-        return formatter.string(from: NSNumber(value: result)) ?? String(format: "%.4f", result)
+        return UnitFormulaAndCompoundService.shared.compoundReadout(
+            value: resolved.convertedValue,
+            unit: resolved.toUnit,
+            category: resolved.category
+        )
     }
 
     private var isTemperatureBelowAbsoluteZero: Bool {
-        guard convertCategory == .temperature,
-              let kelvinUnit = currentUnits.first(where: { $0.name.contains("Kelvin") }),
-              let value = Double(fromValueText.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: "")) else {
+        guard let resolved = activeConversionResolution else {
             return false
         }
-        let kelvin = UnitConversionService.shared.convert(value: value, from: safeFromUnit, to: kelvinUnit)
-        return kelvin < -1e-9
+        return UnitConversionService.shared.isBelowAbsoluteZero(
+            value: resolved.inputValue,
+            unit: resolved.fromUnit
+        )
     }
 
     private var quickConvertView: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("Category")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Picker("Category", selection: $convertCategory) {
-                    ForEach(ConversionCategory.allCases) { category in
-                        Text(category.rawValue).tag(category)
-                    }
-                }
-                .labelsHidden()
-                .frame(width: 170)
-                .onChange(of: convertCategory) { _, newCategory in
-                    let units = newCategory.units()
-                    fromUnitIndex = 0
-                    toUnitIndex = units.count > 1 ? 1 : 0
-                }
+        VStack(alignment: .leading, spacing: 10) {
+            if !pinnedPairs.isEmpty {
+                quickConvertPinnedStrip
             }
 
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 6) {
-                    TextField("Enter value", text: $fromValueText)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 14, weight: .medium, design: .monospaced))
-
-                    Button {
-                        if let text = NSPasteboard.general.string(forType: .string) {
-                            fromValueText = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                        }
-                    } label: {
-                        Image(systemName: "doc.on.clipboard")
-                            .font(.system(size: 12))
-                    }
-                    .buttonStyle(.bordered)
-                    .help("Paste value from Clipboard")
-                    .accessibilityLabel("Paste value from Clipboard")
-                }
-
-                HStack(spacing: 8) {
-                    Picker("From", selection: $fromUnitIndex) {
-                        ForEach(Array(currentUnits.enumerated()), id: \.offset) { index, unit in
-                            Text(unit.name).tag(index)
-                        }
-                    }
-                    .labelsHidden()
-
-                    Button {
-                        let previousFrom = fromUnitIndex
-                        fromUnitIndex = toUnitIndex
-                        toUnitIndex = previousFrom
-                    } label: {
-                        Image(systemName: "arrow.left.arrow.right")
-                            .font(.system(size: 11, weight: .semibold))
-                    }
-                    .buttonStyle(.bordered)
-                    .help("Swap Units")
-                    .accessibilityLabel("Swap Units")
-
-                    Picker("To", selection: $toUnitIndex) {
-                        ForEach(Array(currentUnits.enumerated()), id: \.offset) { index, unit in
-                            Text(unit.name).tag(index)
-                        }
-                    }
-                    .labelsHidden()
-                }
-            }
-
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Result")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
-
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(formattedConversionResult)
-                        .font(.system(size: 22, weight: .bold, design: .rounded))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.6)
-                        .textSelection(.enabled)
-
-                    Text(safeToUnit.symbol)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.secondary)
-
-                    Spacer()
-                }
-
-                if isTemperatureBelowAbsoluteZero {
-                    Label("Below absolute zero", systemImage: "exclamationmark.triangle.fill")
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(.orange)
-                }
-            }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(AdaptiveCardBackground(), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(AdaptiveBorderColor(), lineWidth: 1)
-            )
+            quickConvertCategoryRow
+            quickConvertInputSection
+            quickConvertResultCard
 
             Spacer(minLength: 0)
 
+            quickConvertActionRow
+        }
+    }
+
+    @ViewBuilder
+    private var quickConvertCategoryRow: some View {
+        HStack {
+            Text("Category")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.secondary)
+            Spacer()
+            Picker("Category", selection: categoryPickerBinding) {
+                ForEach(ConversionCategory.allCases) { category in
+                    Text(category.rawValue).tag(category)
+                }
+            }
+            .labelsHidden()
+            .frame(width: 176)
+        }
+
+        if convertCategory == .digitalStorage {
+            HStack(spacing: 8) {
+                Text("Standard")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Picker("Storage Standard", selection: storageModePickerBinding) {
+                    ForEach(DigitalStorageMode.allCases) { mode in
+                        Text(mode.rawValue).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .controlSize(.small)
+                .frame(width: 176)
+            }
+        }
+    }
+
+    private var quickConvertPinnedStrip: some View {
+        let displayedPairs = Array(pinnedPairs.prefix(6))
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(displayedPairs) { pair in
+                    pinnedPairChip(pair)
+                }
+            }
+            .padding(.vertical, 1)
+        }
+    }
+
+    private func pinnedPairChip(_ pair: PinnedConversionPair) -> some View {
+        let isActive = isPinnedPairActive(pair)
+        let label = "\(pair.fromSymbol) ⇄ \(pair.toSymbol)"
+        let helpText = "\(pair.fromUnitName) ⇄ \(pair.toUnitName)"
+        let accessibilityText = "\(pair.fromUnitName) to \(pair.toUnitName)"
+
+        return Button {
+            applyPinnedPair(pair)
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "star.fill")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundStyle(.orange)
+                Text(label)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background {
+                if isActive {
+                    Capsule()
+                        .fill(Color.accentColor.opacity(0.14))
+                } else {
+                    Capsule()
+                        .fill(AdaptiveCardBackground())
+                }
+            }
+            .overlay {
+                if isActive {
+                    Capsule()
+                        .stroke(Color.accentColor.opacity(0.45), lineWidth: 1)
+                } else {
+                    Capsule()
+                        .stroke(AdaptiveBorderColor(), lineWidth: 1)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .help(helpText)
+        .accessibilityLabel(accessibilityText)
+    }
+
+    private var quickConvertInputSection: some View {
+        let indexedUnits = Array(currentUnits.enumerated())
+
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                TextField("Value, math, or e.g. 180 cm to ft", text: $fromValueText)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 13, weight: .medium, design: .monospaced))
+                    .onSubmit {
+                        applySmartQueryIfMatched()
+                    }
+
+                if !fromValueText.isEmpty {
+                    Button {
+                        fromValueText = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Clear Input")
+                    .accessibilityLabel("Clear Input")
+                }
+
+                Button {
+                    if let text = NSPasteboard.general.string(forType: .string) {
+                        fromValueText = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    }
+                } label: {
+                    Image(systemName: "doc.on.clipboard")
+                        .font(.system(size: 12))
+                }
+                .buttonStyle(.bordered)
+                .help("Paste value from Clipboard")
+                .accessibilityLabel("Paste value from Clipboard")
+            }
+
+            HStack(spacing: 8) {
+                Picker("From", selection: $fromUnitIndex) {
+                    ForEach(indexedUnits, id: \.offset) { index, unit in
+                        Text(unit.name).tag(index)
+                    }
+                }
+                .labelsHidden()
+
+                Button {
+                    let previousFrom = fromUnitIndex
+                    fromUnitIndex = toUnitIndex
+                    toUnitIndex = previousFrom
+                } label: {
+                    Image(systemName: "arrow.left.arrow.right")
+                        .font(.system(size: 11, weight: .semibold))
+                }
+                .buttonStyle(.bordered)
+                .help("Swap Units")
+                .accessibilityLabel("Swap Units")
+
+                Picker("To", selection: $toUnitIndex) {
+                    ForEach(indexedUnits, id: \.offset) { index, unit in
+                        Text(unit.name).tag(index)
+                    }
+                }
+                .labelsHidden()
+            }
+        }
+    }
+
+    private var quickConvertResultHeader: some View {
+        let activeBadgeMatch = activeFullSmartQueryMatch ?? activeSingleUnitSmartQueryMatch
+        let badgeText = activeBadgeMatch.map { "Smart Query • \($0.category.rawValue)" }
+        let applyHelpText: String = {
+            guard let match = activeBadgeMatch else { return "" }
+            return match.toUnit == nil
+                ? "Jump pickers to \(match.fromUnit.name)"
+                : "Apply smart query to pickers"
+        }()
+
+        return HStack(spacing: 6) {
+            Text("Result")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.secondary)
+
+            if let match = activeBadgeMatch, let badgeText {
+                Text(badgeText)
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.accentColor.opacity(0.12), in: Capsule())
+                    .lineLimit(1)
+
+                Spacer(minLength: 4)
+
+                Button("Apply") {
+                    applySmartQuery(match)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+                .help(applyHelpText)
+            } else {
+                Spacer()
+            }
+        }
+    }
+
+    private var quickConvertResultCard: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            quickConvertResultHeader
+
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(formattedConversionResult)
+                    .font(.system(size: 22, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .textSelection(.enabled)
+
+                Text(activeTargetSymbol)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.secondary)
+
+                Spacer()
+            }
+
+            if let compound = activeCompoundReadout {
+                HStack(spacing: 5) {
+                    Text(compound.label)
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.tertiary)
+                    Text(compound.formatted)
+                        .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .textSelection(.enabled)
+                }
+            }
+
+            if isTemperatureBelowAbsoluteZero {
+                Label("Below absolute zero", systemImage: "exclamationmark.triangle.fill")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.orange)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(AdaptiveCardBackground(), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(AdaptiveBorderColor(), lineWidth: 1)
+        )
+    }
+
+    private var quickConvertActionRow: some View {
+        let isDisabled = (convertedNumericResult == nil)
+
+        return HStack(spacing: 8) {
             Button {
-                let copyValue = "\(formattedConversionResult) \(safeToUnit.symbol)"
+                let copyValue = "\(formattedConversionResult) \(activeTargetSymbol)"
                 PasteboardHelper.copy(text: copyValue)
                 showCopyFeedback("Copied!")
             } label: {
@@ -354,8 +633,207 @@ struct MenuBarQuickAccessView: View {
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.bordered)
-            .disabled(convertedNumericResult == nil)
+            .disabled(isDisabled)
+
+            Button {
+                saveCurrentConversionToHistory()
+            } label: {
+                Label("Save", systemImage: "bookmark")
+                    .font(.system(size: 12, weight: .medium))
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .disabled(isDisabled)
         }
+    }
+
+    private func reloadPinnedPairs() {
+        pinnedPairs = HistoryStorageService.shared.loadFavorites()
+    }
+
+    private func isPinnedPairActive(_ pair: PinnedConversionPair) -> Bool {
+        guard activeFullSmartQueryMatch == nil,
+              pair.categoryRawValue == convertCategory.rawValue,
+              pair.fromUnitID == safeFromUnit.id,
+              pair.toUnitID == safeToUnit.id else {
+            return false
+        }
+        if convertCategory == .digitalStorage {
+            return pair.storageModeRawValue == digitalStorageMode.rawValue
+        }
+        return true
+    }
+
+    private func applyPinnedPair(_ pair: PinnedConversionPair) {
+        guard let category = ConversionCategory(rawValue: pair.categoryRawValue) else {
+            return
+        }
+
+        let resolvedStorageMode: DigitalStorageMode
+        if category == .digitalStorage {
+            resolvedStorageMode = DigitalStorageMode(rawValue: pair.storageModeRawValue) ?? digitalStorageMode
+        } else {
+            resolvedStorageMode = digitalStorageMode
+        }
+
+        let units = category.units(mode: resolvedStorageMode)
+        guard !units.isEmpty else { return }
+
+        let resolvedFromIndex =
+            units.firstIndex(where: { $0.id == pair.fromUnitID })
+            ?? category.unitIndex(matchingStoredName: pair.fromUnitName, mode: resolvedStorageMode)
+            ?? 0
+
+        let fallbackToIndex = resolvedFromIndex == 0 ? (units.count > 1 ? 1 : 0) : 0
+        let resolvedToIndex =
+            units.firstIndex(where: { $0.id == pair.toUnitID })
+            ?? category.unitIndex(matchingStoredName: pair.toUnitName, mode: resolvedStorageMode)
+            ?? fallbackToIndex
+
+        let clampedFrom = min(max(resolvedFromIndex, 0), units.count - 1)
+        let clampedTo = min(max(resolvedToIndex, 0), units.count - 1)
+
+        let existingSmartMatch = smartQueryMatch
+
+        convertCategory = category
+        if category == .digitalStorage {
+            digitalStorageMode = resolvedStorageMode
+        }
+        fromUnitIndex = clampedFrom
+        toUnitIndex = clampedTo
+
+        // Replace an active natural query with its numeric portion so the selected pinned pair takes effect immediately.
+        if let match = existingSmartMatch {
+            let trimmedRaw = match.rawValueExpression.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedRaw.isEmpty,
+               (UnitExpressionParser.parseValue(trimmedRaw) != nil
+                || (category == .length && units[clampedFrom].symbol == "ft")) {
+                fromValueText = trimmedRaw
+            } else {
+                fromValueText = formatEditableNumericValue(match.value)
+            }
+        }
+    }
+
+    private func applySmartQueryIfMatched() {
+        guard let match = smartQueryMatch else { return }
+        applySmartQuery(match)
+    }
+
+    private func applySmartQuery(_ match: UnitQueryMatch) {
+        let targetCategory = match.category
+        let targetStorageMode = (targetCategory == .digitalStorage) ? match.storageMode : digitalStorageMode
+        let targetUnits = targetCategory.units(mode: targetStorageMode)
+        guard !targetUnits.isEmpty else { return }
+
+        let resolvedFromIndex = targetUnits.firstIndex(where: { $0.id == match.fromUnit.id }) ?? 0
+
+        let resolvedToIndex: Int
+        if let toUnit = match.toUnit,
+           let matchedToIndex = targetUnits.firstIndex(where: { $0.id == toUnit.id }) {
+            resolvedToIndex = matchedToIndex
+        } else if targetCategory == convertCategory,
+                  targetUnits.indices.contains(toUnitIndex),
+                  toUnitIndex != resolvedFromIndex {
+            resolvedToIndex = toUnitIndex
+        } else {
+            resolvedToIndex = resolvedFromIndex == 0 ? (targetUnits.count > 1 ? 1 : 0) : 0
+        }
+
+        convertCategory = targetCategory
+        if targetCategory == .digitalStorage {
+            digitalStorageMode = targetStorageMode
+        }
+        fromUnitIndex = min(max(resolvedFromIndex, 0), targetUnits.count - 1)
+        toUnitIndex = min(max(resolvedToIndex, 0), targetUnits.count - 1)
+
+        let trimmedRaw = match.rawValueExpression.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedRaw.isEmpty {
+            fromValueText = trimmedRaw
+        } else {
+            fromValueText = formatEditableNumericValue(match.value)
+        }
+    }
+
+    private func saveCurrentConversionToHistory() {
+        guard let resolved = activeConversionResolution else { return }
+
+        let formattedFrom = formatNumericValue(resolved.inputValue)
+        let formattedTo = formatNumericValue(resolved.convertedValue)
+        let newRecord = ConversionRecord(
+            category: resolved.category.rawValue,
+            fromValue: formattedFrom,
+            fromUnit: resolved.fromUnit.name,
+            toValue: formattedTo,
+            toUnit: resolved.toUnit.name,
+            timestamp: Date(),
+            fromUnitID: resolved.fromUnit.id,
+            toUnitID: resolved.toUnit.id,
+            storageModeRawValue: resolved.storageMode.rawValue
+        )
+
+        var history = HistoryStorageService.shared.loadHistory()
+        if let top = history.first,
+           top.category == newRecord.category,
+           top.fromValue == newRecord.fromValue,
+           top.fromUnit == newRecord.fromUnit,
+           top.toValue == newRecord.toValue,
+           top.toUnit == newRecord.toUnit,
+           top.fromUnitID == newRecord.fromUnitID,
+           top.toUnitID == newRecord.toUnitID,
+           top.storageModeRawValue == newRecord.storageModeRawValue {
+            history[0] = newRecord
+        } else {
+            history.insert(newRecord, at: 0)
+        }
+
+        HistoryStorageService.shared.saveHistory(history)
+        showCopyFeedback("Saved!")
+    }
+
+    private func formatNumericValue(_ rawValue: Double) -> String {
+        let cleaned = UnitConversionService.shared.cleanFloatingPointNoise(rawValue)
+        let value = (cleaned == 0.0) ? 0.0 : cleaned
+        if abs(value) >= 1e12 || (abs(value) > 0 && abs(value) < 1e-4) {
+            let formatter = NumberFormatter()
+            formatter.numberStyle = .scientific
+            formatter.positiveFormat = "0.00e+00"
+            formatter.maximumFractionDigits = 4
+            formatter.exponentSymbol = "e"
+            return formatter.string(from: NSNumber(value: value)) ?? "\(value)"
+        }
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        formatter.minimumFractionDigits = 0
+        formatter.maximumFractionDigits = 4
+        formatter.usesGroupingSeparator = true
+        return formatter.string(from: NSNumber(value: value)) ?? String(format: "%.4f", value)
+    }
+
+    private func formatEditableNumericValue(_ rawValue: Double) -> String {
+        let cleaned = UnitConversionService.shared.cleanFloatingPointNoise(rawValue)
+        let value = (cleaned == 0.0) ? 0.0 : cleaned
+        let formatter = NumberFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        if abs(value) >= 1e12 || (abs(value) > 0 && abs(value) < 1e-4) {
+            formatter.numberStyle = .scientific
+            formatter.maximumFractionDigits = 6
+            formatter.exponentSymbol = "e"
+        } else {
+            formatter.numberStyle = .decimal
+            formatter.usesGroupingSeparator = false
+            formatter.minimumFractionDigits = 0
+            formatter.maximumFractionDigits = 6
+        }
+        return formatter.string(from: NSNumber(value: value)) ?? "\(value)"
+    }
+
+    private static func normalizeFeetInchesQuotes(_ input: String) -> String {
+        input
+            .replacingOccurrences(of: "’", with: "'")
+            .replacingOccurrences(of: "′", with: "'")
+            .replacingOccurrences(of: "”", with: "\"")
+            .replacingOccurrences(of: "″", with: "\"")
     }
 
     // MARK: - Mode 2: Quick QR

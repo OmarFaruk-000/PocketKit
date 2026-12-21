@@ -6,8 +6,144 @@
 import AppKit
 import SwiftUI
 
+// MARK: - Focused Scene Menu Bar Command Target
+
+/// Stable scene-level reference target published via `.focusedSceneValue` while
+/// `UnitConverterView` is active. Keeping object identity (`===`) constant across
+/// view updates prevents macOS menu re-diffing and flickering while open.
+@Observable
+@MainActor
+final class UnitConverterCommandTarget: Equatable {
+    var canSave: Bool = false
+    var canCopyResult: Bool = false
+    var canSwap: Bool = false
+    var canUndo: Bool = false
+    var canRedo: Bool = false
+
+    @ObservationIgnored var focusSmartBar: () -> Void = {}
+    @ObservationIgnored var swapUnits: () -> Void = {}
+    @ObservationIgnored var saveToHistory: () -> Void = {}
+    @ObservationIgnored var copyResult: () -> Void = {}
+    @ObservationIgnored var copyEquation: () -> Void = {}
+    @ObservationIgnored var togglePin: () -> Void = {}
+    @ObservationIgnored var toggleHistory: () -> Void = {}
+    @ObservationIgnored var toggleFavorites: () -> Void = {}
+    @ObservationIgnored var toggleGuide: () -> Void = {}
+    @ObservationIgnored var undo: () -> Void = {}
+    @ObservationIgnored var redo: () -> Void = {}
+
+    nonisolated static func == (lhs: UnitConverterCommandTarget, rhs: UnitConverterCommandTarget) -> Bool {
+        lhs === rhs
+    }
+
+    func clearHandlers() {
+        focusSmartBar = {}
+        swapUnits = {}
+        saveToHistory = {}
+        copyResult = {}
+        copyEquation = {}
+        togglePin = {}
+        toggleHistory = {}
+        toggleFavorites = {}
+        toggleGuide = {}
+        undo = {}
+        redo = {}
+    }
+}
+
+private struct UnitConverterCommandTargetKey: FocusedValueKey {
+    typealias Value = UnitConverterCommandTarget
+}
+
+extension FocusedValues {
+    var unitConverterCommandTarget: UnitConverterCommandTarget? {
+        get { self[UnitConverterCommandTargetKey.self] }
+        set { self[UnitConverterCommandTargetKey.self] = newValue }
+    }
+}
+
+// MARK: - Text-Field-Safe Scoped Undo/Redo Key Monitor
+
+/// Lifecycle-managed local key-down monitor that handles `⌘Z` / `⇧⌘Z` for
+/// converter state undo/redo without intercepting native undo/redo inside text
+/// controls or modal sheets.
+@MainActor
+private final class UnitConverterUndoKeyMonitor {
+    nonisolated(unsafe) private var eventMonitor: Any?
+    private var onUndo: (() -> Bool)?
+    private var onRedo: (() -> Bool)?
+
+    func start(
+        onUndo: @escaping () -> Bool,
+        onRedo: @escaping () -> Bool
+    ) {
+        self.onUndo = onUndo
+        self.onRedo = onRedo
+        guard eventMonitor == nil else { return }
+
+        eventMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard Thread.isMainThread else { return event }
+            let handled = MainActor.assumeIsolated {
+                self?.handleKeyDown(event) ?? false
+            }
+            return handled ? nil : event
+        }
+    }
+
+    func stop() {
+        onUndo = nil
+        onRedo = nil
+        guard let monitor = eventMonitor else { return }
+        NSEvent.removeMonitor(monitor)
+        eventMonitor = nil
+    }
+
+    deinit {
+        if let monitor = eventMonitor {
+            NSEvent.removeMonitor(monitor)
+        }
+    }
+
+    private func handleKeyDown(_ event: NSEvent) -> Bool {
+        guard event.charactersIgnoringModifiers?.lowercased() == "z" else {
+            return false
+        }
+
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let isUndo = modifiers == .command
+        let isRedo = modifiers == [.command, .shift]
+        guard isUndo || isRedo else {
+            return false
+        }
+
+        guard let keyWindow = NSApp.keyWindow,
+              keyWindow.attachedSheet == nil,
+              !Self.isTextInputResponder(keyWindow.firstResponder) else {
+            return false
+        }
+
+        return isUndo ? (onUndo?() ?? false) : (onRedo?() ?? false)
+    }
+
+    private static func isTextInputResponder(_ responder: NSResponder?) -> Bool {
+        responder is NSTextView || responder is NSTextField || responder is NSText
+    }
+}
+
 struct UnitConverterView: View {
+    private struct CommandSyncState: Equatable {
+        let fromValueString: String
+        let toValueString: String
+        let fromUnitIndex: Int
+        let toUnitIndex: Int
+        let selectedCategory: ConversionCategory
+        let canUndo: Bool
+        let canRedo: Bool
+    }
+
     @State private var viewModel: UnitConverterViewModel
+    @State private var commandTarget = UnitConverterCommandTarget()
+    @State private var undoKeyMonitor = UnitConverterUndoKeyMonitor()
     @FocusState private var isSmartBarFocused: Bool
 
     @State private var isFavoritesPresented: Bool = false
@@ -35,6 +171,18 @@ struct UnitConverterView: View {
     private var bulkDeleteAlertTitle: String {
         let count = viewModel.selectedHistoryIDs.count
         return count == 1 ? "Delete 1 Selected Entry?" : "Delete \(count) Selected Entries?"
+    }
+
+    private var commandSyncState: CommandSyncState {
+        CommandSyncState(
+            fromValueString: viewModel.fromValueString,
+            toValueString: viewModel.toValueString,
+            fromUnitIndex: viewModel.fromUnitIndex,
+            toUnitIndex: viewModel.toUnitIndex,
+            selectedCategory: viewModel.selectedCategory,
+            canUndo: viewModel.canUndo,
+            canRedo: viewModel.canRedo
+        )
     }
 
     var body: some View {
@@ -100,8 +248,17 @@ struct UnitConverterView: View {
                 feedbackToastOverlay
             }
         }
-        .background(keyboardShortcutHooks)
+        .focusedSceneValue(\.unitConverterCommandTarget, commandTarget)
+        .onAppear {
+            syncCommandTarget()
+            startUndoKeyMonitor()
+        }
+        .onChange(of: commandSyncState) { _, _ in
+            syncCommandTarget()
+        }
         .onDisappear {
+            undoKeyMonitor.stop()
+            commandTarget.clearHandlers()
             feedbackTask?.cancel()
             feedbackTask = nil
         }
@@ -201,7 +358,7 @@ struct UnitConverterView: View {
         )
     }
 
-    // MARK: - Toast Overlay & Keyboard Shortcuts
+    // MARK: - Toast Overlay
 
     private var feedbackToastOverlay: some View {
         HStack(spacing: 8) {
@@ -226,25 +383,41 @@ struct UnitConverterView: View {
         .allowsHitTesting(false)
     }
 
-    private var keyboardShortcutHooks: some View {
-        Group {
-            Button("Focus Smart Bar") { isSmartBarFocused = true }
-                .keyboardShortcut("k", modifiers: .command)
-            Button("Swap Units") { viewModel.swapUnits() }
-                .keyboardShortcut("s", modifiers: [.command, .shift])
-                .disabled(viewModel.fromUnitIndex == viewModel.toUnitIndex)
-            Button("Save to History") { handleSaveToHistory() }
-                .keyboardShortcut("s", modifiers: .command)
-            Button("Undo") { viewModel.undo() }
-                .keyboardShortcut("z", modifiers: .command)
-                .disabled(!viewModel.canUndo)
-            Button("Redo") { viewModel.redo() }
-                .keyboardShortcut("z", modifiers: [.command, .shift])
-                .disabled(!viewModel.canRedo)
-        }
-        .opacity(0)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+    // MARK: - Command Synchronization & Undo Monitor
+
+    private func syncCommandTarget() {
+        commandTarget.canSave = viewModel.makeRecord() != nil
+        commandTarget.canCopyResult = !viewModel.toValueString.isEmpty
+        commandTarget.canSwap = viewModel.fromUnitIndex != viewModel.toUnitIndex
+        commandTarget.canUndo = viewModel.canUndo
+        commandTarget.canRedo = viewModel.canRedo
+
+        commandTarget.focusSmartBar = { isSmartBarFocused = true }
+        commandTarget.swapUnits = { handleSwapUnits() }
+        commandTarget.saveToHistory = { handleSaveToHistory() }
+        commandTarget.copyResult = { handleCopyResult() }
+        commandTarget.copyEquation = { handleCopyEquation() }
+        commandTarget.togglePin = { handleTogglePin() }
+        commandTarget.toggleHistory = { isHistoryPresented.toggle() }
+        commandTarget.toggleFavorites = { isFavoritesPresented.toggle() }
+        commandTarget.toggleGuide = { isGuidePresented.toggle() }
+        commandTarget.undo = { handleUndo() }
+        commandTarget.redo = { handleRedo() }
+    }
+
+    private func startUndoKeyMonitor() {
+        undoKeyMonitor.start(
+            onUndo: {
+                guard viewModel.canUndo else { return false }
+                handleUndo()
+                return true
+            },
+            onRedo: {
+                guard viewModel.canRedo else { return false }
+                handleRedo()
+                return true
+            }
+        )
     }
 
     // MARK: - Actions & Feedback
@@ -267,6 +440,12 @@ struct UnitConverterView: View {
         triggerFeedback("Switched to \(result.unit.name)")
     }
 
+    private func handleSwapUnits() {
+        guard viewModel.fromUnitIndex != viewModel.toUnitIndex else { return }
+        viewModel.swapUnits()
+        triggerFeedback("Swapped \(viewModel.fromUnit.symbol) ⇄ \(viewModel.toUnit.symbol)")
+    }
+
     private func handleSaveToHistory() {
         if viewModel.saveCurrentToHistory() != nil {
             triggerFeedback("Saved to history")
@@ -275,10 +454,35 @@ struct UnitConverterView: View {
         }
     }
 
+    private func handleCopyResult() {
+        guard !viewModel.toValueString.isEmpty else { return }
+        PasteboardHelper.copy(text: viewModel.toValueString)
+        triggerFeedback("Copied \(viewModel.toValueString)")
+    }
+
+    private func handleCopyEquation() {
+        guard !viewModel.toValueString.isEmpty else { return }
+        let equation = "\(viewModel.fromValueString) \(viewModel.fromUnit.symbol) = \(viewModel.toValueString) \(viewModel.toUnit.symbol)"
+        PasteboardHelper.copy(text: equation)
+        triggerFeedback("Copied equation")
+    }
+
     private func handleTogglePin() {
         let wasPinned = viewModel.isCurrentPairPinned
         viewModel.togglePinCurrentPair()
         triggerFeedback(wasPinned ? "Unpinned pair" : "Pinned \(viewModel.fromUnit.symbol) ⇄ \(viewModel.toUnit.symbol)")
+    }
+
+    private func handleUndo() {
+        guard viewModel.canUndo else { return }
+        viewModel.undo()
+        triggerFeedback("Undid change")
+    }
+
+    private func handleRedo() {
+        guard viewModel.canRedo else { return }
+        viewModel.redo()
+        triggerFeedback("Redid change")
     }
 
     private func triggerFeedback(_ message: String, isError: Bool = false) {
