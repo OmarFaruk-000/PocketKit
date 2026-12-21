@@ -42,11 +42,16 @@ struct ContentView: View {
     // stay in bi-directional sync without recreating or resetting Studio state.
     @State private var qrViewModel = QRCodeViewModel()
 
-    // Disclosure state is session-only (@State): QR Code Studio and Developer
-    // Tools both start collapsed (URL / Text remains the default active
-    // template). Manual toggles during the session are preserved; ⌘Q + reopen
-    // starts clean.
+    // Shared Unit Converter view model so sidebar category selection stays in
+    // bi-directional sync with the Smart Quick Bar, History, and Pinned Pairs.
+    @State private var unitViewModel = UnitConverterViewModel(storage: .shared, persistsChanges: true)
+
+    // Disclosure state is session-only (@State): QR Code Studio, Unit Converter,
+    // and Developer Tools all start collapsed. Manual toggles during the session
+    // are preserved; ⌘Q + reopen starts clean.
     @State private var isQRStudioExpanded: Bool = false
+    @State private var isUnitConverterExpanded: Bool = false
+    @State private var expandedUnitGroups: Set<ConversionCategoryGroup> = []
     @State private var isDevToolsExpanded: Bool = false
     @State private var isJSONExpanded: Bool = false
     @State private var isBase64Expanded: Bool = false
@@ -192,10 +197,7 @@ struct ContentView: View {
 
                 qrStudioSection
 
-                SidebarRowView(tool: .unitConverter, isSelected: selectedTool == .unitConverter) {
-                    selectedDestination = .tool(.unitConverter)
-                }
-                .padding(.horizontal, 6)
+                unitConverterSection
 
                 developerToolsSection
 
@@ -319,6 +321,103 @@ struct ContentView: View {
             }
         }
         .padding(.horizontal, 6)
+    }
+
+    @ViewBuilder
+    private var unitConverterSection: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            UnitConverterTopLevelRow(
+                isExpanded: isUnitConverterExpanded,
+                isSelected: selectedTool == .unitConverter && !isUnitConverterExpanded,
+                onChevron: {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        isUnitConverterExpanded.toggle()
+                    }
+                },
+                onActivate: {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        if selectedTool == .unitConverter {
+                            isUnitConverterExpanded.toggle()
+                        } else {
+                            selectedDestination = .tool(.unitConverter)
+                        }
+                    }
+                }
+            )
+
+            if isUnitConverterExpanded {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(ConversionCategoryGroup.allCases) { group in
+                        let isGroupExpanded = expandedUnitGroups.contains(group)
+                        let categories = ConversionCategory.allCases.filter { $0.group == group }
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            UnitCategoryGroupRowView(
+                                group: group,
+                                icon: unitGroupIcon(for: group),
+                                isExpanded: isGroupExpanded,
+                                isSelected: selectedTool == .unitConverter
+                                    && unitViewModel.selectedCategory.group == group,
+                                onChevron: {
+                                    toggleUnitGroupExpansion(group)
+                                },
+                                onSelect: {
+                                    if unitViewModel.selectedCategory.group != group,
+                                       let firstCategory = ConversionCategory.allCases.first(where: { $0.group == group }) {
+                                        unitViewModel.selectedCategory = firstCategory
+                                    }
+                                    withAnimation(.easeInOut(duration: 0.2)) {
+                                        selectedDestination = .tool(.unitConverter)
+                                    }
+                                }
+                            )
+
+                            if isGroupExpanded {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    ForEach(categories) { category in
+                                        UnitCategoryRowView(
+                                            category: category,
+                                            isSelected: selectedTool == .unitConverter
+                                                && unitViewModel.selectedCategory == category
+                                        ) {
+                                            unitViewModel.selectedCategory = category
+                                            if selectedTool != .unitConverter {
+                                                withAnimation(.easeInOut(duration: 0.2)) {
+                                                    selectedDestination = .tool(.unitConverter)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                .padding(.leading, 22)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 6)
+    }
+
+    private func toggleUnitGroupExpansion(_ group: ConversionCategoryGroup) {
+        withAnimation(.easeInOut(duration: 0.2)) {
+            if expandedUnitGroups.contains(group) {
+                expandedUnitGroups.remove(group)
+            } else {
+                expandedUnitGroups.insert(group)
+            }
+        }
+    }
+
+    private func unitGroupIcon(for group: ConversionCategoryGroup) -> String {
+        switch group {
+        case .everyday:
+            return "ruler"
+        case .science:
+            return "atom"
+        case .computing:
+            return "cpu"
+        }
     }
 
     @ViewBuilder
@@ -508,7 +607,7 @@ struct ContentView: View {
     private func selectedToolView(_ tool: ToolSection) -> some View {
         switch tool {
         case .qrCode: QRCodeStudioView(viewModel: qrViewModel)
-        case .unitConverter: UnitConverterView()
+        case .unitConverter: UnitConverterView(viewModel: unitViewModel)
         case .textTools: TextToolView()
         }
     }
@@ -669,6 +768,156 @@ struct QRTemplateRowView: View {
         .onHover { isHovered = $0 }
         .animation(.easeInOut(duration: 0.16), value: isSelected)
         .accessibilityLabel("\(template.displayTitle) QR template")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+private struct UnitConverterTopLevelRow: View {
+    let isExpanded: Bool
+    let isSelected: Bool
+    let onChevron: () -> Void
+    let onActivate: () -> Void
+    @State private var isHovered = false
+    @State private var isChevronHovered = false
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Button(action: onChevron) {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(isSelected ? .white.opacity(0.85) : .secondary)
+                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(isChevronHovered ? Color.primary.opacity(0.08) : Color.clear)
+                    )
+            }
+            .buttonStyle(.plain)
+            .onHover { isChevronHovered = $0 }
+            .accessibilityLabel(isExpanded ? "Collapse Unit Converter" : "Expand Unit Converter")
+
+            Button(action: onActivate) {
+                HStack(spacing: 10) {
+                    Image(systemName: ToolSection.unitConverter.icon)
+                        .font(.system(size: 14))
+                    Text(ToolSection.unitConverter.rawValue)
+                        .font(isSelected ? PocketTypography.controlMedium.weight(.semibold) : PocketTypography.controlMedium)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.9)
+                    Spacer()
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 2)
+        .padding(.vertical, 5)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(isSelected ? Color.accentColor : (isHovered ? Color.primary.opacity(0.08) : Color.clear))
+        )
+        .foregroundColor(isSelected ? .white : .primary)
+        .onHover { isHovered = $0 }
+    }
+}
+
+private struct UnitCategoryGroupRowView: View {
+    let group: ConversionCategoryGroup
+    let icon: String
+    let isExpanded: Bool
+    let isSelected: Bool
+    let onChevron: () -> Void
+    let onSelect: () -> Void
+    @State private var isHovered = false
+    @State private var isChevronHovered = false
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Button(action: onChevron) {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(isSelected ? .white.opacity(0.85) : .secondary)
+                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(isChevronHovered ? Color.primary.opacity(0.08) : Color.clear)
+                    )
+            }
+            .buttonStyle(.plain)
+            .onHover { isChevronHovered = $0 }
+            .accessibilityLabel(isExpanded ? "Collapse \(group.rawValue)" : "Expand \(group.rawValue)")
+
+            Button(action: onSelect) {
+                HStack(spacing: 8) {
+                    Image(systemName: icon)
+                        .font(.system(size: 12.5))
+                        .foregroundColor(isSelected ? .white : .secondary)
+                        .frame(width: 18, alignment: .center)
+                    Text(group.rawValue)
+                        .font(isSelected ? PocketTypography.controlMedium.weight(.semibold) : PocketTypography.control)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.88)
+                    Spacer()
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 6)
+        .padding(.vertical, 5)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(isSelected ? Color.accentColor : (isHovered ? Color.primary.opacity(0.08) : Color.clear))
+        )
+        .foregroundColor(isSelected ? .white : .primary)
+        .onHover { isHovered = $0 }
+        .animation(.easeInOut(duration: 0.16), value: isSelected)
+        .accessibilityLabel("\(group.rawValue) unit category group")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+private struct UnitCategoryRowView: View {
+    let category: ConversionCategory
+    let isSelected: Bool
+    let onSelect: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: onSelect) {
+            HStack(spacing: 8) {
+                Image(systemName: category.icon)
+                    .font(.system(size: 12.5))
+                    .foregroundColor(isSelected ? .primary : .secondary)
+                    .frame(width: 18, alignment: .center)
+                Text(category.rawValue)
+                    .font(isSelected ? PocketTypography.controlMedium.weight(.semibold) : PocketTypography.control)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.88)
+                Spacer()
+            }
+            .contentShape(Rectangle())
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5.5)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(
+                        isSelected
+                            ? Color.primary.opacity(0.12)
+                            : (isHovered ? Color.primary.opacity(0.06) : Color.clear)
+                    )
+            )
+        }
+        .buttonStyle(.plain)
+        .foregroundColor(.primary)
+        .onHover { isHovered = $0 }
+        .animation(.easeInOut(duration: 0.16), value: isSelected)
+        .accessibilityLabel("\(category.rawValue) unit converter category")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
