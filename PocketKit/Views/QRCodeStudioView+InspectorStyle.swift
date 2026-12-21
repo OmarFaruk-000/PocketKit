@@ -140,56 +140,74 @@ extension QRCodeStudioView.StudioInspectorCard {
             }
 
             // Quiet Zone (Margin) & Error Correction (2-Column Row)
-            HStack(alignment: .top, spacing: 14) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Quiet Zone (Margin): \(viewModel.margin, specifier: "%.0f")")
-                        .font(PocketTypography.fieldLabel)
-                        .monospacedDigit()
-                        .foregroundColor(.secondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.9)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .top, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Quiet Zone (Margin): \(viewModel.margin, specifier: "%.0f")")
+                            .font(PocketTypography.fieldLabel)
+                            .monospacedDigit()
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.9)
 
-                    Slider(
-                        value: $viewModel.margin,
-                        in: 0...8,
-                        step: 1,
-                        onEditingChanged: { isEditing in
-                            if isEditing {
-                                viewModel.beginStyleTransaction(actionName: "Quiet Zone")
-                            } else {
-                                viewModel.endStyleTransaction()
+                        Slider(
+                            value: $viewModel.margin,
+                            in: 0...8,
+                            step: 1,
+                            onEditingChanged: { isEditing in
+                                if isEditing {
+                                    viewModel.beginStyleTransaction(actionName: "Quiet Zone")
+                                } else {
+                                    viewModel.endStyleTransaction()
+                                }
                             }
-                        }
-                    )
-                    .controlSize(.regular)
-                    .accessibilityLabel("Quiet zone margin")
-                    .accessibilityValue("\(viewModel.margin, specifier: "%.0f") modules")
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Error Correction")
-                        .font(PocketTypography.fieldLabel)
-                        .foregroundColor(.secondary)
-                        .lineLimit(1)
-
-                    Picker(
-                        "",
-                        selection: discreteStyleBinding(
-                            \.correctionLevel,
-                            actionName: "Error Correction"
                         )
-                    ) {
-                        ForEach(QRCorrectionLevel.allCases) { Text($0.label).tag($0) }
+                        .controlSize(.regular)
+                        .accessibilityLabel("Quiet zone margin")
+                        .accessibilityValue("\(viewModel.margin, specifier: "%.0f") modules")
                     }
-                    .labelsHidden()
-                    .controlSize(.regular)
-                    .disabled(viewModel.isErrorCorrectionLocked)
-                    .help(viewModel.isErrorCorrectionLocked ? "Auto-boosted to High (30%) while center mark is active" : "")
-                    .accessibilityLabel("Error correction level")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Error Correction")
+                            .font(PocketTypography.fieldLabel)
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+
+                        Picker(
+                            "",
+                            selection: discreteStyleBinding(
+                                \.correctionLevel,
+                                actionName: "Error Correction"
+                            )
+                        ) {
+                            ForEach(QRCorrectionLevel.allCases) { Text($0.label).tag($0) }
+                        }
+                        .labelsHidden()
+                        .controlSize(.regular)
+                        .disabled(viewModel.isErrorCorrectionLocked)
+                        .help(viewModel.isErrorCorrectionLocked ? "Auto-boosted to High (30%) while center mark is active" : "")
+                        .accessibilityLabel("Error correction level")
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+
+                if viewModel.margin < 2 {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Image(systemName: "exclamationmark.triangle")
+                            .font(PocketTypography.meta)
+                            .foregroundStyle(.orange)
+
+                        Text("Quiet zone too small for some scanners — use 2+ on dark or printed surfaces.")
+                            .font(PocketTypography.helper)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    .accessibilityElement(children: .combine)
+                }
             }
+            .animation(.easeInOut(duration: 0.18), value: viewModel.margin < 2)
         }
     }
 
