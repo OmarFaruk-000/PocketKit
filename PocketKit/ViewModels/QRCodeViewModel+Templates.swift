@@ -262,6 +262,30 @@ extension QRCodeViewModel {
         locationDraft = payload
     }
 
+    /// Applies freshly fetched live GPS coordinates (6 decimal places) and clears
+    /// any stale or sample `Place Label` so the pin and QR payload never display
+    /// a mismatched location name while keeping the selected map format intact.
+    @MainActor
+    func applyCurrentLocation(latitude: Double, longitude: Double) {
+        guard latitude.isFinite, longitude.isFinite else { return }
+
+        let clampedLatitude = min(max(latitude, -90), 90)
+        var normalizedLongitude = longitude.truncatingRemainder(dividingBy: 360)
+        if normalizedLongitude > 180 {
+            normalizedLongitude -= 360
+        } else if normalizedLongitude < -180 {
+            normalizedLongitude += 360
+        }
+
+        let posixLocale = Locale(identifier: "en_US_POSIX")
+        locationDraft = QRLocationPayload(
+            latitude: String(format: "%.6f", locale: posixLocale, clampedLatitude),
+            longitude: String(format: "%.6f", locale: posixLocale, normalizedLongitude),
+            label: "",
+            format: locationDraft.format
+        )
+    }
+
     func clearLocationFields() {
         locationDraft = QRLocationPayload()
     }

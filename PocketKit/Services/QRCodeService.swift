@@ -512,3 +512,42 @@ extension QRCodeService {
         return ctx.makeImage()
     }
 }
+
+// MARK: - Temporary QR Share File Cleanup
+
+extension QRCodeService {
+    /// Subdirectory name inside the temporary directory used for QR share exports.
+    nonisolated static let temporaryShareDirectoryName = "PocketKitShare"
+
+    /// Safely and silently removes leftover PocketKit temporary QR share artifacts
+    /// (`PocketKitShare/` and `PocketKit-QR*.png`) from the given directory without
+    /// touching unrelated temporary files or subdirectories.
+    nonisolated static func cleanupTemporaryShareFiles(
+        in directory: URL = FileManager.default.temporaryDirectory
+    ) {
+        let fileManager = FileManager.default
+        guard let entries = try? fileManager.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: [.isDirectoryKey],
+            options: []
+        ) else {
+            return
+        }
+
+        for itemURL in entries {
+            let name = itemURL.lastPathComponent
+            if name == temporaryShareDirectoryName {
+                try? fileManager.removeItem(at: itemURL)
+                continue
+            }
+
+            let isDirectory = (try? itemURL.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+            guard !isDirectory else { continue }
+
+            if name.hasPrefix("PocketKit-QR"),
+               itemURL.pathExtension.caseInsensitiveCompare("png") == .orderedSame {
+                try? fileManager.removeItem(at: itemURL)
+            }
+        }
+    }
+}

@@ -11,8 +11,21 @@
     ],
   },
   "files": [
-    { "kind": "folder", "path": "PocketKit", "target-membership": [ "PocketKit" ] },
     {
+      "kind": "folder",
+      "path": "PocketKit",
+      "target-membership": [
+        "PocketKit",
+      ],
+      "membership-exceptions": [
+        {
+          "target": "PocketKit",
+          "exclusions": [
+            "Info.plist",
+          ],
+        },
+      ],
+    }, {
       "kind": "group",
       "name": "Products",
       "children": [
@@ -57,10 +70,11 @@
         "ENABLE_RESOURCE_ACCESS_USB": "NO",
         "ENABLE_USER_SELECTED_FILES": "readwrite",
         "GENERATE_INFOPLIST_FILE": "YES",
+        "INFOPLIST_FILE": "PocketKit/Info.plist",
         "INFOPLIST_KEY_CFBundleDisplayName": "PocketKit",
         "INFOPLIST_KEY_LSApplicationCategoryType": "public.app-category.developer-tools",
         "INFOPLIST_KEY_NSHumanReadableCopyright": "",
-        "INFOPLIST_KEY_NSLocationWhenInUseUsageDescription": "PocketKit uses your location only when you tap 'My Location' to fill Location QR coordinates.",
+        "INFOPLIST_KEY_NSLocationWhenInUseUsageDescription": "PocketKit uses your current location only when you click the locate button in QR Code Studio to fill in latitude and longitude coordinates for generating a Location QR code. Your location is processed on-device and is never stored or shared externally.",
         "LD_RUNPATH_SEARCH_PATHS": [
           "$(inherited)",
           "@executable_path/../Frameworks",
