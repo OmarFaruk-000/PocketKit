@@ -151,14 +151,17 @@ struct UnitConverterView: View {
 
     private var categoryBar: some View {
         VStack(alignment: .leading, spacing: 12) {
-            LiquidGlassSegmentedControl(
-                selection: $viewModel.selectedCategory,
-                items: ConversionCategory.allCases,
-                controlSize: .regular,
-                label: { $0.rawValue }
-            )
+            ScrollView(.horizontal, showsIndicators: false) {
+                LiquidGlassSegmentedControl(
+                    selection: $viewModel.selectedCategory,
+                    items: ConversionCategory.allCases,
+                    controlSize: .regular,
+                    label: { $0.rawValue }
+                )
+                .fixedSize(horizontal: true, vertical: false)
+                .accessibilityLabel("Unit Category")
+            }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityLabel("Unit Category")
 
             TextField("Filter units...", text: Binding(
                 get: { viewModel.searchText },
