@@ -58,6 +58,9 @@ final class UnitConverterViewModel {
     var isEditingHistory: Bool = false
     var selectedHistoryIDs: Set<UUID> = []
 
+    // Smart Query & Cross-Category Search State
+    var smartQueryText: String = ""
+
     private var isUpdatingSource: Bool = false
     private var isUpdatingTarget: Bool = false
 
@@ -95,6 +98,21 @@ final class UnitConverterViewModel {
 
     var isExpressionInput: Bool {
         UnitExpressionParser.isExpression(fromValueString)
+    }
+
+    var smartQueryMatch: UnitQueryMatch? {
+        UnitQueryParser.shared.parse(
+            smartQueryText,
+            preferredStorageMode: digitalStorageMode
+        )
+    }
+
+    var crossCategorySearchResults: [UnitSearchResult] {
+        UnitQueryParser.shared.searchUnits(
+            matching: smartQueryText,
+            preferredStorageMode: digitalStorageMode,
+            limit: 12
+        )
     }
 
     init() { resetUnits() }
@@ -158,6 +176,95 @@ final class UnitConverterViewModel {
         formatter.groupingSeparator = ","
         formatter.usesGroupingSeparator = true
         return formatter.string(from: NSNumber(value: value)) ?? String(format: "%.\(decimalPrecision)f", value)
+    }
+
+    // MARK: - Smart Query & Cross-Category Search
+
+    @discardableResult
+    func applySmartQuery(_ query: String? = nil) -> Bool {
+        let queryText = query ?? smartQueryText
+        guard let match = UnitQueryParser.shared.parse(
+            queryText,
+            preferredStorageMode: digitalStorageMode
+        ) else {
+            return false
+        }
+
+        if selectedCategory != match.category {
+            selectedCategory = match.category
+        }
+
+        if match.category == .digitalStorage, digitalStorageMode != match.storageMode {
+            digitalStorageMode = match.storageMode
+        }
+
+        let units = currentUnits
+        if let fromIndex = units.firstIndex(where: { $0.id == match.fromUnit.id })
+            ?? selectedCategory.unitIndex(matchingStoredName: match.fromUnit.name, mode: digitalStorageMode) {
+            fromUnitIndex = fromIndex
+        }
+
+        if let target = match.toUnit {
+            if let toIndex = units.firstIndex(where: { $0.id == target.id })
+                ?? selectedCategory.unitIndex(matchingStoredName: target.name, mode: digitalStorageMode) {
+                toUnitIndex = toIndex
+            }
+        } else if toUnitIndex == fromUnitIndex, units.count > 1 {
+            toUnitIndex = (fromUnitIndex == 0) ? 1 : 0
+        }
+
+        fromValueString = formatSmartQueryInputValue(for: match)
+        convertFromSource()
+        return true
+    }
+
+    func selectSearchResult(_ result: UnitSearchResult) {
+        if selectedCategory != result.category {
+            selectedCategory = result.category
+        }
+
+        if result.category == .digitalStorage, digitalStorageMode != result.storageMode {
+            digitalStorageMode = result.storageMode
+        }
+
+        let units = currentUnits
+        if let index = units.firstIndex(where: { $0.id == result.unit.id })
+            ?? selectedCategory.unitIndex(matchingStoredName: result.unit.name, mode: digitalStorageMode) {
+            fromUnitIndex = index
+            if toUnitIndex == fromUnitIndex, units.count > 1 {
+                toUnitIndex = (fromUnitIndex == 0) ? 1 : 0
+            }
+        }
+
+        convertFromSource()
+    }
+
+    func clearSmartQuery() {
+        smartQueryText = ""
+    }
+
+    private func formatSmartQueryInputValue(for match: UnitQueryMatch) -> String {
+        let rawExpression = match.rawValueExpression.trimmingCharacters(in: .whitespacesAndNewlines)
+        if UnitExpressionParser.isExpression(rawExpression),
+           let evaluated = sanitizeValue(rawExpression),
+           evaluated.isFinite {
+            let tolerance = max(1e-12, abs(match.value) * 1e-12)
+            if abs(evaluated - match.value) <= tolerance {
+                return rawExpression
+            }
+        }
+
+        let normalized = match.value == 0.0 ? 0.0 : match.value
+        if normalized.truncatingRemainder(dividingBy: 1.0) == 0.0,
+           abs(normalized) <= 9_007_199_254_740_992.0 {
+            return String(Int64(normalized))
+        }
+
+        let formatted = String(normalized)
+        if formatted.hasSuffix(".0") {
+            return String(formatted.dropLast(2))
+        }
+        return formatted
     }
 
     func makeRecord() -> ConversionRecord? {
