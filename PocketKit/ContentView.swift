@@ -555,6 +555,7 @@ struct ContentView: View {
         case .json: NotificationCenter.default.post(name: .devToolSelectJson, object: nil)
         case .base64: NotificationCenter.default.post(name: .devToolSelectBase64, object: nil)
         case .url: NotificationCenter.default.post(name: .devToolSelectUrl, object: nil)
+        default: break
         }
         DispatchQueue.main.async { NotificationCenter.default.post(name: name, object: nil) }
     }
