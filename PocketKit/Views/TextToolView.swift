@@ -192,12 +192,14 @@ struct TextToolView: View {
             case .base64: viewModel.encodeBase64()
             case .url: viewModel.urlEncode()
             case .json: break
+            default: break
             }
         case .decode:
             switch selectedTool {
             case .base64: viewModel.decodeBase64()
             case .url: viewModel.urlDecode()
             case .json: break
+            default: break
             }
         }
     }

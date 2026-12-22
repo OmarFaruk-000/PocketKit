@@ -226,6 +226,8 @@ final class TextToolViewModel {
             inputText = "PocketKit is an amazing macOS utility suite."
         case .url:
             inputText = "https://github.com/maruf/PocketKit?ref=claudecode&mode=pro"
+        default:
+            break
         }
         executeAction(for: tool)
     }
@@ -280,6 +282,8 @@ final class TextToolViewModel {
             encodeBase64()
         case .url:
             urlEncode()
+        default:
+            break
         }
     }
 
