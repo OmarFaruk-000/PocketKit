@@ -1,10 +1,14 @@
 import Foundation
 import Observation
 
-/// Isolated per-tool workspace state and Smart Paste routing for PocketKit's developer tools.
+/// Isolated per-tool workspace state, Smart Paste routing, and optional offline persistence
+/// for PocketKit's developer tools.
 @Observable
 @MainActor
 final class DeveloperToolsWorkspaceViewModel {
+    let storage: DevToolsStorageService
+    let persistsChanges: Bool
+
     var selectedTool: DeveloperTool = .json
     var buffers: [DeveloperTool: DevToolBuffer] = [:]
     var toolSearchQuery: String = ""
@@ -12,8 +16,124 @@ final class DeveloperToolsWorkspaceViewModel {
     var smartPasteDetections: [SmartPasteDetection] = []
     var lastStatusMessage: String? = nil
 
-    init(selectedTool: DeveloperTool = .json) {
+    // Persisted collections & UI filter state
+    var history: [DevToolHistoryEntry] = []
+    var historySearchText: String = ""
+    var historyToolFilter: DeveloperTool? = nil
+    var isEditingHistory: Bool = false
+    var selectedHistoryIDs: Set<UUID> = []
+
+    var snippets: [DevToolSnippet] = []
+    var snippetSearchText: String = ""
+    var snippetToolFilter: DeveloperTool? = nil
+
+    var pinnedTools: [DeveloperTool] = []
+    var preferences: DevToolsPreferences = .default
+
+    @ObservationIgnored nonisolated(unsafe) private var historyObserver: NSObjectProtocol?
+    @ObservationIgnored nonisolated(unsafe) private var snippetsObserver: NSObjectProtocol?
+    @ObservationIgnored nonisolated(unsafe) private var pinnedToolsObserver: NSObjectProtocol?
+
+    init(
+        selectedTool: DeveloperTool = .json,
+        storage: DevToolsStorageService = .shared,
+        persistsChanges: Bool = false
+    ) {
         self.selectedTool = selectedTool
+        self.storage = storage
+        self.persistsChanges = persistsChanges
+
+        if persistsChanges {
+            loadPersistedState()
+            attachStorageObservers()
+        }
+    }
+
+    deinit {
+        if let historyObserver {
+            NotificationCenter.default.removeObserver(historyObserver)
+        }
+        if let snippetsObserver {
+            NotificationCenter.default.removeObserver(snippetsObserver)
+        }
+        if let pinnedToolsObserver {
+            NotificationCenter.default.removeObserver(pinnedToolsObserver)
+        }
+    }
+
+    // MARK: - Persistence Lifecycle
+
+    func loadPersistedState() {
+        history = storage.loadHistory()
+        snippets = storage.loadSnippets()
+        pinnedTools = storage.loadPinnedTools()
+        preferences = storage.loadPreferences()
+
+        if let lastRawValue = preferences.lastSelectedToolRawValue,
+           let restoredTool = DeveloperTool(rawValue: lastRawValue) {
+            selectedTool = restoredTool
+        }
+
+        for (rawTool, savedOptions) in preferences.perToolOptions {
+            guard let tool = DeveloperTool(rawValue: rawTool), !savedOptions.isEmpty else {
+                continue
+            }
+            var targetBuffer = buffers[tool] ?? .empty
+            for (key, value) in savedOptions {
+                targetBuffer.options[key] = value
+            }
+            buffers[tool] = targetBuffer
+        }
+    }
+
+    private func attachStorageObservers() {
+        let expectedPath = storage.baseDirectoryURL.path
+        let center = NotificationCenter.default
+
+        historyObserver = center.addObserver(
+            forName: DevToolsStorageService.historyDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            guard let storePath = notification.userInfo?[DevToolsStorageService.storePathUserInfoKey] as? String,
+                  storePath == expectedPath
+            else {
+                return
+            }
+            MainActor.assumeIsolated {
+                self?.reloadHistoryFromStorage()
+            }
+        }
+
+        snippetsObserver = center.addObserver(
+            forName: DevToolsStorageService.snippetsDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            guard let storePath = notification.userInfo?[DevToolsStorageService.storePathUserInfoKey] as? String,
+                  storePath == expectedPath
+            else {
+                return
+            }
+            MainActor.assumeIsolated {
+                self?.reloadSnippetsFromStorage()
+            }
+        }
+
+        pinnedToolsObserver = center.addObserver(
+            forName: DevToolsStorageService.pinnedToolsDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            guard let storePath = notification.userInfo?[DevToolsStorageService.storePathUserInfoKey] as? String,
+                  storePath == expectedPath
+            else {
+                return
+            }
+            MainActor.assumeIsolated {
+                self?.reloadPinnedToolsFromStorage()
+            }
+        }
     }
 
     // MARK: - Computed Properties
@@ -54,6 +174,10 @@ final class DeveloperToolsWorkspaceViewModel {
 
     func selectTool(_ tool: DeveloperTool) {
         selectedTool = tool
+        if persistsChanges {
+            preferences.lastSelectedToolRawValue = tool.rawValue
+            storage.savePreferences(preferences)
+        }
     }
 
     func buffer(for tool: DeveloperTool) -> DevToolBuffer {
@@ -90,6 +214,15 @@ final class DeveloperToolsWorkspaceViewModel {
             targetBuffer.options.removeValue(forKey: key)
         }
         buffers[target] = targetBuffer
+
+        if persistsChanges {
+            if targetBuffer.options.isEmpty {
+                preferences.perToolOptions.removeValue(forKey: target.rawValue)
+            } else {
+                preferences.perToolOptions[target.rawValue] = targetBuffer.options
+            }
+            storage.savePreferences(preferences)
+        }
     }
 
     func option(forKey key: String, tool: DeveloperTool? = nil) -> String? {
@@ -142,7 +275,7 @@ final class DeveloperToolsWorkspaceViewModel {
         guard let detection = targetDetection ?? analyzeSmartPaste(text).first else {
             return nil
         }
-        selectedTool = detection.tool
+        selectTool(detection.tool)
         updateInput(text, for: detection.tool)
         smartPasteDetections = []
         lastStatusMessage = "Opened in \(detection.tool.shortName) (\(detection.badge))"
