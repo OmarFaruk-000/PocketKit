@@ -1381,4 +1381,178 @@ final class UnitStorageAndFavoritesTests: XCTestCase {
         XCTAssertFalse(viewModel.canUndo)
         XCTAssertFalse(viewModel.canRedo)
     }
+
+    // MARK: - Hardening: Corrupt JSON Quarantine & Cross-Surface Sync
+
+    func testStorageQuarantinesCorruptNonEmptyFilesAndAllowsFreshSaveWithoutDeletingBackup() throws {
+        let env = IsolatedStoreEnvironment.create()
+        defer { env.cleanup() }
+
+        let fileManager = FileManager.default
+        try fileManager.createDirectory(at: env.directoryURL, withIntermediateDirectories: true)
+
+        func quarantineBackups(withPrefix prefix: String) throws -> [URL] {
+            let contents = try fileManager.contentsOfDirectory(
+                at: env.directoryURL,
+                includingPropertiesForKeys: nil
+            )
+            return contents.filter { url in
+                let name = url.lastPathComponent
+                return name.hasPrefix(prefix) && name.hasSuffix(".json")
+            }
+        }
+
+        // 1. Corrupt history.json
+        let corruptHistoryData = Data("{corrupt-history-json!!!".utf8)
+        try corruptHistoryData.write(to: env.store.historyFileURL)
+
+        XCTAssertEqual(env.store.loadHistory(), [])
+        XCTAssertFalse(fileManager.fileExists(atPath: env.store.historyFileURL.path))
+
+        let historyBackups = try quarantineBackups(withPrefix: "history.corrupt-")
+        XCTAssertEqual(historyBackups.count, 1)
+        let historyBackupURL = try XCTUnwrap(historyBackups.first)
+        XCTAssertEqual(try Data(contentsOf: historyBackupURL), corruptHistoryData)
+
+        let freshRecord = ConversionRecord(
+            category: ConversionCategory.length.rawValue,
+            fromValue: "5",
+            fromUnit: "Meters (m)",
+            toValue: "500",
+            toUnit: "Centimeters (cm)",
+            timestamp: Date(timeIntervalSince1970: 1_735_000_000),
+            fromUnitID: "length.m",
+            toUnitID: "length.cm"
+        )
+        env.store.saveHistory([freshRecord])
+        XCTAssertEqual(env.store.loadHistory(), [freshRecord])
+        XCTAssertTrue(fileManager.fileExists(atPath: historyBackupURL.path))
+        XCTAssertEqual(try Data(contentsOf: historyBackupURL), corruptHistoryData)
+
+        // 2. Corrupt favorites.json
+        let corruptFavoritesData = Data("[{\"broken\": true}".utf8)
+        try corruptFavoritesData.write(to: env.store.favoritesFileURL)
+
+        XCTAssertEqual(env.store.loadFavorites(), [])
+        XCTAssertFalse(fileManager.fileExists(atPath: env.store.favoritesFileURL.path))
+
+        let favoritesBackups = try quarantineBackups(withPrefix: "favorites.corrupt-")
+        XCTAssertEqual(favoritesBackups.count, 1)
+        let favoritesBackupURL = try XCTUnwrap(favoritesBackups.first)
+        XCTAssertEqual(try Data(contentsOf: favoritesBackupURL), corruptFavoritesData)
+
+        let freshFavorite = PinnedConversionPair(
+            categoryRawValue: ConversionCategory.length.rawValue,
+            fromUnitID: "length.m",
+            toUnitID: "length.ft",
+            fromUnitName: "Meters (m)",
+            toUnitName: "Feet (ft)",
+            fromSymbol: "m",
+            toSymbol: "ft",
+            createdAt: Date(timeIntervalSince1970: 1_735_000_000)
+        )
+        env.store.saveFavorites([freshFavorite])
+        XCTAssertEqual(env.store.loadFavorites(), [freshFavorite])
+        XCTAssertTrue(fileManager.fileExists(atPath: favoritesBackupURL.path))
+        XCTAssertEqual(try Data(contentsOf: favoritesBackupURL), corruptFavoritesData)
+
+        // 3. Corrupt preferences.json
+        let corruptPreferencesData = Data("not-valid-preferences-json".utf8)
+        try corruptPreferencesData.write(to: env.store.preferencesFileURL)
+
+        XCTAssertEqual(env.store.loadPreferences(), .default)
+        XCTAssertFalse(fileManager.fileExists(atPath: env.store.preferencesFileURL.path))
+
+        let preferencesBackups = try quarantineBackups(withPrefix: "preferences.corrupt-")
+        XCTAssertEqual(preferencesBackups.count, 1)
+        let preferencesBackupURL = try XCTUnwrap(preferencesBackups.first)
+        XCTAssertEqual(try Data(contentsOf: preferencesBackupURL), corruptPreferencesData)
+
+        let freshPrefs = UnitConverterPreferences(decimalPrecision: 4)
+        env.store.savePreferences(freshPrefs)
+        XCTAssertEqual(env.store.loadPreferences().decimalPrecision, 4)
+        XCTAssertTrue(fileManager.fileExists(atPath: preferencesBackupURL.path))
+        XCTAssertEqual(try Data(contentsOf: preferencesBackupURL), corruptPreferencesData)
+
+        // 4. Empty 0-byte files are left untouched (no quarantine backup created)
+        try Data().write(to: env.store.historyFileURL)
+        XCTAssertEqual(env.store.loadHistory(), [])
+        XCTAssertTrue(fileManager.fileExists(atPath: env.store.historyFileURL.path))
+        XCTAssertEqual(try quarantineBackups(withPrefix: "history.corrupt-").count, 1)
+    }
+
+    @MainActor
+    func testCrossSurfaceHistorySyncAndMergeSafetyPreservesExternalRecord() throws {
+        let env = IsolatedStoreEnvironment.create()
+        defer { env.cleanup() }
+
+        let otherEnv = IsolatedStoreEnvironment.create()
+        defer { otherEnv.cleanup() }
+
+        let viewModel = UnitConverterViewModel(storage: env.store, persistsChanges: true)
+        viewModel.selectedCategory = .length
+        viewModel.fromUnitIndex = 4 // Meters (m)
+        viewModel.toUnitIndex = 3   // Centimeters (cm)
+        viewModel.fromValueString = "2"
+
+        let localRecord1 = try XCTUnwrap(viewModel.saveCurrentToHistory())
+        XCTAssertEqual(viewModel.history.map(\.id), [localRecord1.id])
+
+        // Simulate Menu Bar saving a conversion externally into the same store
+        let externalRecord = ConversionRecord(
+            category: ConversionCategory.temperature.rawValue,
+            fromValue: "100",
+            fromUnit: "Celsius (°C)",
+            toValue: "212",
+            toUnit: "Fahrenheit (°F)",
+            timestamp: Date(timeIntervalSince1970: 1_735_000_100),
+            fromUnitID: "temp.c",
+            toUnitID: "temp.f"
+        )
+        let appendResult = env.store.appendHistoryRecord(externalRecord)
+        XCTAssertTrue(appendResult.didInsert)
+        XCTAssertEqual(appendResult.history.map(\.id), [externalRecord.id, localRecord1.id])
+
+        // ViewModel must receive the external record live via notification
+        XCTAssertEqual(viewModel.history.map(\.id), [externalRecord.id, localRecord1.id])
+
+        // Consecutive duplicate via appendHistoryRecord is ignored
+        let duplicateResult = env.store.appendHistoryRecord(externalRecord)
+        XCTAssertFalse(duplicateResult.didInsert)
+        XCTAssertEqual(duplicateResult.history.map(\.id), [externalRecord.id, localRecord1.id])
+
+        // Notification from a different store path must NOT affect this ViewModel
+        let unrelatedRecord = ConversionRecord(
+            category: ConversionCategory.weight.rawValue,
+            fromValue: "1",
+            fromUnit: "Kilograms (kg)",
+            toValue: "1,000",
+            toUnit: "Grams (g)",
+            timestamp: Date(timeIntervalSince1970: 1_735_000_200),
+            fromUnitID: "weight.kg",
+            toUnitID: "weight.g"
+        )
+        let _ = otherEnv.store.appendHistoryRecord(unrelatedRecord)
+        XCTAssertEqual(viewModel.history.map(\.id), [externalRecord.id, localRecord1.id])
+
+        // Subsequent saveCurrentToHistory() on ViewModel must merge cleanly and preserve externalRecord
+        viewModel.fromValueString = "5"
+        let localRecord2 = try XCTUnwrap(viewModel.saveCurrentToHistory())
+        XCTAssertEqual(viewModel.history.map(\.id), [localRecord2.id, externalRecord.id, localRecord1.id])
+        XCTAssertEqual(env.store.loadHistory().map(\.id), [localRecord2.id, externalRecord.id, localRecord1.id])
+
+        // Deleting a single item on ViewModel must preserve externalRecord
+        viewModel.deleteHistoryItem(localRecord1)
+        XCTAssertEqual(viewModel.history.map(\.id), [localRecord2.id, externalRecord.id])
+        XCTAssertEqual(env.store.loadHistory().map(\.id), [localRecord2.id, externalRecord.id])
+
+        // Batch deleting selected items on ViewModel must also preserve externalRecord
+        viewModel.isEditingHistory = true
+        viewModel.toggleHistorySelection(localRecord2.id)
+        viewModel.deleteSelectedHistory()
+        XCTAssertEqual(viewModel.history.map(\.id), [externalRecord.id])
+        XCTAssertEqual(env.store.loadHistory().map(\.id), [externalRecord.id])
+        XCTAssertTrue(viewModel.selectedHistoryIDs.isEmpty)
+        XCTAssertTrue(viewModel.isEditingHistory)
+    }
 }

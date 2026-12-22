@@ -179,18 +179,32 @@ struct UnitExpressionParser: Sendable {
 
         // Integer part (with optional internal grouping commas between digits)
         var lastWasComma = false
+        var sawComma = false
+        var currentGroupDigits = 0
         while index < end {
             let char = source[index]
             if isASCIIDigit(char) {
                 cleaned.append(char)
                 hasDigits = true
                 lastWasComma = false
+                currentGroupDigits += 1
                 index = source.index(after: index)
             } else if char == "," {
                 // Commas are only valid inside the integer part between digits.
                 guard hasDigits, !lastWasComma else {
                     throw ExpressionParseError.invalidSyntax("Malformed comma in number")
                 }
+                if !sawComma {
+                    guard currentGroupDigits >= 1 && currentGroupDigits <= 3 else {
+                        throw ExpressionParseError.invalidSyntax("Malformed thousands grouping")
+                    }
+                    sawComma = true
+                } else {
+                    guard currentGroupDigits == 3 else {
+                        throw ExpressionParseError.invalidSyntax("Malformed thousands grouping")
+                    }
+                }
+                currentGroupDigits = 0
                 lastWasComma = true
                 index = source.index(after: index)
             } else {
@@ -200,6 +214,10 @@ struct UnitExpressionParser: Sendable {
 
         if lastWasComma {
             throw ExpressionParseError.invalidSyntax("Trailing comma in number")
+        }
+
+        if sawComma && currentGroupDigits != 3 {
+            throw ExpressionParseError.invalidSyntax("Malformed thousands grouping")
         }
 
         // Fractional part
@@ -499,6 +517,8 @@ struct UnitExpressionParser: Sendable {
             var digits = ""
             var hasDigits = false
             var lastWasComma = false
+            var sawComma = false
+            var currentGroupDigits = 0
 
             while index < source.endIndex {
                 let char = source[index]
@@ -506,11 +526,23 @@ struct UnitExpressionParser: Sendable {
                     digits.append(char)
                     hasDigits = true
                     lastWasComma = false
+                    currentGroupDigits += 1
                     index = source.index(after: index)
                 } else if char == "," {
                     guard hasDigits, !lastWasComma else {
                         return nil
                     }
+                    if !sawComma {
+                        guard currentGroupDigits >= 1 && currentGroupDigits <= 3 else {
+                            return nil
+                        }
+                        sawComma = true
+                    } else {
+                        guard currentGroupDigits == 3 else {
+                            return nil
+                        }
+                    }
+                    currentGroupDigits = 0
                     lastWasComma = true
                     index = source.index(after: index)
                 } else {
@@ -518,7 +550,8 @@ struct UnitExpressionParser: Sendable {
                 }
             }
 
-            guard hasDigits, !lastWasComma, let value = Double(digits), value.isFinite else {
+            guard hasDigits, !lastWasComma, (!sawComma || currentGroupDigits == 3),
+                  let value = Double(digits), value.isFinite else {
                 return nil
             }
             return value

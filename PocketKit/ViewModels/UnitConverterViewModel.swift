@@ -212,6 +212,9 @@ final class UnitConverterViewModel {
     @ObservationIgnored
     var isApplyingBatchState: Bool = false
 
+    @ObservationIgnored
+    nonisolated(unsafe) private var historyChangeObserver: NSObjectProtocol?
+
     private var isUpdatingSource: Bool = false
     private var isUpdatingTarget: Bool = false
 
@@ -280,6 +283,7 @@ final class UnitConverterViewModel {
 
         if persistsChanges {
             loadPersistedState()
+            observeExternalHistoryChanges()
         } else {
             performBatchUpdate {
                 fromUnitIndex = 0
@@ -287,6 +291,43 @@ final class UnitConverterViewModel {
                 fromValueString = "1"
             }
             convertFromSource()
+        }
+    }
+
+    deinit {
+        if let observer = historyChangeObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
+    private func observeExternalHistoryChanges() {
+        let expectedStorePath = storage.baseDirectoryURL.path
+        historyChangeObserver = NotificationCenter.default.addObserver(
+            forName: HistoryStorageService.historyDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            guard notification.userInfo?[HistoryStorageService.storePathUserInfoKey] as? String == expectedStorePath else {
+                return
+            }
+            MainActor.assumeIsolated {
+                self?.reloadHistoryFromStorage()
+            }
+        }
+    }
+
+    func reloadHistoryFromStorage() {
+        let diskHistory = storage.loadHistory()
+        if history != diskHistory {
+            history = diskHistory
+        }
+        let validIDs = Set(history.map(\.id))
+        let prunedSelection = selectedHistoryIDs.intersection(validIDs)
+        if selectedHistoryIDs != prunedSelection {
+            selectedHistoryIDs = prunedSelection
+        }
+        if history.isEmpty && isEditingHistory {
+            isEditingHistory = false
         }
     }
 
@@ -548,22 +589,7 @@ final class UnitConverterViewModel {
     }
 
     func formatValue(_ value: Double) -> String {
-        if value.isNaN || value.isInfinite { return "" }
-        if abs(value) >= 1e12 || (abs(value) > 0 && abs(value) < pow(10.0, -Double(decimalPrecision))) {
-            let formatter = NumberFormatter()
-            formatter.numberStyle = .scientific
-            formatter.positiveFormat = "0.00e+00"
-            formatter.maximumFractionDigits = decimalPrecision
-            formatter.exponentSymbol = "e"
-            return formatter.string(from: NSNumber(value: value)) ?? "\(value)"
-        }
-        let formatter = NumberFormatter()
-        formatter.maximumFractionDigits = decimalPrecision
-        formatter.minimumFractionDigits = 0
-        formatter.numberStyle = .decimal
-        formatter.groupingSeparator = ","
-        formatter.usesGroupingSeparator = true
-        return formatter.string(from: NSNumber(value: value)) ?? String(format: "%.\(decimalPrecision)f", value)
+        UnitConversionService.shared.formatValue(value, decimalPrecision: decimalPrecision)
     }
 
     // MARK: - Smart Query & Cross-Category Search
