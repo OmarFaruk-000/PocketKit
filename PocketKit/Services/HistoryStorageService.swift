@@ -10,6 +10,8 @@ import Foundation
 final class HistoryStorageService: Sendable {
     nonisolated static let maxHistoryEntries: Int = 200
     nonisolated static let shared = HistoryStorageService()
+    nonisolated static let historyDidChangeNotification = Notification.Name("PocketKit.UnitConverter.HistoryDidChange")
+    nonisolated static let storePathUserInfoKey = "storePath"
 
     nonisolated static var defaultBaseDirectoryURL: URL {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -55,23 +57,71 @@ final class HistoryStorageService: Sendable {
 
     nonisolated func saveHistoryThrowing(_ history: [ConversionRecord]) throws {
         ioLock.lock()
-        defer { ioLock.unlock() }
+        do {
+            let cappedHistory = Array(history.prefix(Self.maxHistoryEntries))
+            try writeAtomically(cappedHistory, to: historyFileURL)
+            ioLock.unlock()
+        } catch {
+            ioLock.unlock()
+            throw error
+        }
 
-        let cappedHistory = Array(history.prefix(Self.maxHistoryEntries))
-        try writeAtomically(cappedHistory, to: historyFileURL)
+        postHistoryDidChange()
+    }
+
+    nonisolated func appendHistoryRecord(_ record: ConversionRecord) -> (history: [ConversionRecord], didInsert: Bool) {
+        ioLock.lock()
+        let current = loadHistoryLocked()
+
+        if let latest = current.first,
+           latest.category == record.category,
+           latest.fromValue == record.fromValue,
+           latest.fromUnit == record.fromUnit,
+           latest.toValue == record.toValue,
+           latest.toUnit == record.toUnit {
+            ioLock.unlock()
+            return (current, false)
+        }
+
+        let updated = Array(([record] + current).prefix(Self.maxHistoryEntries))
+        try? writeAtomically(updated, to: historyFileURL)
+        ioLock.unlock()
+
+        postHistoryDidChange()
+        return (updated, true)
+    }
+
+    nonisolated func removeHistoryRecords(ids: Set<UUID>) -> [ConversionRecord] {
+        ioLock.lock()
+        let current = loadHistoryLocked()
+        let updated = current.filter { !ids.contains($0.id) }
+        try? writeAtomically(updated, to: historyFileURL)
+        ioLock.unlock()
+
+        postHistoryDidChange()
+        return updated
     }
 
     nonisolated func loadHistory() -> [ConversionRecord] {
         ioLock.lock()
         defer { ioLock.unlock() }
 
+        return loadHistoryLocked()
+    }
+
+    nonisolated private func loadHistoryLocked() -> [ConversionRecord] {
         let fileManager = FileManager.default
         if fileManager.fileExists(atPath: historyFileURL.path) {
-            guard let data = try? Data(contentsOf: historyFileURL),
-                  let records = decodeJSON([ConversionRecord].self, from: data) else {
+            guard let data = try? Data(contentsOf: historyFileURL) else {
                 return []
             }
-            return records
+            if let records = decodeJSON([ConversionRecord].self, from: data) {
+                return records
+            }
+            if !data.isEmpty {
+                quarantineCorruptFileIfNeeded(at: historyFileURL, rawData: data)
+            }
+            return []
         }
 
         // One-time migration from legacy UserDefaults storage when history.json does not exist yet
@@ -95,11 +145,16 @@ final class HistoryStorageService: Sendable {
         defer { ioLock.unlock() }
 
         guard FileManager.default.fileExists(atPath: favoritesFileURL.path),
-              let data = try? Data(contentsOf: favoritesFileURL),
-              let favorites = decodeJSON([PinnedConversionPair].self, from: data) else {
+              let data = try? Data(contentsOf: favoritesFileURL) else {
             return []
         }
-        return favorites
+        if let favorites = decodeJSON([PinnedConversionPair].self, from: data) {
+            return favorites
+        }
+        if !data.isEmpty {
+            quarantineCorruptFileIfNeeded(at: favoritesFileURL, rawData: data)
+        }
+        return []
     }
 
     nonisolated func saveFavorites(_ favorites: [PinnedConversionPair]) {
@@ -116,11 +171,16 @@ final class HistoryStorageService: Sendable {
         defer { ioLock.unlock() }
 
         guard FileManager.default.fileExists(atPath: preferencesFileURL.path),
-              let data = try? Data(contentsOf: preferencesFileURL),
-              let preferences = decodeJSON(UnitConverterPreferences.self, from: data) else {
+              let data = try? Data(contentsOf: preferencesFileURL) else {
             return .default
         }
-        return preferences
+        if let preferences = decodeJSON(UnitConverterPreferences.self, from: data) {
+            return preferences
+        }
+        if !data.isEmpty {
+            quarantineCorruptFileIfNeeded(at: preferencesFileURL, rawData: data)
+        }
+        return .default
     }
 
     nonisolated func savePreferences(_ preferences: UnitConverterPreferences) {
@@ -134,14 +194,47 @@ final class HistoryStorageService: Sendable {
 
     nonisolated func clearAllData() {
         ioLock.lock()
-        defer { ioLock.unlock() }
-
         let fileManager = FileManager.default
         for url in [historyFileURL, favoritesFileURL, preferencesFileURL] {
             if fileManager.fileExists(atPath: url.path) {
                 try? fileManager.removeItem(at: url)
             }
         }
+        ioLock.unlock()
+
+        postHistoryDidChange()
+    }
+
+    // MARK: - Notifications & Corrupt File Quarantine
+
+    nonisolated private func postHistoryDidChange() {
+        NotificationCenter.default.post(
+            name: Self.historyDidChangeNotification,
+            object: nil,
+            userInfo: [Self.storePathUserInfoKey: baseDirectoryURL.path]
+        )
+    }
+
+    nonisolated private func quarantineCorruptFileIfNeeded(at fileURL: URL, rawData: Data) {
+        guard !rawData.isEmpty else { return }
+
+        let fileManager = FileManager.default
+        guard fileManager.fileExists(atPath: fileURL.path) else { return }
+
+        let stem = fileURL.deletingPathExtension().lastPathComponent
+        let ext = fileURL.pathExtension.isEmpty ? "json" : fileURL.pathExtension
+
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let timestamp = formatter.string(from: Date())
+        let shortUUID = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(8)).lowercased()
+
+        let backupName = "\(stem).corrupt-\(timestamp)-\(shortUUID).\(ext)"
+        let backupURL = fileURL.deletingLastPathComponent().appendingPathComponent(backupName, isDirectory: false)
+
+        try? fileManager.moveItem(at: fileURL, to: backupURL)
     }
 
     // MARK: - Atomic JSON Helpers

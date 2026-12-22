@@ -10,7 +10,7 @@ import Foundation
 final class UnitConversionService: Sendable {
     static let shared = UnitConversionService()
     private static let cssPixelInMeters: Double = 0.0254 / 96.0
-    private static let relativeIntegerSnapTolerance: Double = 1e-12
+    nonisolated private static let relativeIntegerSnapTolerance: Double = 1e-12
     private static let absoluteZeroToleranceKelvin: Double = -1e-9
 
     private init() {}
@@ -55,7 +55,7 @@ final class UnitConversionService: Sendable {
         }
     }
 
-    func cleanFloatingPointNoise(_ value: Double) -> Double {
+    nonisolated func cleanFloatingPointNoise(_ value: Double) -> Double {
         guard value.isFinite else { return value }
 
         if value == 0.0 {
@@ -71,6 +71,31 @@ final class UnitConversionService: Sendable {
         }
 
         return value
+    }
+
+    nonisolated func formatValue(_ rawValue: Double, decimalPrecision: Int) -> String {
+        if rawValue.isNaN || rawValue.isInfinite { return "" }
+
+        let cleaned = cleanFloatingPointNoise(rawValue)
+        let value = (cleaned == 0.0) ? 0.0 : cleaned
+        let precision = max(0, decimalPrecision)
+
+        if abs(value) >= 1e12 || (abs(value) > 0 && abs(value) < pow(10.0, -Double(precision))) {
+            let formatter = NumberFormatter()
+            formatter.numberStyle = .scientific
+            formatter.positiveFormat = "0.00e+00"
+            formatter.maximumFractionDigits = precision
+            formatter.exponentSymbol = "e"
+            return formatter.string(from: NSNumber(value: value)) ?? "\(value)"
+        }
+
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        formatter.minimumFractionDigits = 0
+        formatter.maximumFractionDigits = precision
+        formatter.groupingSeparator = ","
+        formatter.usesGroupingSeparator = true
+        return formatter.string(from: NSNumber(value: value)) ?? String(format: "%.\(precision)f", value)
     }
 
     func isBelowAbsoluteZero(value: Double, unit: NamedDimension) -> Bool {

@@ -1065,6 +1065,96 @@ final class UnitConverterTests: XCTestCase {
         XCTAssertTrue(vm.selectedHistoryIDs.isEmpty)
         XCTAssertFalse(vm.isEditingHistory)
     }
+
+    // MARK: - 10. Hardening: Strict Thousands Grouping & Shared Value Formatter
+
+    func testParserRejectsMalformedThousandsGroupingAndAcceptsValidGrouping() throws {
+        // Valid plain & comma-grouped numbers
+        XCTAssertEqual(try UnitExpressionParser.evaluate("1234567"), 1_234_567, accuracy: 1e-12)
+        XCTAssertEqual(try UnitExpressionParser.evaluate("0.5"), 0.5, accuracy: 1e-12)
+        XCTAssertEqual(try UnitExpressionParser.evaluate("1,000"), 1_000, accuracy: 1e-12)
+        XCTAssertEqual(try UnitExpressionParser.evaluate("12,345"), 12_345, accuracy: 1e-12)
+        XCTAssertEqual(try UnitExpressionParser.evaluate("123,456"), 123_456, accuracy: 1e-12)
+        XCTAssertEqual(try UnitExpressionParser.evaluate("1,234,567.89"), 1_234_567.89, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(UnitExpressionParser.parseFeetAndInches("1,000 ft 6 in")), 1_000.5, accuracy: 1e-12)
+        XCTAssertEqual(try XCTUnwrap(UnitExpressionParser.parseFeetAndInches("12345 ft 6 in")), 12_345.5, accuracy: 1e-12)
+
+        // Malformed comma groupings rejected by evaluate
+        let malformedNumbers = ["1,5", "1,50", "12,34", "1,2345", "1234,567", "1,00,000"]
+        for sample in malformedNumbers {
+            XCTAssertThrowsError(
+                try UnitExpressionParser.evaluate(sample),
+                "Expected malformed thousands grouping error for '\(sample)'"
+            ) { error in
+                XCTAssertEqual(
+                    error as? ExpressionParseError,
+                    .invalidSyntax("Malformed thousands grouping"),
+                    "Unexpected error for '\(sample)': \(error)"
+                )
+            }
+            XCTAssertNil(UnitExpressionParser.parseValue(sample))
+        }
+
+        // Malformed comma groupings rejected by parseFeetAndInches
+        let malformedFeetInches = [
+            "1,5 ft 2 in",
+            "1,50 ft 2 in",
+            "12,34 ft 2 in",
+            "1,2345 ft 2 in",
+            "1234,567 ft 2 in",
+            "1,00,000 ft 2 in"
+        ]
+        for sample in malformedFeetInches {
+            XCTAssertNil(
+                UnitExpressionParser.parseFeetAndInches(sample),
+                "Expected nil for malformed feet-inches input '\(sample)'"
+            )
+        }
+    }
+
+    @MainActor
+    func testSharedFormatValueParityAcrossDecimalNegativeZeroNonFiniteAndScientificThresholds() {
+        // Decimal formatting and thousands grouping
+        XCTAssertEqual(service.formatValue(2_000, decimalPrecision: 2), "2,000")
+        XCTAssertEqual(service.formatValue(1_234.5678, decimalPrecision: 2), "1,234.57")
+        XCTAssertEqual(service.formatValue(1_234.5678, decimalPrecision: 4), "1,234.5678")
+        XCTAssertEqual(service.formatValue(0.5, decimalPrecision: 2), "0.5")
+        XCTAssertEqual(service.formatValue(12.75, decimalPrecision: -2), "13")
+
+        // Negative zero normalization
+        XCTAssertEqual(service.formatValue(-0.0, decimalPrecision: 2), "0")
+        XCTAssertEqual(service.formatValue(-0.0, decimalPrecision: 4), "0")
+
+        // Non-finite handling
+        XCTAssertEqual(service.formatValue(.nan, decimalPrecision: 2), "")
+        XCTAssertEqual(service.formatValue(.infinity, decimalPrecision: 2), "")
+        XCTAssertEqual(service.formatValue(-.infinity, decimalPrecision: 4), "")
+
+        // Scientific threshold parity: precision = 2 (threshold 1e-2) vs precision = 4 (threshold 1e-4)
+        let smallValue = 0.005
+        let formattedAtPrecision2 = service.formatValue(smallValue, decimalPrecision: 2)
+        let formattedAtPrecision4 = service.formatValue(smallValue, decimalPrecision: 4)
+        XCTAssertTrue(formattedAtPrecision2.contains("e"), "0.005 at precision 2 should use scientific notation, got '\(formattedAtPrecision2)'")
+        XCTAssertEqual(formattedAtPrecision4, "0.005")
+
+        let tinyValue = 0.00005
+        XCTAssertTrue(service.formatValue(tinyValue, decimalPrecision: 4).contains("e"))
+        XCTAssertTrue(service.formatValue(1e12, decimalPrecision: 2).contains("e"))
+        XCTAssertTrue(service.formatValue(1e12, decimalPrecision: 4).contains("e"))
+
+        // ViewModel delegation parity
+        let vm = UnitConverterViewModel()
+        for precision in [2, 4] {
+            vm.decimalPrecision = precision
+            for sample in [0.0, -0.0, 0.005, 0.00005, 1_234.5678, 1e13, .nan, .infinity] {
+                XCTAssertEqual(
+                    vm.formatValue(sample),
+                    service.formatValue(sample, decimalPrecision: precision),
+                    "Mismatch for value \(sample) at precision \(precision)"
+                )
+            }
+        }
+    }
 }
 
 private extension UnitConverterViewModel {
