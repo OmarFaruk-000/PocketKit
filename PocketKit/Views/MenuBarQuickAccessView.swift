@@ -53,6 +53,7 @@ struct MenuBarQuickAccessView: View {
     @State private var toUnitIndex: Int = 7   // Feet
     @State private var fromValueText: String = "1"
     @State private var pinnedPairs: [PinnedConversionPair] = []
+    @State private var preferredDecimalPrecision: Int = 2
 
     // MARK: - Quick QR State
     @State private var qrInputText: String = "https://apple.com"
@@ -109,11 +110,13 @@ struct MenuBarQuickAccessView: View {
         .frame(width: 364, height: 468)
         .onAppear {
             reloadPinnedPairs()
+            reloadConverterPreferences()
             regenerateQRCode()
         }
         .onChange(of: selectedTab) { _, newTab in
             if newTab == .convert {
                 reloadPinnedPairs()
+                reloadConverterPreferences()
             }
         }
     }
@@ -651,6 +654,10 @@ struct MenuBarQuickAccessView: View {
         pinnedPairs = HistoryStorageService.shared.loadFavorites()
     }
 
+    private func reloadConverterPreferences() {
+        preferredDecimalPrecision = max(0, HistoryStorageService.shared.loadPreferences().decimalPrecision)
+    }
+
     private func isPinnedPairActive(_ pair: PinnedConversionPair) -> Bool {
         guard activeFullSmartQueryMatch == nil,
               pair.categoryRawValue == convertCategory.rawValue,
@@ -772,42 +779,12 @@ struct MenuBarQuickAccessView: View {
             storageModeRawValue: resolved.storageMode.rawValue
         )
 
-        var history = HistoryStorageService.shared.loadHistory()
-        if let top = history.first,
-           top.category == newRecord.category,
-           top.fromValue == newRecord.fromValue,
-           top.fromUnit == newRecord.fromUnit,
-           top.toValue == newRecord.toValue,
-           top.toUnit == newRecord.toUnit,
-           top.fromUnitID == newRecord.fromUnitID,
-           top.toUnitID == newRecord.toUnitID,
-           top.storageModeRawValue == newRecord.storageModeRawValue {
-            history[0] = newRecord
-        } else {
-            history.insert(newRecord, at: 0)
-        }
-
-        HistoryStorageService.shared.saveHistory(history)
+        let _ = HistoryStorageService.shared.appendHistoryRecord(newRecord)
         showCopyFeedback("Saved!")
     }
 
     private func formatNumericValue(_ rawValue: Double) -> String {
-        let cleaned = UnitConversionService.shared.cleanFloatingPointNoise(rawValue)
-        let value = (cleaned == 0.0) ? 0.0 : cleaned
-        if abs(value) >= 1e12 || (abs(value) > 0 && abs(value) < 1e-4) {
-            let formatter = NumberFormatter()
-            formatter.numberStyle = .scientific
-            formatter.positiveFormat = "0.00e+00"
-            formatter.maximumFractionDigits = 4
-            formatter.exponentSymbol = "e"
-            return formatter.string(from: NSNumber(value: value)) ?? "\(value)"
-        }
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .decimal
-        formatter.minimumFractionDigits = 0
-        formatter.maximumFractionDigits = 4
-        formatter.usesGroupingSeparator = true
-        return formatter.string(from: NSNumber(value: value)) ?? String(format: "%.4f", value)
+        UnitConversionService.shared.formatValue(rawValue, decimalPrecision: preferredDecimalPrecision)
     }
 
     private func formatEditableNumericValue(_ rawValue: Double) -> String {

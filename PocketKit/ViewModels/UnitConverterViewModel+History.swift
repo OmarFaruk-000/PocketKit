@@ -31,6 +31,12 @@ extension UnitConverterViewModel {
             return nil
         }
 
+        if persistsChanges {
+            let result = storage.appendHistoryRecord(record)
+            history = result.history
+            return result.didInsert ? record : nil
+        }
+
         if let latest = history.first,
            latest.category == record.category,
            latest.fromValue == record.fromValue,
@@ -45,32 +51,31 @@ extension UnitConverterViewModel {
             history = Array(history.prefix(HistoryStorageService.maxHistoryEntries))
         }
 
-        if persistsChanges {
-            storage.saveHistory(history)
-        }
-
         return record
     }
 
     func deleteHistoryItem(_ record: ConversionRecord) {
-        history.removeAll { $0.id == record.id }
+        if persistsChanges {
+            history = storage.removeHistoryRecords(ids: [record.id])
+        } else {
+            history.removeAll { $0.id == record.id }
+        }
         selectedHistoryIDs.remove(record.id)
         if history.isEmpty {
             isEditingHistory = false
         }
-        if persistsChanges {
-            storage.saveHistory(history)
-        }
     }
 
     func deleteSelectedHistory() {
-        history.removeAll { selectedHistoryIDs.contains($0.id) }
+        let idsToRemove = selectedHistoryIDs
         selectedHistoryIDs.removeAll()
+        if persistsChanges {
+            history = storage.removeHistoryRecords(ids: idsToRemove)
+        } else {
+            history.removeAll { idsToRemove.contains($0.id) }
+        }
         if history.isEmpty {
             isEditingHistory = false
-        }
-        if persistsChanges {
-            storage.saveHistory(history)
         }
     }
 
