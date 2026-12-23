@@ -47,6 +47,7 @@ struct QRStylePresetStore: Sendable {
 
     /// Loads saved custom presets from `presets.json`.
     /// Returns an empty array cleanly if the file does not exist or contains corrupt data.
+    /// Non-empty corrupt JSON is quarantined alongside the store before returning `[]`.
     nonisolated func loadPresets() -> [QRStylePreset] {
         guard FileManager.default.fileExists(atPath: presetsFileURL.path),
               let data = try? Data(contentsOf: presetsFileURL),
@@ -56,7 +57,12 @@ struct QRStylePresetStore: Sendable {
 
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        return (try? decoder.decode([QRStylePreset].self, from: data)) ?? []
+        do {
+            return try decoder.decode([QRStylePreset].self, from: data)
+        } catch {
+            quarantineCorruptFileIfNeeded(at: presetsFileURL)
+            return []
+        }
     }
 
     /// Atomically persists custom presets to `presets.json` using ISO-8601 dates.
@@ -145,6 +151,33 @@ struct QRStylePresetStore: Sendable {
         let fm = FileManager.default
         try fm.createDirectory(at: baseDirectoryURL, withIntermediateDirectories: true)
         try fm.createDirectory(at: logosDirectoryURL, withIntermediateDirectories: true)
+    }
+
+    private nonisolated func quarantineCorruptFileIfNeeded(at fileURL: URL) {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: fileURL.path) else { return }
+
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
+        let comps = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: Date())
+        let timestamp = String(
+            format: "%04d%02d%02d-%02d%02d%02d",
+            locale: Locale(identifier: "en_US_POSIX"),
+            comps.year ?? 2000,
+            comps.month ?? 1,
+            comps.day ?? 1,
+            comps.hour ?? 0,
+            comps.minute ?? 0,
+            comps.second ?? 0
+        )
+        let shortUUID = String(UUID().uuidString.prefix(8)).lowercased()
+        let stem = fileURL.deletingPathExtension().lastPathComponent
+        let ext = fileURL.pathExtension
+        let quarantinedName = ext.isEmpty
+            ? "\(stem).corrupt-\(timestamp)-\(shortUUID)"
+            : "\(stem).corrupt-\(timestamp)-\(shortUUID).\(ext)"
+        let destinationURL = fileURL.deletingLastPathComponent().appendingPathComponent(quarantinedName, isDirectory: false)
+        try? fm.moveItem(at: fileURL, to: destinationURL)
     }
 
     private nonisolated static func encodePNGData(from image: NSImage) -> Data? {

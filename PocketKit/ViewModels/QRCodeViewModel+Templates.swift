@@ -417,16 +417,10 @@ extension QRCodeViewModel {
     func applySocialCenterLogo(_ image: NSImage) {
         let platform = socialPlatform
         performUndoableStyleMutation(actionName: "\(platform.shortName) Center Logo") {
-            let wasSuppressing = isSuppressingGeneration
-            isSuppressingGeneration = true
             logo = image
             centerImageFitMode = .fit
             if !autoBoostErrorCorrectionForCenterMark && storedCorrectionLevel != .high {
                 storedCorrectionLevel = .high
-            }
-            isSuppressingGeneration = wasSuppressing
-            if !wasSuppressing {
-                generateQRCode()
             }
         }
     }
@@ -438,15 +432,12 @@ extension QRCodeViewModel {
         let platform = socialPlatform
         let targetCaption = suggestedSocialCaption
         guard captionText != targetCaption || captionPosition != .bottom else { return }
-        performUndoableStyleMutation(actionName: "\(platform.shortName) Quick Caption") {
-            let wasSuppressing = isSuppressingGeneration
-            isSuppressingGeneration = true
+        performUndoableStyleMutation(
+            actionName: "\(platform.shortName) Quick Caption",
+            trackCaptionText: true
+        ) {
             captionPosition = .bottom
             captionText = targetCaption
-            isSuppressingGeneration = wasSuppressing
-            if !wasSuppressing {
-                generateQRCode()
-            }
         }
     }
 

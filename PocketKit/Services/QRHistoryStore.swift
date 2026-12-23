@@ -49,6 +49,7 @@ struct QRHistoryStore: Sendable {
 
     /// Loads saved history entries from `history.json`.
     /// Returns an empty array gracefully if the file does not exist or contains corrupt data.
+    /// Non-empty corrupt JSON is quarantined alongside the store before returning `[]`.
     nonisolated func loadEntries() -> [QRHistoryEntry] {
         guard FileManager.default.fileExists(atPath: historyFileURL.path),
               let data = try? Data(contentsOf: historyFileURL),
@@ -58,8 +59,13 @@ struct QRHistoryStore: Sendable {
 
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        let decoded = (try? decoder.decode([QRHistoryEntry].self, from: data)) ?? []
-        return Array(decoded.prefix(Self.maxEntries))
+        do {
+            let decoded = try decoder.decode([QRHistoryEntry].self, from: data)
+            return Array(decoded.prefix(Self.maxEntries))
+        } catch {
+            quarantineCorruptFileIfNeeded(at: historyFileURL)
+            return []
+        }
     }
 
     /// Atomically persists history entries (capped to `maxEntries`) to `history.json`
@@ -196,6 +202,33 @@ struct QRHistoryStore: Sendable {
         let fm = FileManager.default
         try fm.createDirectory(at: baseDirectoryURL, withIntermediateDirectories: true)
         try fm.createDirectory(at: logosDirectoryURL, withIntermediateDirectories: true)
+    }
+
+    private nonisolated func quarantineCorruptFileIfNeeded(at fileURL: URL) {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: fileURL.path) else { return }
+
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
+        let comps = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: Date())
+        let timestamp = String(
+            format: "%04d%02d%02d-%02d%02d%02d",
+            locale: Locale(identifier: "en_US_POSIX"),
+            comps.year ?? 2000,
+            comps.month ?? 1,
+            comps.day ?? 1,
+            comps.hour ?? 0,
+            comps.minute ?? 0,
+            comps.second ?? 0
+        )
+        let shortUUID = String(UUID().uuidString.prefix(8)).lowercased()
+        let stem = fileURL.deletingPathExtension().lastPathComponent
+        let ext = fileURL.pathExtension
+        let quarantinedName = ext.isEmpty
+            ? "\(stem).corrupt-\(timestamp)-\(shortUUID)"
+            : "\(stem).corrupt-\(timestamp)-\(shortUUID).\(ext)"
+        let destinationURL = fileURL.deletingLastPathComponent().appendingPathComponent(quarantinedName, isDirectory: false)
+        try? fm.moveItem(at: fileURL, to: destinationURL)
     }
 
     nonisolated static func encodePNGData(from image: NSImage) -> Data? {
@@ -410,7 +443,8 @@ struct QRFolderStore: Sendable {
     }
 
     /// Loads saved folders from disk, returning an empty array gracefully if the file
-    /// does not exist or contains corrupt data. Also silently removes any legacy
+    /// does not exist or contains corrupt data. Non-empty corrupt JSON is quarantined
+    /// alongside the store before returning `[]`. Also silently removes any legacy
     /// `QRFolderThumbnails` directory if present.
     nonisolated func loadFolders() -> [QRFolder] {
         cleanupLegacyThumbnailsIfNeeded()
@@ -423,7 +457,12 @@ struct QRFolderStore: Sendable {
 
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        return (try? decoder.decode([QRFolder].self, from: data)) ?? []
+        do {
+            return try decoder.decode([QRFolder].self, from: data)
+        } catch {
+            quarantineCorruptFileIfNeeded(at: fileURL)
+            return []
+        }
     }
 
     /// Atomically persists folders to disk using ISO-8601 dates.
@@ -452,5 +491,32 @@ struct QRFolderStore: Sendable {
             return
         }
         try? fm.removeItem(at: legacyDirectoryURL)
+    }
+
+    private nonisolated func quarantineCorruptFileIfNeeded(at fileURL: URL) {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: fileURL.path) else { return }
+
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
+        let comps = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: Date())
+        let timestamp = String(
+            format: "%04d%02d%02d-%02d%02d%02d",
+            locale: Locale(identifier: "en_US_POSIX"),
+            comps.year ?? 2000,
+            comps.month ?? 1,
+            comps.day ?? 1,
+            comps.hour ?? 0,
+            comps.minute ?? 0,
+            comps.second ?? 0
+        )
+        let shortUUID = String(UUID().uuidString.prefix(8)).lowercased()
+        let stem = fileURL.deletingPathExtension().lastPathComponent
+        let ext = fileURL.pathExtension
+        let quarantinedName = ext.isEmpty
+            ? "\(stem).corrupt-\(timestamp)-\(shortUUID)"
+            : "\(stem).corrupt-\(timestamp)-\(shortUUID).\(ext)"
+        let destinationURL = fileURL.deletingLastPathComponent().appendingPathComponent(quarantinedName, isDirectory: false)
+        try? fm.moveItem(at: fileURL, to: destinationURL)
     }
 }

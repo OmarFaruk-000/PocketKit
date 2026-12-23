@@ -12,6 +12,8 @@ import AppKit
 import Vision
 
 extension QRCodeService {
+    private nonisolated static let posixLocale = Locale(identifier: "en_US_POSIX")
+
     // MARK: - Unified SVG Renderer
 
     func generateSVG(
@@ -131,9 +133,12 @@ extension QRCodeService {
             false
         }
 
+        let dimensionStr = svgNum(dimension)
+        let totalHeightStr = svgNum(totalHeight)
+
         var svg = """
         <?xml version="1.0" encoding="UTF-8"?>
-        <svg width="\(dimension)" height="\(totalHeight)" viewBox="0 0 \(dimension) \(totalHeight)" xmlns="http://www.w3.org/2000/svg">
+        <svg width="\(dimensionStr)" height="\(totalHeightStr)" viewBox="0 0 \(dimensionStr) \(totalHeightStr)" xmlns="http://www.w3.org/2000/svg">
 
         """
 
@@ -158,8 +163,8 @@ extension QRCodeService {
             if needsCutoutMask, let layout = activeCenterLayout {
                 // Scoped strictly to `contentRect` (which intersects zero remaining grid-excluded modules)
                 // so the transparent center stays cleanly knocked out without slicing any surrounding module.
-                svg += "    <mask id=\"qr-logo-cutout\">\n"
-                svg += "      <rect width=\"\(dimension)\" height=\"\(dimension)\" fill=\"#FFFFFF\"/>\n"
+                svg += "    <mask id=\"qr-logo-cutout\" maskUnits=\"userSpaceOnUse\" x=\"0\" y=\"0\" width=\"\(dimensionStr)\" height=\"\(dimensionStr)\">\n"
+                svg += "      <rect width=\"\(dimensionStr)\" height=\"\(dimensionStr)\" fill=\"#FFFFFF\"/>\n"
                 switch layout.backingShape {
                 case .circle:
                     svg += "      <circle cx=\"\(svgNum(layout.contentRect.midX))\" cy=\"\(svgNum(layout.contentRect.midY))\" r=\"\(svgNum(layout.contentRect.width / 2))\" fill=\"#000000\"/>\n"
@@ -178,7 +183,7 @@ extension QRCodeService {
 
         // Background rect omitted when transparent background is enabled
         if !style.isTransparentBackground {
-            svg += "  <rect width=\"\(dimension)\" height=\"\(totalHeight)\" fill=\"\(bgHex)\"\(bgOpacityAttr)/>\n"
+            svg += "  <rect width=\"\(dimensionStr)\" height=\"\(totalHeightStr)\" fill=\"\(bgHex)\"\(bgOpacityAttr)/>\n"
         }
 
         // Build unified SVG path matching CoreGraphics PNG & Vector PDF geometry 1:1
@@ -280,7 +285,7 @@ extension QRCodeService {
         }
 
         // Native SVG backing shape placed behind the grid-aligned QR path so remaining modules are never sliced
-        if !style.isTransparentBackground, let layout = activeCenterLayout {
+        if !style.isTransparentBackground, backgroundRGBA.a >= 0.999, let layout = activeCenterLayout {
             switch layout.backingShape {
             case .circle:
                 svg += "    <circle cx=\"\(svgNum(layout.badgeRect.midX))\" cy=\"\(svgNum(layout.badgeRect.midY))\" r=\"\(svgNum(layout.badgeRect.width / 2))\" fill=\"\(bgHex)\"\(bgOpacityAttr)/>\n"
@@ -423,7 +428,7 @@ extension QRCodeService {
         if rounded.truncatingRemainder(dividingBy: 1) == 0 {
             return String(Int(rounded))
         }
-        var str = String(format: "%.2f", rounded)
+        var str = String(format: "%.2f", locale: posixLocale, rounded)
         while str.last == "0" {
             str.removeLast()
         }
@@ -437,7 +442,7 @@ extension QRCodeService {
         let r = min(255, max(0, Int((color.r * 255).rounded())))
         let g = min(255, max(0, Int((color.g * 255).rounded())))
         let b = min(255, max(0, Int((color.b * 255).rounded())))
-        return String(format: "#%02X%02X%02X", r, g, b)
+        return String(format: "#%02X%02X%02X", locale: posixLocale, r, g, b)
     }
 
     private nonisolated static func cgImageToBase64(_ cgImage: CGImage) -> String {

@@ -494,7 +494,7 @@ extension QRCodeService {
 
         let captionPixelBandHeight = caption.map { Int($0.bandHeight.rounded()) } ?? 0
         let pixelHeight = pixelDimension + captionPixelBandHeight
-        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         guard let ctx = CGContext(
             data: nil,
             width: pixelDimension,

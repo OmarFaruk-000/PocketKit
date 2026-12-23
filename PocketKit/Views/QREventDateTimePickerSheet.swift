@@ -49,7 +49,8 @@ struct QREventDateTimePickerSheet: View {
         self.isAllDay = isAllDay
         self.minimumDate = minimumDate
         self.onCommit = onCommit
-        _draft = State(initialValue: initialDate)
+        let lowerBound = minimumDate.map { isAllDay ? Calendar.current.startOfDay(for: $0) : $0 }
+        _draft = State(initialValue: Self.clampedEndDate(initialDate, minimumDate: lowerBound))
     }
 
     private var sheetSize: CGSize {
@@ -69,7 +70,16 @@ struct QREventDateTimePickerSheet: View {
     }
 
     private var summaryText: String {
-        draft.formatted(date: .complete, time: isAllDay ? .omitted : .shortened)
+        clampedDate(draft).formatted(date: .complete, time: isAllDay ? .omitted : .shortened)
+    }
+
+    private var clampedDraftBinding: Binding<Date> {
+        Binding(
+            get: { draft },
+            set: { newValue in
+                draft = clampedDate(newValue)
+            }
+        )
     }
 
     var body: some View {
@@ -156,13 +166,19 @@ struct QREventDateTimePickerSheet: View {
             .padding(.vertical, 10)
         }
         .frame(width: sheetSize.width, height: sheetSize.height)
+        .onChange(of: draft) { _, newValue in
+            let clamped = clampedDate(newValue)
+            if clamped != newValue {
+                draft = clamped
+            }
+        }
     }
 
     // MARK: - Calendar
 
     private var calendarPicker: some View {
         EventCalendarMonthGrid(
-            selection: $draft,
+            selection: clampedDraftBinding,
             minimumDate: minimumDate,
             calendar: calendar,
             accessibilityLabel: field == .start ? "Event start date" : "Event end date"
@@ -259,14 +275,19 @@ struct QREventDateTimePickerSheet: View {
             second: 0,
             of: draft
         ) {
-            draft = updated
+            draft = clampedDate(updated)
         }
     }
 
-    private func clampedDate(_ candidate: Date) -> Date {
+    /// Clamps a candidate end date so it never falls earlier than `minimumDate`.
+    nonisolated static func clampedEndDate(_ candidate: Date, minimumDate: Date?) -> Date {
         guard let minimumDate else { return candidate }
-        let lowerBound = isAllDay ? calendar.startOfDay(for: minimumDate) : minimumDate
-        return max(candidate, lowerBound)
+        return max(candidate, minimumDate)
+    }
+
+    private func clampedDate(_ candidate: Date) -> Date {
+        let lowerBound = minimumDate.map { isAllDay ? calendar.startOfDay(for: $0) : $0 }
+        return Self.clampedEndDate(candidate, minimumDate: lowerBound)
     }
 
     private func setNow() {

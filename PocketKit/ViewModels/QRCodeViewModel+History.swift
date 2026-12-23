@@ -750,20 +750,22 @@ extension QRCodeViewModel {
         let payloadString = Self.encodedRedactedPayload(for: entry)
 
         let resolvedLogo: NSImage?
+        let centerSymbolName: String?
         switch snapshot.centerMark.type {
         case .none:
             resolvedLogo = nil
+            centerSymbolName = nil
         case .image:
             if let assetID = snapshot.centerMark.logoAssetID {
                 resolvedLogo = historyStore.loadLogoImage(assetID: assetID)
             } else {
                 resolvedLogo = nil
             }
+            centerSymbolName = nil
         case .symbol:
-            resolvedLogo = Self.renderSymbolCenterImage(
-                symbolName: snapshot.centerMark.symbolName,
-                color: snapshot.centerMark.symbolColor.color
-            )
+            resolvedLogo = nil
+            let trimmedSymbol = snapshot.centerMark.symbolName.trimmingCharacters(in: .whitespacesAndNewlines)
+            centerSymbolName = trimmedSymbol.isEmpty ? nil : trimmedSymbol
         }
 
         let style = QRStyleOptions(
@@ -775,15 +777,15 @@ extension QRCodeViewModel {
             gradientDirection: snapshot.gradientDirection,
             centerBackingShape: snapshot.centerMark.backingShape,
             centerScale: snapshot.centerMark.scale,
+            centerSymbolName: centerSymbolName,
             centerImageFitMode: snapshot.centerMark.centerImageFitMode,
             captionText: entry.captionText,
             captionPosition: snapshot.captionStyle.position,
             captionFontStyle: snapshot.captionStyle.fontStyle,
             captionWeight: snapshot.captionStyle.weight,
             captionSize: snapshot.captionStyle.size,
-            captionColor: snapshot.captionStyle.useCustomColor
-                ? snapshot.captionStyle.customColor.color
-                : snapshot.foregroundColor.color
+            useCustomCaptionColor: snapshot.captionStyle.useCustomColor,
+            captionColor: snapshot.captionStyle.customColor.color
         )
 
         let generated = QRCodeService.shared.generate(
@@ -806,39 +808,6 @@ extension QRCodeViewModel {
         return (fallback, fallback.flatMap { QRHistoryStore.encodePNGData(from: $0) })
     }
 
-    @MainActor
-    private static func renderSymbolCenterImage(symbolName: String, color: Color) -> NSImage? {
-        let trimmed = symbolName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty,
-              let baseSymbol = NSImage(systemSymbolName: trimmed, accessibilityDescription: nil) else {
-            return nil
-        }
-
-        let config = NSImage.SymbolConfiguration(pointSize: 96, weight: .semibold)
-            .applying(NSImage.SymbolConfiguration(paletteColors: [NSColor(color)]))
-        let configured = baseSymbol.withSymbolConfiguration(config) ?? baseSymbol
-
-        let targetSize = NSSize(width: 128, height: 128)
-        let rendered = NSImage(size: targetSize)
-        rendered.lockFocus()
-        defer { rendered.unlockFocus() }
-
-        let symbolSize = configured.size
-        if symbolSize.width > 0, symbolSize.height > 0 {
-            let scale = min(targetSize.width / symbolSize.width, targetSize.height / symbolSize.height) * 0.82
-            let drawWidth = symbolSize.width * scale
-            let drawHeight = symbolSize.height * scale
-            let drawRect = NSRect(
-                x: (targetSize.width - drawWidth) / 2,
-                y: (targetSize.height - drawHeight) / 2,
-                width: drawWidth,
-                height: drawHeight
-            )
-            configured.draw(in: drawRect, from: .zero, operation: .sourceOver, fraction: 1.0)
-        }
-        return rendered
-    }
-
     /// Encodes a `QRHistoryEntry`'s already-redacted payload snapshot into its wire QR string
     /// for in-memory live thumbnail rendering. Never includes Wi-Fi passwords or EAP identities.
     private nonisolated static func encodedRedactedPayload(for entry: QRHistoryEntry) -> String {
@@ -849,11 +818,11 @@ extension QRCodeViewModel {
 
         case .wifi(let ssid, let encryption, let isHidden, let eapMethod, let eapPhase2Method):
             let security = QRWiFiSecurityType.from(rawOrWireValue: encryption)
-            let escapedSSID = escapeWiFiField(ssid)
+            let escapedSSID = QRCodeService.escapeWifiString(ssid.trimmingCharacters(in: .whitespacesAndNewlines))
             var fields = ["T:\(security.wireToken)", "S:\(escapedSSID)"]
             if security == .wpa2EAP {
                 if !eapMethod.isEmpty {
-                    fields.append("E:\(escapeWiFiField(eapMethod))")
+                    fields.append("E:\(QRCodeService.escapeWifiString(eapMethod))")
                 }
                 if let phase2Token = QRWiFiPhase2Method.from(rawValue: eapPhase2Method).wireToken {
                     fields.append("PH2:\(phase2Token)")
@@ -863,218 +832,32 @@ extension QRCodeViewModel {
             return "WIFI:\(fields.joined(separator: ";"));;"
 
         case .contact(let contact):
-            var lines: [String] = ["BEGIN:VCARD", "VERSION:3.0"]
-            let first = contact.firstName.trimmingCharacters(in: .whitespacesAndNewlines)
-            let last = contact.lastName.trimmingCharacters(in: .whitespacesAndNewlines)
-            let fullName = [first, last].filter { !$0.isEmpty }.joined(separator: " ")
-            if !first.isEmpty || !last.isEmpty {
-                lines.append("N:\(escapeVCardField(last));\(escapeVCardField(first));;;")
-                lines.append("FN:\(escapeVCardField(fullName))")
-            }
-            let org = contact.organization.trimmingCharacters(in: .whitespacesAndNewlines)
-            let dept = contact.department.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !org.isEmpty || !dept.isEmpty {
-                if dept.isEmpty {
-                    lines.append("ORG:\(escapeVCardField(org))")
-                } else {
-                    lines.append("ORG:\(escapeVCardField(org));\(escapeVCardField(dept))")
-                }
-            }
-            if !contact.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                lines.append("TITLE:\(escapeVCardField(contact.title))")
-            }
-            if !contact.mobilePhone.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                lines.append("TEL;TYPE=CELL:\(escapeVCardField(contact.mobilePhone))")
-            }
-            if !contact.workPhone.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                lines.append("TEL;TYPE=WORK:\(escapeVCardField(contact.workPhone))")
-            }
-            if !contact.homePhone.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                lines.append("TEL;TYPE=HOME:\(escapeVCardField(contact.homePhone))")
-            }
-            if !contact.email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                lines.append("EMAIL;TYPE=INTERNET:\(escapeVCardField(contact.email))")
-            }
-            if !contact.website.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                lines.append("URL:\(contact.website)")
-            }
-            let addressFields = [contact.street, contact.city, contact.state, contact.postalCode, contact.country]
-            if addressFields.contains(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
-                let escapedAddress = addressFields.map { escapeVCardField($0) }.joined(separator: ";")
-                lines.append("ADR;TYPE=WORK:;;\(escapedAddress)")
-            }
-            if !contact.nickname.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                lines.append("NICKNAME:\(escapeVCardField(contact.nickname))")
-            }
-            if !contact.birthday.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                lines.append("BDAY:\(contact.birthday)")
-            }
-            if !contact.linkedIn.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                lines.append("X-SOCIALPROFILE;type=linkedin:\(contact.linkedIn)")
-            }
-            if !contact.gitHub.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                lines.append("X-SOCIALPROFILE;type=github:\(contact.gitHub)")
-            }
-            if !contact.notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                lines.append("NOTE:\(escapeVCardField(contact.notes))")
-            }
-            lines.append("END:VCARD")
-            return lines.count > 3 ? lines.joined(separator: "\r\n") : "PocketKit"
+            return Self.encodeVCardPayload(contact, fallbackIfEmpty: "PocketKit")
 
         case .email(let email):
-            let to = email.to.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !to.isEmpty else { return "PocketKit" }
-            var queryItems: [String] = []
-            if !email.cc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                queryItems.append("cc=\(percentEncodeQueryValue(email.cc))")
-            }
-            if !email.bcc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                queryItems.append("bcc=\(percentEncodeQueryValue(email.bcc))")
-            }
-            if !email.subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                queryItems.append("subject=\(percentEncodeQueryValue(email.subject))")
-            }
-            if !email.body.isEmpty {
-                queryItems.append("body=\(percentEncodeQueryValue(email.body))")
-            }
-            return queryItems.isEmpty ? "mailto:\(to)" : "mailto:\(to)?\(queryItems.joined(separator: "&"))"
+            let encoded = QRCodeService.encodeEmailPayload(email)
+            return encoded.isEmpty ? "PocketKit" : encoded
 
         case .phoneSMS(let phoneSMS):
-            let sanitized = sanitizePhoneNumber(phoneSMS.phoneNumber)
-            guard !sanitized.isEmpty else { return "PocketKit" }
-            switch phoneSMS.action {
-            case .call:
-                return "tel:\(sanitized)"
-            case .sms:
-                return "SMSTO:\(sanitized):\(phoneSMS.message)"
-            }
+            let encoded = QRCodeService.encodePhoneSMSPayload(phoneSMS)
+            return encoded.isEmpty ? "PocketKit" : encoded
 
         case .event(let event):
-            let title = event.title.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !title.isEmpty else { return "PocketKit" }
-            var lines: [String] = [
-                "BEGIN:VCALENDAR",
-                "VERSION:2.0",
-                "BEGIN:VEVENT",
-                "SUMMARY:\(escapeVCardField(title))"
-            ]
-            if event.isAllDay {
-                let calendar = Calendar(identifier: .gregorian)
-                let startDay = calendar.startOfDay(for: event.startDate)
-                let endDay = max(startDay, calendar.startOfDay(for: event.endDate))
-                let exclusiveEnd = calendar.date(byAdding: .day, value: 1, to: endDay) ?? endDay
-                lines.append("DTSTART;VALUE=DATE:\(formatICalDate(startDay, allDay: true))")
-                lines.append("DTEND;VALUE=DATE:\(formatICalDate(exclusiveEnd, allDay: true))")
-            } else {
-                let endDate = max(event.startDate, event.endDate)
-                lines.append("DTSTART:\(formatICalDate(event.startDate, allDay: false))")
-                lines.append("DTEND:\(formatICalDate(endDate, allDay: false))")
-            }
-            if !event.location.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                lines.append("LOCATION:\(escapeVCardField(event.location))")
-            }
-            if !event.eventDescription.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                lines.append("DESCRIPTION:\(escapeVCardField(event.eventDescription))")
-            }
-            lines.append("END:VEVENT")
-            lines.append("END:VCALENDAR")
-            return lines.joined(separator: "\r\n")
+            let encoded = QRCodeService.encodeEventPayload(event)
+            return encoded.isEmpty ? "PocketKit" : encoded
 
         case .location(let location):
-            let lat = location.latitude.trimmingCharacters(in: .whitespacesAndNewlines)
-            let lon = location.longitude.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !lat.isEmpty, !lon.isEmpty else { return "PocketKit" }
-            let label = location.label.trimmingCharacters(in: .whitespacesAndNewlines)
-            let encodedLabel = percentEncodeQueryValue(label)
-            switch location.format {
-            case .googleMaps:
-                return label.isEmpty
-                    ? "https://maps.google.com/?q=\(lat),\(lon)"
-                    : "https://maps.google.com/?q=\(lat),\(lon)(\(encodedLabel))"
-            case .appleMaps:
-                return label.isEmpty
-                    ? "https://maps.apple.com/?ll=\(lat),\(lon)"
-                    : "https://maps.apple.com/?ll=\(lat),\(lon)&q=\(encodedLabel)"
-            case .geoURI:
-                return label.isEmpty
-                    ? "geo:\(lat),\(lon)"
-                    : "geo:\(lat),\(lon)?q=\(lat),\(lon)(\(encodedLabel))"
-            }
+            let encoded = QRCodeService.encodeLocationPayload(location)
+            return encoded.isEmpty ? "PocketKit" : encoded
 
         case .whatsapp(let whatsapp):
-            var digits = whatsapp.phoneNumber.filter(\.isNumber)
-            if digits.hasPrefix("00"), digits.count > 2 {
-                digits.removeFirst(2)
-            }
-            guard !digits.isEmpty else { return "PocketKit" }
-            if whatsapp.message.isEmpty {
-                return "https://wa.me/\(digits)"
-            }
-            return "https://wa.me/\(digits)?text=\(percentEncodeQueryValue(whatsapp.message))"
+            let encoded = QRCodeService.encodeWhatsAppPayload(whatsapp)
+            return encoded.isEmpty ? "PocketKit" : encoded
 
         case .social(let social):
-            let handle = social.handle.trimmingCharacters(in: .whitespacesAndNewlines)
-                .trimmingCharacters(in: CharacterSet(charactersIn: "@/"))
-            guard !handle.isEmpty else { return "PocketKit" }
-            switch social.platform {
-            case .linkedin: return "https://www.linkedin.com/in/\(handle)"
-            case .github: return "https://github.com/\(handle)"
-            case .instagram: return "https://www.instagram.com/\(handle)"
-            case .x: return "https://x.com/\(handle)"
-            case .threads: return "https://www.threads.com/@\(handle)"
-            case .reddit: return "https://www.reddit.com/user/\(handle)"
-            case .youtube: return "https://www.youtube.com/@\(handle)"
-            case .facebook: return "https://www.facebook.com/\(handle)"
-            case .telegram: return "https://t.me/\(handle)"
-            }
+            let encoded = QRCodeService.encodeSocialPayload(social)
+            return encoded.isEmpty ? "PocketKit" : encoded
         }
-    }
-
-    private nonisolated static func escapeWiFiField(_ value: String) -> String {
-        value
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: ";", with: "\\;")
-            .replacingOccurrences(of: ",", with: "\\,")
-            .replacingOccurrences(of: "\"", with: "\\\"")
-            .replacingOccurrences(of: ":", with: "\\:")
-    }
-
-    private nonisolated static func escapeVCardField(_ value: String) -> String {
-        value
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: ";", with: "\\;")
-            .replacingOccurrences(of: ",", with: "\\,")
-            .replacingOccurrences(of: "\r\n", with: "\\n")
-            .replacingOccurrences(of: "\n", with: "\\n")
-            .replacingOccurrences(of: "\r", with: "\\n")
-    }
-
-    private nonisolated static func percentEncodeQueryValue(_ value: String) -> String {
-        var allowed = CharacterSet.urlQueryAllowed
-        allowed.remove(charactersIn: "&=?+#()")
-        return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
-    }
-
-    private nonisolated static func sanitizePhoneNumber(_ raw: String) -> String {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        let hasLeadingPlus = trimmed.hasPrefix("+")
-        let digits = trimmed.filter(\.isNumber)
-        guard !digits.isEmpty else { return "" }
-        return hasLeadingPlus ? "+\(digits)" : digits
-    }
-
-    private nonisolated static func formatICalDate(_ date: Date, allDay: Bool) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.calendar = Calendar(identifier: .gregorian)
-        if allDay {
-            formatter.timeZone = .current
-            formatter.dateFormat = "yyyyMMdd"
-        } else {
-            formatter.timeZone = TimeZone(secondsFromGMT: 0)
-            formatter.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
-        }
-        return formatter.string(from: date)
     }
 
     private nonisolated static func renderFallbackPreviewImage(

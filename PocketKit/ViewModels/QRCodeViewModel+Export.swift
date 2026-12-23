@@ -12,6 +12,12 @@ import AppKit
 import CoreGraphics
 import UniformTypeIdentifiers
 
+enum QRExportOutcome: Equatable, Sendable {
+    case saved
+    case cancelled
+    case failed(String)
+}
+
 extension QRCodeViewModel {
     // MARK: - Mode-Aware Export Filenames
 
@@ -50,8 +56,10 @@ extension QRCodeViewModel {
     // MARK: - Export & Copy
 
     @MainActor
-    func exportSVG() async -> Bool {
-        guard let svgData else { return false }
+    func exportSVGOutcome() async -> QRExportOutcome {
+        guard let svgData else {
+            return .failed("No valid QR code to export")
+        }
 
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.svg]
@@ -60,24 +68,29 @@ extension QRCodeViewModel {
         panel.title = "Save QR Code as SVG"
         panel.nameFieldStringValue = suggestedExportFileName(extension: "svg")
 
-        let saved = await withCheckedContinuation { continuation in
+        let outcome: QRExportOutcome = await withCheckedContinuation { continuation in
             panel.begin { response in
                 guard response == .OK, let url = panel.url else {
-                    continuation.resume(returning: false)
+                    continuation.resume(returning: .cancelled)
                     return
                 }
                 do {
                     try svgData.write(to: url, atomically: true, encoding: .utf8)
-                    continuation.resume(returning: true)
+                    continuation.resume(returning: .saved)
                 } catch {
-                    continuation.resume(returning: false)
+                    continuation.resume(returning: .failed("Failed to save SVG"))
                 }
             }
         }
-        if saved {
+        if outcome == .saved {
             recordCurrentQRInHistory()
         }
-        return saved
+        return outcome
+    }
+
+    @MainActor
+    func exportSVG() async -> Bool {
+        await exportSVGOutcome() == .saved
     }
 
     @MainActor
@@ -251,8 +264,10 @@ extension QRCodeViewModel {
     // MARK: - PNG, Vector PDF & Share Preparation
 
     @MainActor
-    func exportPNG() async -> Bool {
-        guard let qrImage else { return false }
+    func exportPNGOutcome() async -> QRExportOutcome {
+        guard let qrImage else {
+            return .failed("No valid QR code to export")
+        }
         let cachedPNGData = self.pngData
 
         let panel = NSSavePanel()
@@ -262,30 +277,35 @@ extension QRCodeViewModel {
         panel.title = "Save QR Code"
         panel.nameFieldStringValue = suggestedExportFileName(extension: "png")
 
-        let saved = await withCheckedContinuation { continuation in
+        let outcome: QRExportOutcome = await withCheckedContinuation { continuation in
             panel.begin { response in
                 guard response == .OK, let url = panel.url else {
-                    continuation.resume(returning: false)
+                    continuation.resume(returning: .cancelled)
                     return
                 }
                 if let cachedPNGData {
                     do {
                         try cachedPNGData.write(to: url, options: .atomic)
-                        continuation.resume(returning: true)
+                        continuation.resume(returning: .saved)
                         return
                     } catch {
-                        continuation.resume(returning: false)
+                        continuation.resume(returning: .failed("Failed to save PNG"))
                         return
                     }
                 }
                 let success = self.saveImage(qrImage, to: url)
-                continuation.resume(returning: success)
+                continuation.resume(returning: success ? .saved : .failed("Failed to save PNG"))
             }
         }
-        if saved {
+        if outcome == .saved {
             recordCurrentQRInHistory()
         }
-        return saved
+        return outcome
+    }
+
+    @MainActor
+    func exportPNG() async -> Bool {
+        await exportPNGOutcome() == .saved
     }
 
     @MainActor
@@ -467,12 +487,19 @@ extension QRCodeViewModel {
         operation.showsPrintPanel = true
         operation.showsProgressPanel = true
 
-        recordCurrentQRInHistory()
-
         if let hostWindow = NSApp.keyWindow ?? NSApp.mainWindow {
-            operation.runModal(for: hostWindow, delegate: nil, didRun: nil, contextInfo: nil)
+            let delegate = QRPrintOperationDelegate(viewModel: self)
+            activePrintDelegate = delegate
+            operation.runModal(
+                for: hostWindow,
+                delegate: delegate,
+                didRun: #selector(QRPrintOperationDelegate.printOperationDidRun(_:success:contextInfo:)),
+                contextInfo: nil
+            )
         } else {
-            operation.run()
+            if operation.run() {
+                recordCurrentQRInHistory()
+            }
         }
     }
 
@@ -606,10 +633,34 @@ extension QRCodeViewModel {
         }
 
         do {
-            try pngData.write(to: url)
+            try pngData.write(to: url, options: .atomic)
             return true
         } catch {
             return false
+        }
+    }
+}
+
+@MainActor
+private final class QRPrintOperationDelegate: NSObject {
+    private weak var viewModel: QRCodeViewModel?
+
+    init(viewModel: QRCodeViewModel) {
+        self.viewModel = viewModel
+        super.init()
+    }
+
+    @objc func printOperationDidRun(
+        _ operation: NSPrintOperation,
+        success: Bool,
+        contextInfo: UnsafeMutableRawPointer?
+    ) {
+        guard let viewModel else { return }
+        if viewModel.activePrintDelegate === self {
+            viewModel.activePrintDelegate = nil
+        }
+        if success {
+            viewModel.recordCurrentQRInHistory()
         }
     }
 }

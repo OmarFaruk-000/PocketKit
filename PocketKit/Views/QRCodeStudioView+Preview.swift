@@ -336,16 +336,32 @@ private struct QRActionBarView: View {
             Menu {
                 Button("Save PNG...") {
                     Task {
-                        let success = await viewModel.exportPNG()
-                        onFeedback(success ? "Saved as PNG" : "Save cancelled or failed", !success)
+                        let outcome = await viewModel.exportPNGOutcome()
+                        switch outcome {
+                        case .saved:
+                            onFeedback("Saved as PNG", false)
+                        case .cancelled:
+                            break
+                        case .failed(let message):
+                            let detail = message.trimmingCharacters(in: .whitespacesAndNewlines)
+                            onFeedback(detail.isEmpty ? "Failed to save PNG" : detail, true)
+                        }
                     }
                 }
                 .disabled(!hasValidQR)
 
                 Button("Save SVG...") {
                     Task {
-                        let success = await viewModel.exportSVG()
-                        onFeedback(success ? "Saved as SVG" : "Save cancelled or failed", !success)
+                        let outcome = await viewModel.exportSVGOutcome()
+                        switch outcome {
+                        case .saved:
+                            onFeedback("Saved as SVG", false)
+                        case .cancelled:
+                            break
+                        case .failed(let message):
+                            let detail = message.trimmingCharacters(in: .whitespacesAndNewlines)
+                            onFeedback(detail.isEmpty ? "Failed to save SVG" : detail, true)
+                        }
                     }
                 }
                 .disabled(!hasValidQR)

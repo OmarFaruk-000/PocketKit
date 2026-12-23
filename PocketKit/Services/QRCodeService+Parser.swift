@@ -10,6 +10,8 @@
 import Foundation
 
 extension QRCodeService {
+    private nonisolated static let parserPOSIXLocale = Locale(identifier: "en_US_POSIX")
+
     // MARK: - Smart Payload Reverse-Parser
 
     /// Pure, deterministic reverse-parser converting a decoded QR string into
@@ -111,7 +113,7 @@ extension QRCodeService {
             if isRFC3986UnreservedByte(byte) || extraAllowedASCII.contains(byte) {
                 output.unicodeScalars.append(UnicodeScalar(byte))
             } else {
-                output.append(String(format: "%%%02X", byte))
+                output.append(String(format: "%%%02X", locale: parserPOSIXLocale, byte))
             }
         }
         return output
@@ -204,9 +206,19 @@ extension QRCodeService {
                         to += ", \(cleaned)"
                     }
                 case "cc":
-                    cc = decodedValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let cleaned = decodedValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if cc.isEmpty {
+                        cc = cleaned
+                    } else if !cleaned.isEmpty {
+                        cc += ", \(cleaned)"
+                    }
                 case "bcc":
-                    bcc = decodedValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let cleaned = decodedValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if bcc.isEmpty {
+                        bcc = cleaned
+                    } else if !cleaned.isEmpty {
+                        bcc += ", \(cleaned)"
+                    }
                 case "subject":
                     subject = decodedValue.trimmingCharacters(in: .whitespacesAndNewlines)
                 case "body":
@@ -421,6 +433,7 @@ extension QRCodeService {
         let comps = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
         return String(
             format: "%04d%02d%02dT%02d%02d%02dZ",
+            locale: parserPOSIXLocale,
             comps.year ?? 2000,
             comps.month ?? 1,
             comps.day ?? 1,
@@ -449,6 +462,7 @@ extension QRCodeService {
         let finalComps = calendar.dateComponents([.year, .month, .day], from: shifted)
         return String(
             format: "%04d%02d%02d",
+            locale: parserPOSIXLocale,
             finalComps.year ?? 2000,
             finalComps.month ?? 1,
             finalComps.day ?? 1
@@ -466,6 +480,7 @@ extension QRCodeService {
         var lines: [String] = [
             "BEGIN:VCALENDAR",
             "VERSION:2.0",
+            "PRODID:-//PocketKit//QR Code Studio//EN",
             "BEGIN:VEVENT",
             "SUMMARY:\(escapeICalString(trimmedTitle))"
         ]
@@ -492,6 +507,162 @@ extension QRCodeService {
         return lines.joined(separator: "\r\n")
     }
 
+    private struct ICalDuration: Sendable {
+        let weeks: Int
+        let days: Int
+        let hours: Int
+        let minutes: Int
+        let seconds: Int
+
+        nonisolated var totalDays: Int {
+            weeks * 7 + days
+        }
+
+        nonisolated var totalSeconds: TimeInterval {
+            TimeInterval((((weeks * 7 + days) * 24 + hours) * 60 + minutes) * 60 + seconds)
+        }
+
+        nonisolated var hasPositiveDuration: Bool {
+            weeks > 0 || days > 0 || hours > 0 || minutes > 0 || seconds > 0
+        }
+    }
+
+    /// Parses a positive RFC 5545 §3.3.6 `DURATION` value (`PT1H`, `PT30M`, `PT1H30M`,
+    /// `P1D`, `P1DT2H30M`, `P2W`, etc.). Rejects negative, zero, or malformed values.
+    private nonisolated static func parseICalDuration(_ raw: String) -> ICalDuration? {
+        var token = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard !token.isEmpty else { return nil }
+
+        if token.hasPrefix("-") {
+            return nil
+        }
+        if token.hasPrefix("+") {
+            token.removeFirst()
+        }
+        guard token.hasPrefix("P") else { return nil }
+        token.removeFirst()
+        guard !token.isEmpty else { return nil }
+
+        var weeks = 0
+        var days = 0
+        var hours = 0
+        var minutes = 0
+        var seconds = 0
+
+        var inTimeSection = false
+        var seenComponent = false
+        var seenTimeComponent = false
+        var seenUnits: Set<Character> = []
+
+        var index = token.startIndex
+        while index < token.endIndex {
+            let ch = token[index]
+            if ch == "T" {
+                guard !inTimeSection, weeks == 0 else { return nil }
+                inTimeSection = true
+                index = token.index(after: index)
+                continue
+            }
+
+            let numStart = index
+            while index < token.endIndex, token[index].isASCII, token[index].isNumber {
+                index = token.index(after: index)
+            }
+            guard index > numStart, index < token.endIndex else { return nil }
+            guard let amount = Int(token[numStart..<index]), amount >= 0, amount <= 1_000_000 else {
+                return nil
+            }
+
+            let unit = token[index]
+            index = token.index(after: index)
+
+            if !inTimeSection {
+                switch unit {
+                case "W":
+                    guard days == 0, !seenUnits.contains("W"), index == token.endIndex else { return nil }
+                    weeks = amount
+                case "D":
+                    guard weeks == 0, !seenUnits.contains("D") else { return nil }
+                    days = amount
+                default:
+                    return nil
+                }
+            } else {
+                switch unit {
+                case "H":
+                    guard !seenUnits.contains("H"), !seenUnits.contains("M"), !seenUnits.contains("S") else {
+                        return nil
+                    }
+                    hours = amount
+                case "M":
+                    guard !seenUnits.contains("M"), !seenUnits.contains("S") else { return nil }
+                    minutes = amount
+                case "S":
+                    guard !seenUnits.contains("S") else { return nil }
+                    seconds = amount
+                default:
+                    return nil
+                }
+                seenTimeComponent = true
+            }
+
+            seenUnits.insert(unit)
+            seenComponent = true
+        }
+
+        guard seenComponent, (!inTimeSection || seenTimeComponent) else { return nil }
+        let parsed = ICalDuration(weeks: weeks, days: days, hours: hours, minutes: minutes, seconds: seconds)
+        guard parsed.hasPositiveDuration else { return nil }
+        return parsed
+    }
+
+    private nonisolated static func computeICalEndDate(
+        startDate: Date,
+        isAllDay: Bool,
+        duration: ICalDuration
+    ) -> Date {
+        if isAllDay {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = .current
+
+            if duration.hours == 0 && duration.minutes == 0 && duration.seconds == 0 {
+                // Anchor at local noon before adding days so DST transitions never shift the calendar day
+                let startComps = calendar.dateComponents([.year, .month, .day], from: startDate)
+                var noonComps = DateComponents()
+                noonComps.year = startComps.year
+                noonComps.month = startComps.month
+                noonComps.day = startComps.day
+                noonComps.hour = 12
+
+                let inclusiveDayShift = max(0, duration.totalDays - 1)
+                if let noonStart = calendar.date(from: noonComps),
+                   let shiftedNoon = calendar.date(byAdding: .day, value: inclusiveDayShift, to: noonStart) {
+                    let finalYMD = calendar.dateComponents([.year, .month, .day], from: shiftedNoon)
+                    var endOfDayStart = DateComponents()
+                    endOfDayStart.year = finalYMD.year
+                    endOfDayStart.month = finalYMD.month
+                    endOfDayStart.day = finalYMD.day
+                    if let resolved = calendar.date(from: endOfDayStart) {
+                        return max(startDate, QREventPayload.normalizeDate(resolved))
+                    }
+                }
+            }
+
+            var delta = DateComponents()
+            delta.day = duration.totalDays
+            delta.hour = duration.hours
+            delta.minute = duration.minutes
+            delta.second = duration.seconds
+            let exclusiveEnd = calendar.date(byAdding: delta, to: startDate)
+                ?? startDate.addingTimeInterval(duration.totalSeconds)
+            let inclusiveEnd = calendar.date(byAdding: .day, value: -1, to: exclusiveEnd) ?? exclusiveEnd
+            return max(startDate, QREventPayload.normalizeDate(inclusiveEnd))
+        }
+
+        let computed = startDate.addingTimeInterval(duration.totalSeconds)
+        return max(startDate, QREventPayload.normalizeDate(computed))
+    }
+
     private nonisolated static func parseICalEventPayload(_ normalized: String) -> QRDecodedImportPayload? {
         // RFC 5545 §3.1 line unfolding (continuation lines start with space or horizontal tab)
         var unfoldedLines: [String] = []
@@ -512,6 +683,7 @@ extension QRCodeService {
         var eventDescription = ""
         var parsedStart: (date: Date, isAllDay: Bool)?
         var parsedEnd: (date: Date, isAllDay: Bool)?
+        var parsedDuration: ICalDuration?
 
         for line in unfoldedLines {
             let trimmedLine = line.trimmingCharacters(in: .whitespaces)
@@ -577,6 +749,10 @@ extension QRCodeService {
                         isExclusiveAllDayEnd: true
                     )
                 }
+            case "DURATION":
+                if parsedDuration == nil {
+                    parsedDuration = parseICalDuration(parsed.value)
+                }
             default:
                 break
             }
@@ -593,6 +769,8 @@ extension QRCodeService {
         let endDate: Date
         if let endInfo = parsedEnd {
             endDate = max(startDate, endInfo.date)
+        } else if let duration = parsedDuration {
+            endDate = computeICalEndDate(startDate: startDate, isAllDay: isAllDay, duration: duration)
         } else {
             endDate = startDate
         }
@@ -784,7 +962,7 @@ extension QRCodeService {
             return (value, withoutLeadingPlus)
         }
 
-        var formatted = String(format: "%.6f", value)
+        var formatted = String(format: "%.6f", locale: parserPOSIXLocale, value)
         if formatted.contains(".") {
             while formatted.hasSuffix("0") {
                 formatted.removeLast()
@@ -1180,7 +1358,7 @@ extension QRCodeService {
 
             var message = ""
             for pair in parseRawQueryPairs(urlParts.rawQuery) where pair.key == "text" {
-                let decoded = pair.rawValue.removingPercentEncoding ?? pair.rawValue
+                let decoded = pair.rawValue.replacingOccurrences(of: "+", with: "%20").removingPercentEncoding ?? pair.rawValue
                 message = decoded
                     .replacingOccurrences(of: "\r\n", with: "\n")
                     .replacingOccurrences(of: "\r", with: "\n")
@@ -1211,7 +1389,7 @@ extension QRCodeService {
                         rawPhone = pair.rawValue.removingPercentEncoding ?? pair.rawValue
                     }
                 case "text":
-                    let decoded = pair.rawValue.removingPercentEncoding ?? pair.rawValue
+                    let decoded = pair.rawValue.replacingOccurrences(of: "+", with: "%20").removingPercentEncoding ?? pair.rawValue
                     message = decoded
                         .replacingOccurrences(of: "\r\n", with: "\n")
                         .replacingOccurrences(of: "\r", with: "\n")
