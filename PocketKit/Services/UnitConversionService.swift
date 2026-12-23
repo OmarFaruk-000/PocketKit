@@ -151,8 +151,8 @@ final class UnitConversionService: Sendable {
 
         let result = fromKelvin(kelvin, to: toScale)
 
-        // Eliminate additive offset cancellation noise at 0 °C (e.g. 491.67 °R -> 0 °C).
-        if toScale == .celsius, abs(result) < 1e-12 {
+        // Eliminate additive offset cancellation noise at 0 °C / 0 °F (e.g. 491.67 °R -> 0 °C, 459.67 °R -> 0 °F).
+        if (toScale == .celsius || toScale == .fahrenheit), abs(result) < 1e-12 {
             return 0.0
         }
 

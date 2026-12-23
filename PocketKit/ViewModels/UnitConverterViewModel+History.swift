@@ -47,7 +47,8 @@ extension UnitConverterViewModel {
            latest.fromValue == record.fromValue,
            latest.fromUnit == record.fromUnit,
            latest.toValue == record.toValue,
-           latest.toUnit == record.toUnit {
+           latest.toUnit == record.toUnit,
+           latest.storageModeRawValue == record.storageModeRawValue {
             return .duplicate
         }
 

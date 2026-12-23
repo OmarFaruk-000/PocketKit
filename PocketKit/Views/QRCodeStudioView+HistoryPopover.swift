@@ -551,7 +551,7 @@ struct QRFolderGalleryView: View {
                                                 )
                                                 return false
                                             }
-                                            let copied = viewModel.copySavedQRPNG(item)
+                                            let copied = await viewModel.copySavedQRPNGAsync(item)
                                             presentToast(
                                                 copied ? "Copied \"\(item.title)\" PNG" : "Failed to copy PNG",
                                                 isError: !copied
@@ -1124,7 +1124,7 @@ private struct QRFolderItemCard: View {
     let selectedCount: Int
     let onSelect: (Bool) -> Void
     let onOpen: () -> Void
-    let onCopyPNG: () -> Bool
+    let onCopyPNG: () async -> Bool
     let onRename: () -> Void
     let onMove: (UUID) -> Void
     let onDeleteSingle: () -> Void
@@ -1293,8 +1293,10 @@ private struct QRFolderItemCard: View {
                 .accessibilityLabel("Open \(item.title) in QR Code Studio")
 
                 Button {
-                    if onCopyPNG() {
-                        triggerCopyIndicator()
+                    Task {
+                        if await onCopyPNG() {
+                            triggerCopyIndicator()
+                        }
                     }
                 } label: {
                     Label(
@@ -1356,8 +1358,10 @@ private struct QRFolderItemCard: View {
             }
 
             Button {
-                if onCopyPNG() {
-                    triggerCopyIndicator()
+                Task {
+                    if await onCopyPNG() {
+                        triggerCopyIndicator()
+                    }
                 }
             } label: {
                 Label("Copy PNG", systemImage: "doc.on.doc")

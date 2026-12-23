@@ -75,15 +75,30 @@ extension QRCodeViewModel {
             resolvedLogo = nil
         }
 
+        let isMissingPresetLogo = preset.includesCenterMark
+            && preset.snapshot.centerMark.type == .image
+            && preset.snapshot.centerMark.logoAssetID != nil
+            && resolvedLogo == nil
+
+        var effectiveSnapshot = preset.snapshot
+        if isMissingPresetLogo {
+            effectiveSnapshot.centerMark.type = .none
+            effectiveSnapshot.centerMark.logoAssetID = nil
+        }
+
         performUndoableStyleMutation(actionName: "Apply Preset \(preset.name)") {
             applyDesignSnapshot(
-                preset.snapshot,
+                effectiveSnapshot,
                 includeCenterMark: preset.includesCenterMark,
                 resolvedLogoImage: resolvedLogo
             )
         }
 
-        postFeedback("Applied \"\(preset.name)\"")
+        if isMissingPresetLogo {
+            postFeedback("Applied \"\(preset.name)\" (custom logo file missing)", isError: true)
+        } else {
+            postFeedback("Applied \"\(preset.name)\"")
+        }
     }
 
     /// Renames an existing custom preset and persists the updated list.

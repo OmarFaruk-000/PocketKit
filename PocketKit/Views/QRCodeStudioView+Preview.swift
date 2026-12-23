@@ -910,12 +910,31 @@ private struct QRPreviewDropCard<Content: View>: View {
         }
 
         let targetViewModel = viewModel
+        let hasImageData = provider.hasItemConformingToTypeIdentifier(UTType.image.identifier)
+
+        let loadImageData: @MainActor () -> Void = {
+            let imageTypeID = provider.registeredTypeIdentifiers.first {
+                UTType($0)?.conforms(to: .image) == true
+            } ?? UTType.image.identifier
+
+            provider.loadDataRepresentation(forTypeIdentifier: imageTypeID) { data, _ in
+                Task { @MainActor in
+                    if let data {
+                        targetViewModel.importQRImageData(data)
+                    } else {
+                        targetViewModel.reportNoQRCodeFound()
+                    }
+                }
+            }
+        }
 
         if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
             _ = provider.loadObject(ofClass: URL.self) { url, _ in
                 Task { @MainActor in
-                    if let url {
+                    if let url, url.isFileURL {
                         targetViewModel.importQRImage(from: url)
+                    } else if hasImageData {
+                        loadImageData()
                     } else {
                         targetViewModel.reportNoQRCodeFound()
                     }
@@ -924,19 +943,7 @@ private struct QRPreviewDropCard<Content: View>: View {
             return true
         }
 
-        let imageTypeID = provider.registeredTypeIdentifiers.first {
-            UTType($0)?.conforms(to: .image) == true
-        } ?? UTType.image.identifier
-
-        provider.loadDataRepresentation(forTypeIdentifier: imageTypeID) { data, _ in
-            Task { @MainActor in
-                if let data {
-                    targetViewModel.importQRImageData(data)
-                } else {
-                    targetViewModel.reportNoQRCodeFound()
-                }
-            }
-        }
+        loadImageData()
         return true
     }
 }

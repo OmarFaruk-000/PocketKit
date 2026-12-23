@@ -875,7 +875,6 @@ private struct ExportResolutionCard: View {
                         viewModel.performUndoableStyleMutation(actionName: "Export Resolution") {
                             exportSize = targetSize
                             viewModel.outputDimension = targetSize
-                            viewModel.generateQRCode()
                         }
                     } label: {
                         Text(formattedResolutionLabel(size))

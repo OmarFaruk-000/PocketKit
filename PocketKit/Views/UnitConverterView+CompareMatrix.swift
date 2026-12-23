@@ -22,6 +22,10 @@ struct UnitCompareMatrixView: View {
 
     private var filteredItems: [CompareUnitItem] {
         let units = viewModel.currentUnits
+        let unitsByID: [String: (index: Int, unit: NamedDimension)] = Dictionary(
+            units.enumerated().map { ($0.element.id, ($0.offset, $0.element)) },
+            uniquingKeysWith: { first, _ in first }
+        )
         let unitsByName: [String: (index: Int, unit: NamedDimension)] = Dictionary(
             units.enumerated().map { ($0.element.name, ($0.offset, $0.element)) },
             uniquingKeysWith: { first, _ in first }
@@ -29,7 +33,9 @@ struct UnitCompareMatrixView: View {
         let query = trimmedSearchText
 
         return viewModel.allConversions.compactMap { converted in
-            guard let match = unitsByName[converted.name] else { return nil }
+            guard let match = converted.unitID.flatMap({ unitsByID[$0] }) ?? unitsByName[converted.name] else {
+                return nil
+            }
             if !query.isEmpty {
                 let matchesName = match.unit.name.localizedCaseInsensitiveContains(query)
                 let matchesSymbol = match.unit.symbol.localizedCaseInsensitiveContains(query)

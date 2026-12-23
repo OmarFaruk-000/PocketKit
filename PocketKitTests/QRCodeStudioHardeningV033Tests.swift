@@ -2838,3 +2838,258 @@ struct QRHardeningSuite11CompleteAuditV035Tests {
         #expect(viewModel.batchParseResult.items.first?.payload == "Hello, world")
     }
 }
+
+// MARK: - Suite 12 — v0.3.6 Final Seal Regressions
+
+@Suite("Suite 12 — v0.3.6 Final Seal Regressions")
+struct QRCodeStudioFinalSealV036Tests {
+
+    @Test("Batch auto-mode keeps unquoted mailto: multi-recipient lists in Line-by-Line mode")
+    func mailtoMultiRecipientStaysLineByLine() {
+        let result = QRBatchParser.parse("mailto:a@b.com,c@d.com")
+        #expect(result.detectedFormatDescription == "Line-by-Line")
+        #expect(result.items.count == 1)
+        #expect(result.items.first?.payload == "mailto:a@b.com,c@d.com")
+    }
+
+    @Test("Batch auto-mode handles case-insensitive MAILTO: multi-recipient while keeping mailto CSV filenames")
+    func mailtoCaseInsensitiveAndCSVFilenameParity() {
+        let multiRecipient = QRBatchParser.parse("MAILTO:alice@example.com,bob@example.com")
+        #expect(multiRecipient.detectedFormatDescription == "Line-by-Line")
+        #expect(multiRecipient.items.count == 1)
+        #expect(multiRecipient.items.first?.payload == "MAILTO:alice@example.com,bob@example.com")
+
+        let csvWithFilename = QRBatchParser.parse("mailto:alice@example.com,invoice_01")
+        #expect(csvWithFilename.detectedFormatDescription.contains("CSV"))
+        #expect(csvWithFilename.items.count == 1)
+        #expect(csvWithFilename.items.first?.payload == "mailto:alice@example.com")
+        #expect(csvWithFilename.items.first?.sanitizedFilename == "invoice_01")
+    }
+
+    @Test("Batch auto-mode keeps multi-row 3-comma query URLs in Line-by-Line mode")
+    func multiRowThreeCommaQueryURLsStayLineByLine() {
+        let input = "https://site.com/?tags=a,b,c\nhttps://site.com/?tags=d,e,f"
+        let result = QRBatchParser.parse(input)
+        #expect(result.detectedFormatDescription == "Line-by-Line")
+        #expect(result.items.count == 2)
+        #expect(result.items[0].payload == "https://site.com/?tags=a,b,c")
+        #expect(result.items[1].payload == "https://site.com/?tags=d,e,f")
+    }
+
+    @Test("Batch auto-mode keeps single-row multi-comma query URL in Line-by-Line mode")
+    func singleRowMultiCommaQueryURLStaysLineByLine() {
+        let input = "https://site.com/search?a=1,b=2,c=3"
+        let result = QRBatchParser.parse(input)
+        #expect(result.detectedFormatDescription == "Line-by-Line")
+        #expect(result.items.count == 1)
+        #expect(result.items.first?.payload == input)
+    }
+
+    @Test("copySavedQRPNG returns false when payload exceeds QR Version 40 capacity (no fallback image)")
+    @MainActor
+    func copySavedQRPNGReturnsFalseOnOversizedPayload() throws {
+        let tempDir = try QRHardeningTestHelpers.makeTemporaryDirectory(label: "v036-copy-sync-overflow")
+        let suite = "com.pocketkit.tests.\(UUID().uuidString)"
+        let (viewModel, defaults) = QRHardeningTestHelpers.makeIsolatedViewModel(in: tempDir, suiteName: suite)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let oversizedItem = QRSavedQRItem(
+            title: "Oversized Payload",
+            entry: QRHistoryEntry(
+                payload: .urlOrText(content: String(repeating: "A", count: 5000))
+            )
+        )
+
+        #expect(viewModel.copySavedQRPNG(oversizedItem) == false)
+    }
+
+    @Test("copySavedQRPNGAsync returns false when payload exceeds QR Version 40 capacity (no fallback image)")
+    @MainActor
+    func copySavedQRPNGAsyncReturnsFalseOnOversizedPayload() async throws {
+        let tempDir = try QRHardeningTestHelpers.makeTemporaryDirectory(label: "v036-copy-async-overflow")
+        let suite = "com.pocketkit.tests.\(UUID().uuidString)"
+        let (viewModel, defaults) = QRHardeningTestHelpers.makeIsolatedViewModel(in: tempDir, suiteName: suite)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let oversizedItem = QRSavedQRItem(
+            title: "Oversized Async Payload",
+            entry: QRHistoryEntry(
+                payload: .urlOrText(content: String(repeating: "B", count: 5000))
+            )
+        )
+
+        let copied = await viewModel.copySavedQRPNGAsync(oversizedItem)
+        #expect(copied == false)
+    }
+
+    @Test("copySavedQRPNGAsync returns true for valid saved URL item and copies PNG data")
+    @MainActor
+    func copySavedQRPNGAsyncReturnsTrueForValidSavedURLItem() async throws {
+        let tempDir = try QRHardeningTestHelpers.makeTemporaryDirectory(label: "v036-copy-async-valid")
+        let suite = "com.pocketkit.tests.\(UUID().uuidString)"
+        let (viewModel, defaults) = QRHardeningTestHelpers.makeIsolatedViewModel(in: tempDir, suiteName: suite)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let validItem = QRSavedQRItem(
+            title: "Apple",
+            entry: QRHistoryEntry(
+                payload: .urlOrText(content: "https://apple.com")
+            )
+        )
+
+        let copied = await viewModel.copySavedQRPNGAsync(validItem)
+        #expect(copied == true)
+        let pngBytes = NSPasteboard.general.data(forType: .png)
+        #expect(pngBytes != nil)
+        #expect((pngBytes?.count ?? 0) > 100)
+    }
+
+    @Test("copySavedQRPNGAsync returns false for password-redacted Wi-Fi saved items")
+    @MainActor
+    func copySavedQRPNGAsyncReturnsFalseForRedactedWiFiItem() async throws {
+        let tempDir = try QRHardeningTestHelpers.makeTemporaryDirectory(label: "v036-copy-async-wifi")
+        let suite = "com.pocketkit.tests.\(UUID().uuidString)"
+        let (viewModel, defaults) = QRHardeningTestHelpers.makeIsolatedViewModel(in: tempDir, suiteName: suite)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let redactedWiFiItem = QRSavedQRItem(
+            title: "Office Wi-Fi",
+            entry: QRHistoryEntry(
+                payload: .wifi(ssid: "OfficeNet", encryption: "WPA", isHidden: false)
+            )
+        )
+        #expect(redactedWiFiItem.entry.isWiFiPasswordRedacted == true)
+
+        let copied = await viewModel.copySavedQRPNGAsync(redactedWiFiItem)
+        #expect(copied == false)
+    }
+
+    @Test("Applying custom preset with missing logo file falls back to .none while preserving backingShape/scale and posting error")
+    @MainActor
+    func applyingCustomPresetWithMissingLogoFallsBackGracefully() throws {
+        let tempDir = try QRHardeningTestHelpers.makeTemporaryDirectory(label: "v036-missing-preset-logo")
+        let suite = "com.pocketkit.tests.\(UUID().uuidString)"
+        let (viewModel, defaults) = QRHardeningTestHelpers.makeIsolatedViewModel(in: tempDir, suiteName: suite)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        var snapshot = QRDesignSnapshot.default
+        snapshot.centerMark = QRCenterMarkStyleSnapshot(
+            type: .image,
+            backingShape: .circle,
+            scale: 0.24,
+            autoBoostErrorCorrection: false,
+            logoAssetID: "non-existent-logo-asset-id"
+        )
+        let preset = QRStylePreset(
+            name: "Brand Circle",
+            includesCenterMark: true,
+            snapshot: snapshot
+        )
+
+        viewModel.applyCustomPreset(preset)
+
+        #expect(viewModel.centerMarkType == .none)
+        #expect(viewModel.centerBackingShape == .circle)
+        #expect(abs(viewModel.centerScale - 0.24) < 1e-9)
+        #expect(viewModel.latestFeedback?.isError == true)
+        #expect(viewModel.latestFeedback?.message.contains("logo file missing") == true)
+    }
+
+    @Test("Semi-transparent background with circle center backing renders cleanly across PNG, SVG (no backing circle), and Vector PDF")
+    @MainActor
+    func semiTransparentBackgroundWithCircleBackingRendersAcrossPNGSVGAndPDF() throws {
+        let semiTransparentBG = Color(red: 1.0, green: 1.0, blue: 1.0, opacity: 0.5)
+        var style = QRStyleOptions.default
+        style.centerBackingShape = .circle
+        style.centerScale = 0.22
+        style.centerSymbolName = "star.fill"
+
+        let generated = QRCodeService.shared.generate(
+            payload: "https://apple.com",
+            correctionLevel: .high,
+            foregroundColor: .black,
+            backgroundColor: semiTransparentBG,
+            dimension: 512,
+            margin: 2,
+            logo: nil,
+            style: style,
+            autoBoostErrorCorrection: true
+        )
+
+        #expect(generated.image != nil)
+        #expect(generated.data != nil)
+
+        let svg = try #require(generated.svgString)
+        #expect(svg.contains("<svg"))
+        #expect(!svg.contains("<circle"))
+
+        let pdfData = QRCodeService.shared.generatePDF(
+            payload: "https://apple.com",
+            correctionLevel: .high,
+            foregroundColor: .black,
+            backgroundColor: semiTransparentBG,
+            pageDimension: 512,
+            margin: 2,
+            logo: nil,
+            style: style,
+            autoBoostErrorCorrection: true,
+            colorSpace: .sRGB
+        )
+        let pdfBytes = try #require(pdfData)
+        #expect(pdfBytes.starts(with: Data("%PDF-".utf8)))
+    }
+
+    @Test("History and folder saves preserve backingShape/scale/autoBoost and warn when custom logo fails to persist")
+    @MainActor
+    func historyAndFolderSavePreserveCenterMarkStyleWhenLogoPersistenceFails() throws {
+        let tempDir = try QRHardeningTestHelpers.makeTemporaryDirectory(label: "v036-logo-persist-fail")
+        let suite = "com.pocketkit.tests.\(UUID().uuidString)"
+        let (viewModel, defaults) = QRHardeningTestHelpers.makeIsolatedViewModel(in: tempDir, suiteName: suite)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        viewModel.selectedType = .urlText
+        viewModel.inputText = "https://pocketkit.app"
+        viewModel.centerMarkType = .image
+        viewModel.centerBackingShape = .circle
+        viewModel.centerScale = 0.23
+        viewModel.autoBoostErrorCorrectionForCenterMark = false
+        // Zero-sized NSImage has no bitmap representation so PNG encoding fails deterministically
+        viewModel.logoImage = NSImage()
+
+        viewModel.recordCurrentQRInHistory(force: true)
+        let historyEntry = try #require(viewModel.historyEntries.first)
+        #expect(historyEntry.designSnapshot.centerMark.type == .none)
+        #expect(historyEntry.designSnapshot.centerMark.logoAssetID == nil)
+        #expect(historyEntry.designSnapshot.centerMark.backingShape == .circle)
+        #expect(abs(historyEntry.designSnapshot.centerMark.scale - 0.23) < 1e-9)
+        #expect(historyEntry.designSnapshot.centerMark.autoBoostErrorCorrection == false)
+
+        let folder = try #require(viewModel.createFolder(name: "Audit"))
+        let savedItem = try #require(viewModel.saveCurrentQR(toFolder: folder.id, customTitle: "Broken Logo Item"))
+        #expect(savedItem.entry.designSnapshot.centerMark.type == .none)
+        #expect(savedItem.entry.designSnapshot.centerMark.logoAssetID == nil)
+        #expect(savedItem.entry.designSnapshot.centerMark.backingShape == .circle)
+        #expect(abs(savedItem.entry.designSnapshot.centerMark.scale - 0.23) < 1e-9)
+        #expect(savedItem.entry.designSnapshot.centerMark.autoBoostErrorCorrection == false)
+        #expect(viewModel.latestFeedback?.isError == true)
+        #expect(viewModel.latestFeedback?.message == "Saved to Audit (custom logo couldn't be saved)")
+    }
+}

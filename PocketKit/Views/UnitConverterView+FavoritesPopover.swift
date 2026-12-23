@@ -226,6 +226,8 @@ private struct UnitFavoriteRowCard: View {
                     action: onUnpin
                 )
             }
+            .contentShape(Rectangle())
+            .onTapGesture {}
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 9)

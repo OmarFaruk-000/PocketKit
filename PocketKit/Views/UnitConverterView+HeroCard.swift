@@ -528,6 +528,10 @@ struct UnitConverterHeroCard: View {
             return true
         }
 
+        if allowsFeetInches, isValidCompoundFeetAndInches(text) {
+            return true
+        }
+
         var previousNonWhitespace: Character?
         var lastNonWhitespace: Character?
 
@@ -578,6 +582,139 @@ struct UnitConverterHeroCard: View {
             return false
         }
         return scalar.value >= 48 && scalar.value <= 57
+    }
+
+    /// Mirrors `UnitExpressionParser.parseFeetAndInches(_:)` in a `nonisolated` context so
+    /// word-style pastes like `"5 ft 11 in"` or `"6 feet 2 inches"` pass input filtering under
+    /// Swift 6 strict concurrency without requiring MainActor isolation.
+    nonisolated private static func isValidCompoundFeetAndInches(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+
+        var index = trimmed.startIndex
+
+        func skipSpaces() {
+            while index < trimmed.endIndex, trimmed[index] == " " || trimmed[index] == "\t" {
+                index = trimmed.index(after: index)
+            }
+        }
+
+        func consumeWord(from candidates: [String]) -> Bool {
+            let remaining = trimmed[index...]
+            for word in candidates {
+                guard remaining.count >= word.count else { continue }
+                let endIndex = trimmed.index(index, offsetBy: word.count)
+                if trimmed[index..<endIndex].lowercased() == word {
+                    if endIndex < trimmed.endIndex, trimmed[endIndex].isLetter {
+                        continue
+                    }
+                    index = endIndex
+                    return true
+                }
+            }
+            return false
+        }
+
+        // 1. Feet component: non-negative integer with optional grouping commas
+        var feetDigits = ""
+        var hasFeetDigits = false
+        var lastWasComma = false
+        var sawComma = false
+        var currentGroupDigits = 0
+        while index < trimmed.endIndex {
+            let char = trimmed[index]
+            if isASCIIDigit(char) {
+                feetDigits.append(char)
+                hasFeetDigits = true
+                lastWasComma = false
+                currentGroupDigits += 1
+                index = trimmed.index(after: index)
+            } else if char == "," {
+                guard hasFeetDigits, !lastWasComma else { return false }
+                if !sawComma {
+                    guard (1...3).contains(currentGroupDigits) else { return false }
+                    sawComma = true
+                } else {
+                    guard currentGroupDigits == 3 else { return false }
+                }
+                currentGroupDigits = 0
+                lastWasComma = true
+                index = trimmed.index(after: index)
+            } else {
+                break
+            }
+        }
+        guard hasFeetDigits, !lastWasComma, (!sawComma || currentGroupDigits == 3),
+              let feet = Double(feetDigits), feet.isFinite else {
+            return false
+        }
+
+        skipSpaces()
+
+        // 2. Feet marker: prime symbol or word (feet, foot, ft)
+        guard index < trimmed.endIndex else { return false }
+        let feetChar = trimmed[index]
+        if feetChar == "'" {
+            let nextIndex = trimmed.index(after: index)
+            if nextIndex < trimmed.endIndex, trimmed[nextIndex] == "'" {
+                return false
+            }
+            index = nextIndex
+        } else if feetChar == "\u{2032}" || feetChar == "\u{2019}" || feetChar == "\u{2018}" {
+            index = trimmed.index(after: index)
+        } else if !consumeWord(from: ["feet", "foot", "ft"]) {
+            return false
+        }
+
+        skipSpaces()
+
+        // 3. Inches component: non-negative decimal (no explicit sign)
+        guard index < trimmed.endIndex else { return false }
+        let signCheck = trimmed[index]
+        if signCheck == "-" || signCheck == "−" || signCheck == "+" {
+            return false
+        }
+        var inchesRaw = ""
+        var hasInchesDigits = false
+        var hasDot = false
+        while index < trimmed.endIndex {
+            let char = trimmed[index]
+            if isASCIIDigit(char) {
+                inchesRaw.append(char)
+                hasInchesDigits = true
+                index = trimmed.index(after: index)
+            } else if char == "." {
+                guard !hasDot else { return false }
+                hasDot = true
+                inchesRaw.append(char)
+                index = trimmed.index(after: index)
+            } else {
+                break
+            }
+        }
+        guard hasInchesDigits, let inches = Double(inchesRaw), inches.isFinite, inches >= 0.0 else {
+            return false
+        }
+
+        skipSpaces()
+
+        // 4. Optional inches marker
+        if index < trimmed.endIndex {
+            let inchChar = trimmed[index]
+            if inchChar == "\"" || inchChar == "\u{2033}" || inchChar == "\u{201D}" || inchChar == "\u{201C}" {
+                index = trimmed.index(after: index)
+            } else if inchChar == "'" {
+                let nextIndex = trimmed.index(after: index)
+                guard nextIndex < trimmed.endIndex, trimmed[nextIndex] == "'" else { return false }
+                index = trimmed.index(after: nextIndex)
+            } else if !consumeWord(from: ["inches", "inch", "in"]) {
+                return false
+            }
+            skipSpaces()
+        }
+
+        guard index == trimmed.endIndex else { return false }
+        return (feet + (inches / 12.0)).isFinite
     }
 }
 
