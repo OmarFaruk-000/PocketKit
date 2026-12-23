@@ -468,7 +468,14 @@ struct QRBatchParser: Sendable {
             }
 
             // Guard against query-string commas split across unquoted headerless columns
-            if (record.fields.count == 2 || nonBlank.count == 1) && firstField.contains("?") {
+            if firstField.contains("?") {
+                return false
+            }
+
+            // Guard against unquoted `mailto:` multi-recipient lists (e.g. `mailto:a@b.com,c@d.com`)
+            if trimmedRaw.count >= 7,
+               trimmedRaw.prefix(7).caseInsensitiveCompare("mailto:") == .orderedSame,
+               secondField.value.contains("@") {
                 return false
             }
 

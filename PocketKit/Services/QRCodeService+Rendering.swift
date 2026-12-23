@@ -262,7 +262,7 @@ extension QRCodeService {
         }
 
         let canvasSize = CGFloat(clampedPixels)
-        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         guard let ctx = CGContext(
             data: nil,
             width: clampedPixels,

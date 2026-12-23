@@ -129,10 +129,14 @@ extension QRCodeViewModel {
         let logoPersistenceFailed = baseSnapshot.centerMark.type == .image
             && activeLogoImage != nil
             && resolvedLogoAssetID == nil
-        let finalSnapshot = captureDesignSnapshot(
-            includeCenterMark: !logoPersistenceFailed,
+        var finalSnapshot = captureDesignSnapshot(
+            includeCenterMark: true,
             logoAssetID: resolvedLogoAssetID
         )
+        if logoPersistenceFailed {
+            finalSnapshot.centerMark.type = .none
+            finalSnapshot.centerMark.logoAssetID = nil
+        }
         let entry = QRHistoryEntry(
             payload: payloadSnapshot,
             captionText: currentCaption,
@@ -418,10 +422,14 @@ extension QRCodeViewModel {
         let logoPersistenceFailed = baseSnapshot.centerMark.type == .image
             && activeLogoImage != nil
             && resolvedLogoAssetID == nil
-        let finalSnapshot = captureDesignSnapshot(
-            includeCenterMark: !logoPersistenceFailed,
+        var finalSnapshot = captureDesignSnapshot(
+            includeCenterMark: true,
             logoAssetID: resolvedLogoAssetID
         )
+        if logoPersistenceFailed {
+            finalSnapshot.centerMark.type = .none
+            finalSnapshot.centerMark.logoAssetID = nil
+        }
         let entry = QRHistoryEntry(
             payload: payloadSnapshot,
             captionText: captionText,
@@ -448,7 +456,11 @@ extension QRCodeViewModel {
         do {
             try folderStore.saveFolders(updatedFolders)
             folders = updatedFolders
-            postFeedback("Saved to \(folderName)")
+            if logoPersistenceFailed {
+                postFeedback("Saved to \(folderName) (custom logo couldn't be saved)", isError: true)
+            } else {
+                postFeedback("Saved to \(folderName)")
+            }
             return savedItem
         } catch {
             if let newlySavedLogoAssetID {
@@ -789,9 +801,124 @@ extension QRCodeViewModel {
             }
         }
 
-        let imageToCopy = renderedImage ?? Self.renderFallbackPreviewImage(for: entry, dimension: targetDimension)
-        guard let imageToCopy,
+        guard let imageToCopy = renderedImage,
               let pngBytes = QRHistoryStore.encodePNGData(from: imageToCopy),
+              let image = NSImage(data: pngBytes) else {
+            return false
+        }
+
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setData(pngBytes, forType: .png)
+        if let tiffData = image.tiffRepresentation {
+            pasteboard.setData(tiffData, forType: .tiff)
+        }
+        return true
+    }
+
+    /// Asynchronously renders a saved QR item's PNG image off the MainActor and copies it to the clipboard.
+    /// Returns `false` for password-redacted Wi-Fi items or if QR rendering fails (never copies a fallback placeholder).
+    @MainActor
+    @discardableResult
+    func copySavedQRPNGAsync(_ item: QRSavedQRItem) async -> Bool {
+        guard !item.entry.isWiFiPasswordRedacted else {
+            return false
+        }
+
+        let targetDimension = CGFloat(max(512.0, min(item.entry.designSnapshot.outputDimension, 2048.0)))
+        let entry = item.entry
+        let snapshot = entry.designSnapshot
+        let payloadString = Self.encodedRedactedPayload(for: entry)
+
+        let resolvedLogo: NSImage?
+        let centerSymbolName: String?
+        switch snapshot.centerMark.type {
+        case .none:
+            resolvedLogo = nil
+            centerSymbolName = nil
+        case .image:
+            if let assetID = snapshot.centerMark.logoAssetID {
+                resolvedLogo = historyStore.loadLogoImage(assetID: assetID)
+            } else {
+                resolvedLogo = nil
+            }
+            centerSymbolName = nil
+        case .symbol:
+            resolvedLogo = nil
+            let trimmedSymbol = snapshot.centerMark.symbolName.trimmingCharacters(in: .whitespacesAndNewlines)
+            centerSymbolName = trimmedSymbol.isEmpty ? nil : trimmedSymbol
+        }
+
+        let style = QRStyleOptions(
+            moduleStyle: snapshot.moduleStyle,
+            finderEyeStyle: snapshot.finderEyeStyle,
+            isTransparentBackground: snapshot.isTransparentBackground,
+            useGradient: snapshot.useGradient,
+            gradientEndColor: snapshot.gradientEndColor.color,
+            gradientDirection: snapshot.gradientDirection,
+            centerBackingShape: snapshot.centerMark.backingShape,
+            centerScale: snapshot.centerMark.scale,
+            centerSymbolName: centerSymbolName,
+            centerImageFitMode: snapshot.centerMark.centerImageFitMode,
+            captionText: entry.captionText,
+            captionPosition: snapshot.captionStyle.position,
+            captionFontStyle: snapshot.captionStyle.fontStyle,
+            captionWeight: snapshot.captionStyle.weight,
+            captionSize: snapshot.captionStyle.size,
+            useCustomCaptionColor: snapshot.captionStyle.useCustomColor,
+            captionColor: snapshot.captionStyle.customColor.color
+        )
+
+        guard let job = QRCodeService.shared.prepareRenderJob(
+            payload: payloadString,
+            correctionLevel: snapshot.correctionLevel,
+            foregroundColor: snapshot.foregroundColor.color,
+            backgroundColor: snapshot.backgroundColor.color,
+            dimension: targetDimension,
+            margin: CGFloat(snapshot.margin),
+            logo: resolvedLogo,
+            style: style,
+            autoBoostErrorCorrection: snapshot.centerMark.autoBoostErrorCorrection
+        ) else {
+            return false
+        }
+
+        let workerTask = Task.detached(priority: .userInitiated) { () -> Data? in
+            guard !Task.isCancelled else { return nil }
+            let matrix = QRCodeService.extractPDFQRMatrix(
+                payload: job.payload,
+                correctionLevel: job.correctionLevel,
+                hasCenterMark: job.centerMark != nil,
+                autoBoostErrorCorrection: job.autoBoostErrorCorrection
+            )
+            guard !Task.isCancelled, !matrix.isEmpty,
+                  let cgImage = QRCodeService.renderCGImageCore(
+                      matrix: matrix,
+                      foregroundRGBA: job.foregroundRGBA,
+                      backgroundRGBA: job.backgroundRGBA,
+                      gradientEndRGBA: job.gradientEndRGBA,
+                      captionRGBA: job.captionRGBA,
+                      pixelDimension: job.pixelDimension,
+                      margin: job.margin,
+                      centerMark: job.centerMark,
+                      caption: job.caption,
+                      style: job.style,
+                      geometry: job.geometry
+                  ) else {
+                return nil
+            }
+            guard !Task.isCancelled else { return nil }
+            return QRCodeService.encodePNGData(from: cgImage)
+        }
+
+        let pngBytes = await withTaskCancellationHandler {
+            await workerTask.value
+        } onCancel: {
+            workerTask.cancel()
+        }
+
+        guard !Task.isCancelled,
+              let pngBytes,
               let image = NSImage(data: pngBytes) else {
             return false
         }

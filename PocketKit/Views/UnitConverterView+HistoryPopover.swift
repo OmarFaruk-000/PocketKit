@@ -82,6 +82,7 @@ struct UnitHistoryPopoverView: View {
         .onChange(of: viewModel.isEditingHistory) { _, isEditing in
             if !isEditing {
                 lastSelectionAnchorID = nil
+                rowFrames.removeAll()
                 resetDragSelectionState()
             }
         }
@@ -94,6 +95,7 @@ struct UnitHistoryPopoverView: View {
             if let anchorID = lastSelectionAnchorID, !visibleIDs.contains(anchorID) {
                 lastSelectionAnchorID = nil
             }
+            rowFrames = rowFrames.filter { visibleIDs.contains($0.key) }
         }
     }
 

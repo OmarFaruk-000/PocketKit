@@ -80,13 +80,19 @@ final class HistoryStorageService: Sendable {
            latest.fromValue == record.fromValue,
            latest.fromUnit == record.fromUnit,
            latest.toValue == record.toValue,
-           latest.toUnit == record.toUnit {
+           latest.toUnit == record.toUnit,
+           latest.storageModeRawValue == record.storageModeRawValue {
             ioLock.unlock()
             return (current, false)
         }
 
         let updated = Array(([record] + current).prefix(Self.maxHistoryEntries))
-        try? writeAtomically(updated, to: historyFileURL)
+        do {
+            try writeAtomically(updated, to: historyFileURL)
+        } catch {
+            ioLock.unlock()
+            return (current, false)
+        }
         ioLock.unlock()
 
         postHistoryDidChange()

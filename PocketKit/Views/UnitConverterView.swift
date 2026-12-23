@@ -117,6 +117,7 @@ private final class UnitConverterUndoKeyMonitor {
         }
 
         guard let keyWindow = NSApp.keyWindow,
+              NSApp.modalWindow == nil,
               keyWindow.attachedSheet == nil,
               !Self.isTextInputResponder(keyWindow.firstResponder) else {
             return false

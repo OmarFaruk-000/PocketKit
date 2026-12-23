@@ -2133,3 +2133,169 @@ struct UnitConverterDeepAuditV034RegressionTests {
         #expect(UnitConversionService.shared.isBelowAbsoluteZero(value: match.value, unit: match.fromUnit) == true)
     }
 }
+
+// MARK: - Unit Converter v0.3.6 Final Seal Regressions
+
+@MainActor
+@Suite("Unit Converter v0.3.6 Final Seal Regressions")
+struct UnitConverterFinalSealV036Tests {
+
+    @Test("459.67 °R to °F eliminates floating-point cancellation noise to exact 0.0 and '0'")
+    func rankine45967ToFahrenheitIsExactZero() throws {
+        let units = ConversionCategory.temperature.units(mode: .siDecimal)
+        let rankine = try #require(units.first(where: { $0.id == "temp.r" }))
+        let fahrenheit = try #require(units.first(where: { $0.id == "temp.f" }))
+
+        let result = UnitConversionService.shared.convert(value: 459.67, from: rankine, to: fahrenheit)
+        #expect(result == 0.0)
+        #expect(UnitConversionService.shared.formatValue(result, decimalPrecision: 2) == "0")
+    }
+
+    @Test("491.67 °R to °C and -459.67 °F to K remain exact 0.0")
+    func temperatureZeroCancellationGuardsHoldAcrossScales() throws {
+        let units = ConversionCategory.temperature.units(mode: .siDecimal)
+        let rankine = try #require(units.first(where: { $0.id == "temp.r" }))
+        let celsius = try #require(units.first(where: { $0.id == "temp.c" }))
+        let fahrenheit = try #require(units.first(where: { $0.id == "temp.f" }))
+        let kelvin = try #require(units.first(where: { $0.id == "temp.k" }))
+
+        let rToC = UnitConversionService.shared.convert(value: 491.67, from: rankine, to: celsius)
+        #expect(rToC == 0.0)
+        #expect(UnitConversionService.shared.formatValue(rToC, decimalPrecision: 2) == "0")
+
+        let fToK = UnitConversionService.shared.convert(value: -459.67, from: fahrenheit, to: kelvin)
+        #expect(fToK == 0.0)
+    }
+
+    @Test("HeroCard isAllowedInput accepts valid word-style feet and inches pastes when enabled")
+    func heroCardAllowsWordStyleFeetAndInchesPaste() {
+        #expect(UnitConverterHeroCard.isAllowedInput("5 ft 11 in", allowsFeetInches: true) == true)
+        #expect(UnitConverterHeroCard.isAllowedInput("6 feet 2 inches", allowsFeetInches: true) == true)
+        #expect(UnitConverterHeroCard.isAllowedInput("1 foot 0.5 inch", allowsFeetInches: true) == true)
+        #expect(UnitConverterHeroCard.isAllowedInput("5 ft 11", allowsFeetInches: true) == true)
+    }
+
+    @Test("HeroCard isAllowedInput rejects word-style feet and inches when disabled or malformed")
+    func heroCardRejectsWordStyleFeetWhenDisabledOrInvalid() {
+        #expect(UnitConverterHeroCard.isAllowedInput("5 ft 11 in", allowsFeetInches: false) == false)
+        #expect(UnitConverterHeroCard.isAllowedInput("6 feet 2 inches", allowsFeetInches: false) == false)
+        #expect(UnitConverterHeroCard.isAllowedInput("abc", allowsFeetInches: true) == false)
+        #expect(UnitConverterHeroCard.isAllowedInput("5 ft", allowsFeetInches: true) == false)
+        #expect(UnitConverterHeroCard.isAllowedInput("5 ft -2 in", allowsFeetInches: true) == false)
+    }
+
+    @Test("In-memory history deduplication distinguishes SI vs IEC storage mode for 8 Bits -> 1 Byte")
+    func inMemoryHistoryDeduplicationDistinguishesStorageMode() throws {
+        let vm = UnitConverterViewModel(persistsChanges: false)
+        vm.selectedCategory = .digitalStorage
+        vm.digitalStorageMode = .siDecimal
+
+        let bitIndex = try #require(vm.currentUnits.firstIndex(where: { $0.id == "storage.b" }))
+        let byteIndex = try #require(vm.currentUnits.firstIndex(where: { $0.id == "storage.B" }))
+        vm.fromUnitIndex = bitIndex
+        vm.toUnitIndex = byteIndex
+        vm.fromValueString = "8"
+
+        let firstSaved = vm.saveCurrentToHistory()
+        #expect(firstSaved != nil)
+        #expect(firstSaved?.storageModeRawValue == DigitalStorageMode.siDecimal.rawValue)
+        #expect(vm.history.count == 1)
+
+        // Switching to IEC mode with the same 8 Bits -> 1 Byte must NOT be falsely deduplicated
+        vm.digitalStorageMode = .binaryIEC
+        let secondSaved = vm.saveCurrentToHistory()
+        #expect(secondSaved != nil)
+        #expect(secondSaved?.storageModeRawValue == DigitalStorageMode.binaryIEC.rawValue)
+        #expect(vm.history.count == 2)
+
+        // Saving the exact same IEC conversion consecutively IS a duplicate
+        let duplicateIEC = vm.saveCurrentToHistory()
+        #expect(duplicateIEC == nil)
+        #expect(vm.history.count == 2)
+    }
+
+    @Test("Disk HistoryStorageService deduplication distinguishes SI vs IEC storage mode for 8 Bits -> 1 Byte")
+    func diskHistoryDeduplicationDistinguishesStorageMode() throws {
+        let tempDir = try makeIsolatedTempDirectory()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let storage = HistoryStorageService(baseDirectoryURL: tempDir, legacyDefaults: nil)
+        let vm = UnitConverterViewModel(storage: storage, persistsChanges: true)
+        vm.selectedCategory = .digitalStorage
+        vm.digitalStorageMode = .siDecimal
+
+        let bitIndex = try #require(vm.currentUnits.firstIndex(where: { $0.id == "storage.b" }))
+        let byteIndex = try #require(vm.currentUnits.firstIndex(where: { $0.id == "storage.B" }))
+        vm.fromUnitIndex = bitIndex
+        vm.toUnitIndex = byteIndex
+        vm.fromValueString = "8"
+
+        let savedSI = vm.saveCurrentToHistory()
+        #expect(savedSI != nil)
+        #expect(vm.history.count == 1)
+
+        vm.digitalStorageMode = .binaryIEC
+        let savedIEC = vm.saveCurrentToHistory()
+        #expect(savedIEC != nil)
+        #expect(vm.history.count == 2)
+
+        let reloaded = storage.loadHistory()
+        #expect(reloaded.count == 2)
+        #expect(reloaded[0].storageModeRawValue == DigitalStorageMode.binaryIEC.rawValue)
+        #expect(reloaded[1].storageModeRawValue == DigitalStorageMode.siDecimal.rawValue)
+    }
+
+    @Test("HistoryStorageService appendHistoryRecord returns didInsert false when disk write fails")
+    func diskHistoryAppendWriteFailureReturnsFalse() throws {
+        let tempDir = try makeIsolatedTempDirectory()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let blockingFileURL = tempDir.appendingPathComponent("not-a-directory", isDirectory: false)
+        try Data("block".utf8).write(to: blockingFileURL)
+
+        let storage = HistoryStorageService(baseDirectoryURL: blockingFileURL, legacyDefaults: nil)
+        let record = ConversionRecord(
+            category: ConversionCategory.length.rawValue,
+            fromValue: "1",
+            fromUnit: "Meters (m)",
+            toValue: "100",
+            toUnit: "Centimeters (cm)",
+            timestamp: Date(),
+            fromUnitID: "length.m",
+            toUnitID: "length.cm"
+        )
+
+        let result = storage.appendHistoryRecord(record)
+        #expect(result.didInsert == false)
+        #expect(result.history.isEmpty)
+    }
+
+    @Test("ConvertedValue preserves unitID as id while maintaining legacy init compatibility")
+    func convertedValuePreservesUnitIDAndLegacyInitializer() {
+        let withID = ConvertedValue(unitID: "length.m", name: "Meters (m)", value: "1")
+        #expect(withID.unitID == "length.m")
+        #expect(withID.id == "length.m")
+        #expect(withID.name == "Meters (m)")
+        #expect(withID.value == "1")
+
+        let legacy = ConvertedValue(name: "Meters (m)", value: "1")
+        #expect(legacy.unitID == nil)
+        #expect(legacy.id == "Meters (m)")
+        #expect(legacy.name == "Meters (m)")
+        #expect(legacy.value == "1")
+    }
+
+    @Test("UnitConverterViewModel allConversions populates non-nil unitID for every unit in category")
+    func viewModelAllConversionsPopulatesUnitIDForEveryUnit() {
+        let vm = UnitConverterViewModel(persistsChanges: false)
+        vm.selectedCategory = .length
+        vm.fromValueString = "10"
+
+        #expect(vm.allConversions.count == vm.currentUnits.count)
+        let allHaveUnitID = vm.allConversions.allSatisfy { $0.unitID != nil }
+        #expect(allHaveUnitID)
+        let populatedIDs = vm.allConversions.compactMap(\.unitID)
+        let expectedIDs = vm.currentUnits.map(\.id)
+        #expect(populatedIDs == expectedIDs)
+    }
+}

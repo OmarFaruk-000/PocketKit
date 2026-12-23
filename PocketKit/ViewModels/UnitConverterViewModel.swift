@@ -982,7 +982,7 @@ final class UnitConverterViewModel {
                 to: namedUnit,
                 typographyBasePx: typographyBasePx
             )
-            return ConvertedValue(name: namedUnit.name, value: formatValue(result))
+            return ConvertedValue(unitID: namedUnit.id, name: namedUnit.name, value: formatValue(result))
         }
     }
 
@@ -1244,7 +1244,14 @@ final class UnitConverterViewModel {
 }
 
 struct ConvertedValue: Identifiable, Sendable {
-    var id: String { name }
+    var id: String { unitID ?? name }
+    let unitID: String?
     let name: String
     let value: String
+
+    nonisolated init(unitID: String? = nil, name: String, value: String) {
+        self.unitID = unitID
+        self.name = name
+        self.value = value
+    }
 }
