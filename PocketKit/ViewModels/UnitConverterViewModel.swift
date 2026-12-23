@@ -554,12 +554,12 @@ final class UnitConverterViewModel {
             typographyBasePx = clampedBasePx
             preferences.typographyBasePx = clampedBasePx
 
-            applySavedOrDefaultUnitsForSelectedCategory(resetInputValue: true)
+            applySavedOrDefaultUnitsForSelectedCategory(resetInputValue: true, recompute: false)
         }
         convertFromSource()
     }
 
-    func applySavedOrDefaultUnitsForSelectedCategory(resetInputValue: Bool) {
+    func applySavedOrDefaultUnitsForSelectedCategory(resetInputValue: Bool, recompute: Bool = true) {
         performBatchUpdate {
             if selectedCategory == .digitalStorage,
                let savedPreference = preferences.categoryUnits[selectedCategory.rawValue],
@@ -593,7 +593,9 @@ final class UnitConverterViewModel {
                 fromValueString = "1"
             }
         }
-        convertFromSource()
+        if recompute {
+            convertFromSource()
+        }
     }
 
     func recordCurrentCategoryUnitPreference() {
@@ -952,7 +954,7 @@ final class UnitConverterViewModel {
         performBatchUpdate {
             if selectedCategory != match.category {
                 selectedCategory = match.category
-                applySavedOrDefaultUnitsForSelectedCategory(resetInputValue: false)
+                applySavedOrDefaultUnitsForSelectedCategory(resetInputValue: false, recompute: false)
             }
 
             if match.category == .digitalStorage, digitalStorageMode != match.storageMode {
@@ -1004,7 +1006,7 @@ final class UnitConverterViewModel {
         performBatchUpdate {
             if selectedCategory != result.category {
                 selectedCategory = result.category
-                applySavedOrDefaultUnitsForSelectedCategory(resetInputValue: true)
+                applySavedOrDefaultUnitsForSelectedCategory(resetInputValue: true, recompute: false)
             }
 
             if result.category == .digitalStorage, digitalStorageMode != result.storageMode {
@@ -1113,12 +1115,12 @@ final class UnitConverterViewModel {
     }
 
     func loadFromHistory(_ record: ConversionRecord) {
+        guard let category = ConversionCategory(rawValue: record.category) else { return }
+
         let preChangeSnapshot = currentSnapshot()
 
         performBatchUpdate {
-            if let category = ConversionCategory(rawValue: record.category) {
-                selectedCategory = category
-            }
+            selectedCategory = category
 
             if selectedCategory == .digitalStorage,
                let rawMode = record.storageModeRawValue,

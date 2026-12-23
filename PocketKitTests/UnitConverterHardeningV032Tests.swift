@@ -1771,3 +1771,167 @@ struct UnitConverterFinalPolishPass5RegressionTests {
         #expect(targetRecord.toValue == "0.3")
     }
 }
+
+// MARK: - Final 4 Edge-Case Regressions
+
+@MainActor
+@Suite("Unit Converter Final 4 Edge-Case Regressions")
+struct UnitConverterFinalEdgeCaseRegressionTests {
+
+    @Test("100 B/sec to bps resolves Bytes/s to Bits/s (800)")
+    func bytesPerSecToBitsPerSecond() throws {
+        let match = try #require(UnitQueryParser.shared.parse("100 B/sec to bps"))
+        let converted = try #require(match.convertedValue)
+        #expect(match.category == .dataTransfer)
+        #expect(match.fromUnit.id == "rate.Bps")
+        #expect(match.toUnit?.id == "rate.bps")
+        #expect(abs(converted - 800.0) < 1e-12)
+    }
+
+    @Test("800 b/sec to B/s resolves Bits/s to Bytes/s (100)")
+    func bitsPerSecToBytesPerSecond() throws {
+        let match = try #require(UnitQueryParser.shared.parse("800 b/sec to B/s"))
+        let converted = try #require(match.convertedValue)
+        #expect(match.category == .dataTransfer)
+        #expect(match.fromUnit.id == "rate.bps")
+        #expect(match.toUnit?.id == "rate.Bps")
+        #expect(abs(converted - 100.0) < 1e-12)
+    }
+
+    @Test("100 B/sec to B/s resolves Bytes/s identity (100)")
+    func bytesPerSecToBytesPerSecondIdentity() throws {
+        let match = try #require(UnitQueryParser.shared.parse("100 B/sec to B/s"))
+        let converted = try #require(match.convertedValue)
+        #expect(match.category == .dataTransfer)
+        #expect(match.fromUnit.id == "rate.Bps")
+        #expect(match.toUnit?.id == "rate.Bps")
+        #expect(abs(converted - 100.0) < 1e-12)
+    }
+
+    @Test("loadFromHistory with unknown category is a clean no-op without mutating state or undoStack")
+    func loadFromHistoryUnknownCategoryIsCleanNoOp() {
+        let vm = UnitConverterViewModel()
+        vm.selectedCategory = .length
+        vm.fromUnitIndex = 4 // Meters (m)
+        vm.toUnitIndex = 7   // Feet (ft)
+        vm.decimalPrecision = 2
+        vm.fromValueString = "10"
+        let expectedToValue = vm.toValueString
+        vm.undoStack.removeAll()
+
+        let unknownRecord = ConversionRecord(
+            category: "UnknownLegacyCategory",
+            fromValue: "999",
+            fromUnit: "BogusFrom",
+            toValue: "123",
+            toUnit: "BogusTo",
+            timestamp: Date(),
+            fromUnitID: "bogus.from",
+            toUnitID: "bogus.to",
+            storageModeRawValue: nil
+        )
+
+        vm.loadFromHistory(unknownRecord)
+
+        #expect(vm.selectedCategory == .length)
+        #expect(vm.fromUnitIndex == 4)
+        #expect(vm.toUnitIndex == 7)
+        #expect(vm.fromValueString == "10")
+        #expect(vm.toValueString == expectedToValue)
+        #expect(vm.undoStack.isEmpty)
+    }
+
+    @Test("applySavedOrDefaultUnitsForSelectedCategory(recompute: false) skips premature recompute while applySmartQuery and selectSearchResult compute accurately")
+    func applySavedOrDefaultUnitsRecomputeFlagAndCallSites() throws {
+        let vm = UnitConverterViewModel()
+        vm.selectedCategory = .length
+        vm.fromUnitIndex = 4 // Meters (m)
+        vm.toUnitIndex = 7   // Feet (ft)
+        vm.decimalPrecision = 2
+        vm.fromValueString = "10"
+        #expect(vm.toValueString == "32.81")
+
+        vm.performBatchUpdate {
+            vm.fromUnitIndex = 0
+            vm.toUnitIndex = 1
+            vm.fromValueString = "99"
+            vm.toValueString = "SENTINEL"
+        }
+
+        vm.applySavedOrDefaultUnitsForSelectedCategory(resetInputValue: true, recompute: false)
+
+        #expect(vm.fromUnitIndex == 4)
+        #expect(vm.toUnitIndex == 7)
+        #expect(vm.fromValueString == "1")
+        #expect(vm.toValueString == "SENTINEL")
+
+        let applied = vm.applySmartQuery("100 c to f")
+        #expect(applied == true)
+        #expect(vm.selectedCategory == .temperature)
+        #expect(vm.fromUnit.id == "temp.c")
+        #expect(vm.toUnit.id == "temp.f")
+        #expect(vm.toValueString == "212")
+        #expect(vm.allConversions.count == vm.currentUnits.count)
+        #expect(vm.allConversions.first(where: { $0.name == "Fahrenheit (°F)" })?.value == "212")
+
+        let metersResult = try #require(
+            UnitQueryParser.shared.searchUnits(
+                matching: "meters",
+                preferredStorageMode: vm.digitalStorageMode,
+                limit: 12
+            ).first(where: { $0.category == .length && $0.unit.id == "length.m" })
+        )
+        vm.selectSearchResult(metersResult)
+
+        #expect(vm.selectedCategory == .length)
+        #expect(vm.fromUnit.id == "length.m")
+        #expect(vm.toUnit.id == "length.ft")
+        #expect(vm.fromValueString == "1")
+        #expect(vm.toValueString == "3.28")
+        #expect(vm.allConversions.count == vm.currentUnits.count)
+        #expect(vm.allConversions.first(where: { $0.name == "Centimeters (cm)" })?.value == "100")
+        #expect(vm.allConversions.first(where: { $0.name == "Feet (ft)" })?.value == "3.28")
+    }
+
+    @Test("Canonicalized word-style '5 ft 11 in' deduplicates identically with quote-entered '5\' 11\"'")
+    func canonicalizedWordStyleFeetInchesDeduplicatesWithQuoteEntered() throws {
+        let canonical = try #require(
+            UnitExpressionParser.canonicalFeetAndInchesQuoteString("5 ft 11 in")
+        )
+        #expect(canonical == "5' 11\"")
+
+        let tempDir = try makeIsolatedTempDirectory()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let storage = HistoryStorageService(baseDirectoryURL: tempDir, legacyDefaults: nil)
+
+        let wordStyleRecord = ConversionRecord(
+            category: ConversionCategory.length.rawValue,
+            fromValue: canonical,
+            fromUnit: "Feet (ft)",
+            toValue: "180.34",
+            toUnit: "Centimeters (cm)",
+            timestamp: Date(),
+            fromUnitID: "length.ft",
+            toUnitID: "length.cm",
+            storageModeRawValue: nil
+        )
+        let quoteStyleRecord = ConversionRecord(
+            category: ConversionCategory.length.rawValue,
+            fromValue: "5' 11\"",
+            fromUnit: "Feet (ft)",
+            toValue: "180.34",
+            toUnit: "Centimeters (cm)",
+            timestamp: Date(),
+            fromUnitID: "length.ft",
+            toUnitID: "length.cm",
+            storageModeRawValue: nil
+        )
+
+        let firstInsert = storage.appendHistoryRecord(wordStyleRecord)
+        let secondInsert = storage.appendHistoryRecord(quoteStyleRecord)
+
+        #expect(firstInsert.didInsert == true)
+        #expect(secondInsert.didInsert == false)
+        #expect(storage.loadHistory().count == 1)
+    }
+}

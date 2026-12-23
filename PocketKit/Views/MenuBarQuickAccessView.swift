@@ -920,8 +920,16 @@ struct MenuBarQuickAccessView: View {
         } else {
             rawEnteredFrom = fromValueText.trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        let formattedFrom = (!rawEnteredFrom.isEmpty && resolved.inputValue.isFinite)
-            ? rawEnteredFrom
+        let normalizedEnteredFrom: String
+        if resolved.category == .length && resolved.fromUnit.symbol == "ft",
+           rawEnteredFrom.contains(where: \.isLetter),
+           let canonicalQuote = UnitExpressionParser.canonicalFeetAndInchesQuoteString(rawEnteredFrom) {
+            normalizedEnteredFrom = canonicalQuote
+        } else {
+            normalizedEnteredFrom = rawEnteredFrom
+        }
+        let formattedFrom = (!normalizedEnteredFrom.isEmpty && resolved.inputValue.isFinite)
+            ? normalizedEnteredFrom
             : formatNumericValue(resolved.inputValue)
         let formattedTo = formatNumericValue(resolved.convertedValue)
         let newRecord = ConversionRecord(

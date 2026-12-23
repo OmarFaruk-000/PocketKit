@@ -1067,7 +1067,9 @@ struct UnitQueryParser: Sendable {
         private static func extraCaseSensitiveAliases(for unitId: String) -> [String] {
             switch unitId {
             case "rate.Bps":
-                return ["Bps"]
+                return ["Bps", "B/sec"]
+            case "rate.bps":
+                return ["b/sec"]
             case "rate.KBps":
                 return ["KBps", "KB/sec"]
             case "rate.MBps":
