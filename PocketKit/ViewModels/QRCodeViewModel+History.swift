@@ -180,9 +180,13 @@ extension QRCodeViewModel {
         isHistoryPopoverPresented = false
         switch entry.payload {
         case .wifi(_, let encryption, _, _, _):
-            if QRWiFiSecurityType.from(rawOrWireValue: encryption) == .wpa2EAP {
+            let security = QRWiFiSecurityType.from(rawOrWireValue: encryption, hasPassword: false)
+            switch security {
+            case .none:
+                postFeedback("Restored Wi-Fi QR from History")
+            case .wpa2EAP:
                 postFeedback("Restored Wi-Fi QR — re-enter credentials for privacy")
-            } else {
+            default:
                 postFeedback("Restored Wi-Fi QR — re-enter password for privacy")
             }
         case .urlOrText, .contact, .email, .phoneSMS, .event, .location, .whatsapp, .social:
@@ -218,7 +222,9 @@ extension QRCodeViewModel {
         do {
             try historyStore.saveEntries([])
             historyEntries = []
-            if folders.isEmpty {
+            if folders.isEmpty,
+               !historyStore.hasQuarantinedCorruptBackups(),
+               !folderStore.hasQuarantinedCorruptBackups() {
                 historyStore.deleteAllLogoImages()
             } else {
                 pruneUnusedHistoryLogos(for: [], folders: folders)
@@ -564,9 +570,13 @@ extension QRCodeViewModel {
 
         switch item.entry.payload {
         case .wifi(_, let encryption, _, _, _):
-            if QRWiFiSecurityType.from(rawOrWireValue: encryption) == .wpa2EAP {
+            let security = QRWiFiSecurityType.from(rawOrWireValue: encryption, hasPassword: false)
+            switch security {
+            case .none:
+                postFeedback("Opened \"\(item.title)\"")
+            case .wpa2EAP:
                 postFeedback("Opened Wi-Fi QR — re-enter credentials for privacy")
-            } else {
+            default:
                 postFeedback("Opened Wi-Fi QR — re-enter password for privacy")
             }
         case .urlOrText, .contact, .email, .phoneSMS, .event, .location, .whatsapp, .social:
@@ -685,15 +695,104 @@ extension QRCodeViewModel {
         return Self.renderFallbackPreviewImage(for: entry, dimension: dimension)
     }
 
-    /// Renders a saved QR item's PNG image in memory and copies it directly to the system clipboard.
+    /// Renders a saved QR item's PNG image in memory (skipping unused SVG serialization)
+    /// and copies it directly to the system clipboard.
+    /// Returns `false` for password-redacted Wi-Fi items so credential-stripped QR codes
+    /// are never silently copied to the clipboard.
     @MainActor
     @discardableResult
     func copySavedQRPNG(_ item: QRSavedQRItem) -> Bool {
-        let targetDimension = max(512, min(item.entry.designSnapshot.outputDimension, 2048))
-        let rendered = renderLiveSavedQR(for: item.entry, dimension: targetDimension)
-        let pngBytes = rendered.pngData ?? rendered.image.flatMap { QRHistoryStore.encodePNGData(from: $0) }
+        guard !item.entry.isWiFiPasswordRedacted else {
+            return false
+        }
 
-        guard let pngBytes, let image = NSImage(data: pngBytes) else {
+        let targetDimension = CGFloat(max(512.0, min(item.entry.designSnapshot.outputDimension, 2048.0)))
+        let entry = item.entry
+        let snapshot = entry.designSnapshot
+        let payloadString = Self.encodedRedactedPayload(for: entry)
+
+        let resolvedLogo: NSImage?
+        let centerSymbolName: String?
+        switch snapshot.centerMark.type {
+        case .none:
+            resolvedLogo = nil
+            centerSymbolName = nil
+        case .image:
+            if let assetID = snapshot.centerMark.logoAssetID {
+                resolvedLogo = historyStore.loadLogoImage(assetID: assetID)
+            } else {
+                resolvedLogo = nil
+            }
+            centerSymbolName = nil
+        case .symbol:
+            resolvedLogo = nil
+            let trimmedSymbol = snapshot.centerMark.symbolName.trimmingCharacters(in: .whitespacesAndNewlines)
+            centerSymbolName = trimmedSymbol.isEmpty ? nil : trimmedSymbol
+        }
+
+        let style = QRStyleOptions(
+            moduleStyle: snapshot.moduleStyle,
+            finderEyeStyle: snapshot.finderEyeStyle,
+            isTransparentBackground: snapshot.isTransparentBackground,
+            useGradient: snapshot.useGradient,
+            gradientEndColor: snapshot.gradientEndColor.color,
+            gradientDirection: snapshot.gradientDirection,
+            centerBackingShape: snapshot.centerMark.backingShape,
+            centerScale: snapshot.centerMark.scale,
+            centerSymbolName: centerSymbolName,
+            centerImageFitMode: snapshot.centerMark.centerImageFitMode,
+            captionText: entry.captionText,
+            captionPosition: snapshot.captionStyle.position,
+            captionFontStyle: snapshot.captionStyle.fontStyle,
+            captionWeight: snapshot.captionStyle.weight,
+            captionSize: snapshot.captionStyle.size,
+            useCustomCaptionColor: snapshot.captionStyle.useCustomColor,
+            captionColor: snapshot.captionStyle.customColor.color
+        )
+
+        var renderedImage: NSImage?
+        if let job = QRCodeService.shared.prepareRenderJob(
+            payload: payloadString,
+            correctionLevel: snapshot.correctionLevel,
+            foregroundColor: snapshot.foregroundColor.color,
+            backgroundColor: snapshot.backgroundColor.color,
+            dimension: targetDimension,
+            margin: CGFloat(snapshot.margin),
+            logo: resolvedLogo,
+            style: style,
+            autoBoostErrorCorrection: snapshot.centerMark.autoBoostErrorCorrection
+        ) {
+            let matrix = QRCodeService.extractPDFQRMatrix(
+                payload: job.payload,
+                correctionLevel: job.correctionLevel,
+                hasCenterMark: job.centerMark != nil,
+                autoBoostErrorCorrection: job.autoBoostErrorCorrection
+            )
+            if !matrix.isEmpty,
+               let cgImage = QRCodeService.renderCGImageCore(
+                   matrix: matrix,
+                   foregroundRGBA: job.foregroundRGBA,
+                   backgroundRGBA: job.backgroundRGBA,
+                   gradientEndRGBA: job.gradientEndRGBA,
+                   captionRGBA: job.captionRGBA,
+                   pixelDimension: job.pixelDimension,
+                   margin: job.margin,
+                   centerMark: job.centerMark,
+                   caption: job.caption,
+                   style: job.style,
+                   geometry: job.geometry
+               ) {
+                renderedImage = NSImage(
+                    cgImage: cgImage,
+                    size: NSSize(width: cgImage.width, height: cgImage.height)
+                )
+            }
+        }
+
+        let imageToCopy = renderedImage ?? Self.renderFallbackPreviewImage(for: entry, dimension: targetDimension)
+        guard let imageToCopy,
+              let pngBytes = QRHistoryStore.encodePNGData(from: imageToCopy),
+              let image = NSImage(data: pngBytes) else {
             return false
         }
 
@@ -764,6 +863,7 @@ extension QRCodeViewModel {
         case .location(let location):
             selectedType = .location
             applyLocationPayload(location)
+            locationMapFocusNonce &+= 1
 
         case .whatsapp(let whatsapp):
             selectedType = .whatsapp
@@ -774,9 +874,8 @@ extension QRCodeViewModel {
             applySocialPayload(social)
         }
 
-        captionText = entry.captionText
-
-        performUndoableStyleMutation(actionName: actionName) {
+        performUndoableStyleMutation(actionName: actionName, trackCaptionText: true) {
+            captionText = entry.captionText
             applyDesignSnapshot(
                 entry.designSnapshot,
                 includeCenterMark: true,
@@ -813,6 +912,11 @@ extension QRCodeViewModel {
         for entries: [QRHistoryEntry],
         folders: [QRFolder]
     ) {
+        guard !historyStore.hasQuarantinedCorruptBackups(),
+              !folderStore.hasQuarantinedCorruptBackups() else {
+            return
+        }
+
         var activeAssetIDs = Set(
             entries.compactMap { $0.designSnapshot.centerMark.logoAssetID }
         )

@@ -326,13 +326,13 @@ enum QRCaptionFontStyle: String, CaseIterable, Identifiable, Hashable, Sendable 
     nonisolated var svgFontFamily: String {
         switch self {
         case .sfPro:
-            return "-apple-system, BlinkMacSystemFont, \"SF Pro Display\", sans-serif"
+            return "-apple-system, BlinkMacSystemFont, \"SF Pro Display\", \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif"
         case .sfRounded:
-            return "\"SF Pro Rounded\", ui-rounded, -apple-system, sans-serif"
+            return "\"SF Pro Rounded\", ui-rounded, -apple-system, \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif"
         case .sfMono:
-            return "\"SF Mono\", ui-monospace, Menlo, monospace"
+            return "\"SF Mono\", ui-monospace, Menlo, Consolas, \"Liberation Mono\", monospace"
         case .newYork:
-            return "\"New York\", ui-serif, Georgia, serif"
+            return "\"New York\", ui-serif, Georgia, \"Times New Roman\", serif"
         }
     }
 }

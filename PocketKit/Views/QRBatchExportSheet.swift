@@ -120,6 +120,10 @@ struct QRBatchExportSheet: View {
 
                 parsePreviewStrip
 
+                if let warning = viewModel.batchStyleScanabilityWarning {
+                    scanabilityWarningStrip(message: warning)
+                }
+
                 formatOptionsRow
 
                 if viewModel.isBatchExporting {
@@ -206,6 +210,19 @@ struct QRBatchExportSheet: View {
 
             Spacer(minLength: 8)
 
+            Picker("Input Mode", selection: $viewModel.batchInputMode) {
+                ForEach(QRBatchInputMode.allCases) { mode in
+                    Text(mode.label).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .controlSize(.small)
+            .fixedSize(horizontal: true, vertical: false)
+            .disabled(viewModel.isBatchExporting)
+            .help("Choose Auto, CSV, or Line-by-Line input parsing")
+            .accessibilityLabel("Batch input mode")
+
             Button("Clear") {
                 viewModel.clearBatchInput()
             }
@@ -227,6 +244,31 @@ struct QRBatchExportSheet: View {
                 .font(PocketTypography.helper)
                 .foregroundStyle(.primary)
                 .lineLimit(1)
+
+            Spacer(minLength: 4)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(Color.orange.opacity(colorScheme == .light ? 0.12 : 0.18))
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(Color.orange.opacity(0.35), lineWidth: 1)
+        )
+    }
+
+    private func scanabilityWarningStrip(message: String) -> some View {
+        HStack(alignment: .top, spacing: 7) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(PocketTypography.meta)
+                .foregroundStyle(.orange)
+                .padding(.top, 1)
+
+            Text(message)
+                .font(PocketTypography.helper)
+                .foregroundStyle(.primary)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
 
             Spacer(minLength: 4)
         }

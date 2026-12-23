@@ -19,12 +19,32 @@ extension QRCodeViewModel {
     https://example.com/promo-vip,Promo,VIP Offer
     """
 
-    /// Re-parses `batchRawInput` against the active Studio error-correction byte capacity.
+    /// Re-parses `batchRawInput` against the active Studio error-correction byte capacity
+    /// and selected batch input mode.
     func refreshBatchParseResult() {
         batchParseResult = QRBatchParser.parse(
             batchRawInput,
-            maxPayloadUTF8Bytes: activeBatchByteCapacity
+            maxPayloadUTF8Bytes: activeBatchByteCapacity,
+            mode: batchInputMode
         )
+    }
+
+    /// Non-blocking scanability warning derived from the active Studio design before batch export.
+    var batchStyleScanabilityWarning: String? {
+        if scanVerificationState == .failed {
+            return "Active Studio style failed scan verification — batch QR codes may be hard to scan."
+        }
+        if !isTransparentBackground && contrastRatio < 4.5 {
+            let formatted = String(format: "%.1f", locale: Locale(identifier: "en_US_POSIX"), contrastRatio)
+            return "Low foreground/background contrast (\(formatted):1) — batch QR codes may be hard to scan."
+        }
+        if !isTransparentBackground && !isForegroundDarkerThanBackground {
+            return "Light-on-dark colors detected — some camera scanners struggle with inverted QR codes."
+        }
+        if margin < 2 {
+            return "Quiet zone is below 2 modules — increase margin for reliable scanning on dark or printed surfaces."
+        }
+        return nil
     }
 
     /// Presents the Batch QR Export sheet cleanly (triggered from `Export ▾` or `File → Batch Export QR Codes...` `⇧⌘B`).

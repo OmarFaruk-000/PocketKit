@@ -502,8 +502,10 @@ private struct DynamicInputCard: View {
             TextField("Network Name (SSID)", text: $viewModel.wifiSSID)
                 .accessibilityLabel("WiFi network name")
 
-            SecureField("Password", text: $viewModel.wifiPassword)
-                .accessibilityLabel("WiFi password")
+            if viewModel.wifiSecurityType.requiresPassword {
+                SecureField("Password", text: $viewModel.wifiPassword)
+                    .accessibilityLabel("WiFi password")
+            }
 
             Picker("Security", selection: $viewModel.wifiEncryption) {
                 ForEach(QRType.wifi.encryptionOptions, id: \.self) { option in

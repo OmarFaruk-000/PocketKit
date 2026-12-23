@@ -5,6 +5,18 @@
 
 import Foundation
 
+// MARK: - Batch Input Mode
+
+/// Explicit or automatic parsing mode for batch QR input text and files.
+enum QRBatchInputMode: String, CaseIterable, Identifiable, Sendable {
+    case auto = "Auto"
+    case csv = "CSV"
+    case lineByLine = "Line-by-Line"
+
+    nonisolated var id: String { rawValue }
+    nonisolated var label: String { rawValue }
+}
+
 // MARK: - Batch Export Output Format
 
 /// Supported output formats for sequential batch QR code export, reusing the exact

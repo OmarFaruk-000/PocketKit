@@ -325,7 +325,7 @@ final class QRStylePresetTests: XCTestCase {
         XCTAssertEqual(vm.moduleStyle, .sharp)
         XCTAssertEqual(vm.finderEyeStyle, .square)
         XCTAssertFalse(vm.useGradient)
-        XCTAssertEqual(vm.margin, 0.0)
+        XCTAssertEqual(vm.margin, 2.0)
         XCTAssertFalse(vm.canUndoStyle)
 
         vm.applyCustomPreset(customPreset)
@@ -345,7 +345,7 @@ final class QRStylePresetTests: XCTestCase {
         XCTAssertEqual(vm.moduleStyle, .sharp)
         XCTAssertEqual(vm.finderEyeStyle, .square)
         XCTAssertFalse(vm.useGradient)
-        XCTAssertEqual(vm.margin, 0.0)
+        XCTAssertEqual(vm.margin, 2.0)
         assertColorEqual(QRColorRGBA(color: vm.foregroundColor), originalForeground)
         XCTAssertFalse(vm.canUndoStyle)
         XCTAssertTrue(vm.canRedoStyle)

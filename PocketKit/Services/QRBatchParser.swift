@@ -15,7 +15,8 @@ struct QRBatchParser: Sendable {
     nonisolated static let maxFilenameCharacters: Int = 60
 
     private nonisolated static let payloadHeaderNames: Set<String> = [
-        "payload", "url", "text", "content", "data", "link", "qr"
+        "payload", "url", "text", "content", "data", "link", "qr",
+        "website", "site", "uri", "value"
     ]
 
     private nonisolated static let filenameHeaderNames: Set<String> = [
@@ -43,12 +44,20 @@ struct QRBatchParser: Sendable {
     /// case-insensitively deduplicated macOS base filenames.
     nonisolated static func parse(
         _ rawInput: String,
-        maxPayloadUTF8Bytes: Int = QRBatchParser.maxQRPayloadUTF8Bytes
+        maxPayloadUTF8Bytes: Int = QRBatchParser.maxQRPayloadUTF8Bytes,
+        mode: QRBatchInputMode = .auto
     ) -> QRBatchParseResult {
         let effectiveMaxBytes = max(1, maxPayloadUTF8Bytes)
         let normalized = normalizeInput(rawInput)
         guard !normalized.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return .empty
+        }
+
+        if mode == .lineByLine {
+            return buildLineByLineResult(
+                normalizedInput: normalized,
+                maxPayloadUTF8Bytes: effectiveMaxBytes
+            )
         }
 
         var csvRecords = tokenizeCSVRecords(normalized)
@@ -61,7 +70,15 @@ struct QRBatchParser: Sendable {
         }
 
         let headerMapping = detectHeaderMapping(in: csvRecords)
-        let isCSVMode = shouldUseCSVMode(records: csvRecords, headerMapping: headerMapping)
+        let isCSVMode: Bool
+        switch mode {
+        case .csv:
+            isCSVMode = true
+        case .auto:
+            isCSVMode = shouldUseCSVMode(records: csvRecords, headerMapping: headerMapping)
+        case .lineByLine:
+            isCSVMode = false
+        }
 
         if isCSVMode {
             return buildCSVResult(
@@ -195,6 +212,7 @@ struct QRBatchParser: Sendable {
     private struct CSVField: Sendable {
         let value: String
         let wasQuoted: Bool
+        let hadLeadingWhitespace: Bool
     }
 
     private struct CSVRecord: Sendable {
@@ -268,7 +286,13 @@ struct QRBatchParser: Sendable {
                         index += 1
                     }
 
-                    fields.append(CSVField(value: fieldText, wasQuoted: true))
+                    fields.append(
+                        CSVField(
+                            value: fieldText,
+                            wasQuoted: true,
+                            hadLeadingWhitespace: false
+                        )
+                    )
 
                     if index < count && chars[index] == "," {
                         index += 1
@@ -304,7 +328,13 @@ struct QRBatchParser: Sendable {
                     }
 
                     let trimmedUnquoted = trimHorizontalSpaces(fieldText)
-                    fields.append(CSVField(value: trimmedUnquoted, wasQuoted: false))
+                    fields.append(
+                        CSVField(
+                            value: trimmedUnquoted,
+                            wasQuoted: false,
+                            hadLeadingWhitespace: !leadingHorizontalSpaces.isEmpty
+                        )
+                    )
 
                     if index < count && chars[index] == "," {
                         index += 1
@@ -416,8 +446,101 @@ struct QRBatchParser: Sendable {
             return true
         }
 
-        // Headerless unquoted CSV: every non-blank row consistently has 2 or more comma-separated columns
-        return nonBlank.allSatisfy { $0.fields.count >= 2 }
+        // Headerless unquoted CSV: every non-blank row must have 2+ comma-separated columns
+        guard nonBlank.allSatisfy({ $0.fields.count >= 2 }) else {
+            return false
+        }
+
+        // Column-count consistency: single-row unquoted CSV is restricted to 2...3 columns
+        // (payload, filename[, caption]); multi-row input already guarantees >= 2 columns per row
+        if nonBlank.count == 1, !(2...3).contains(nonBlank[0].fields.count) {
+            return false
+        }
+
+        for record in nonBlank {
+            let trimmedRaw = record.rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+            let firstField = record.fields[0].value
+            let secondField = record.fields[1]
+
+            // Guard against trailing-comma plain text (`Hello,`) in 2-column unquoted input
+            if record.fields.count == 2 && secondField.value.isEmpty {
+                return false
+            }
+
+            // Guard against query-string commas split across unquoted headerless columns
+            if (record.fields.count == 2 || nonBlank.count == 1) && firstField.contains("?") {
+                return false
+            }
+
+            // Guard against comma-bearing URI/payload schemes (`geo:`, `WIFI:`, `MECARD:`)
+            if trimmedRaw.count >= 4,
+               trimmedRaw.prefix(4).caseInsensitiveCompare("geo:") == .orderedSame {
+                return false
+            }
+            if trimmedRaw.count >= 5,
+               trimmedRaw.prefix(5).caseInsensitiveCompare("WIFI:") == .orderedSame {
+                let firstEndsWithSemicolon = firstField.hasSuffix(";")
+                let secondHasWiFiDelimiters = secondField.value.contains(";") || secondField.value.contains(":")
+                guard firstEndsWithSemicolon && !secondHasWiFiDelimiters else {
+                    return false
+                }
+            }
+            if trimmedRaw.count >= 7,
+               trimmedRaw.prefix(7).caseInsensitiveCompare("MECARD:") == .orderedSame {
+                let firstEndsWithSemicolon = firstField.hasSuffix(";")
+                let secondHasCardDelimiters = secondField.value.contains(";") || secondField.value.contains(":")
+                guard firstEndsWithSemicolon && !secondHasCardDelimiters else {
+                    return false
+                }
+            }
+
+            // Require the 2nd column to look like a plausible filename/slug rather than prose or coordinates
+            guard isPlausibleUnquotedFilenameColumn(secondField) else {
+                return false
+            }
+        }
+
+        return true
+    }
+
+    private nonisolated static func isPlausibleUnquotedFilenameColumn(_ field: CSVField) -> Bool {
+        guard !field.hadLeadingWhitespace else { return false }
+        if let first = field.value.first, first.isWhitespace {
+            return false
+        }
+        guard field.value.count <= 64 else { return false }
+        guard !isPurelyNumericOrCoordinate(field.value) else { return false }
+        return true
+    }
+
+    private nonisolated static func isPurelyNumericOrCoordinate(_ value: String) -> Bool {
+        guard !value.isEmpty else { return false }
+        var index = value.startIndex
+        if value[index] == "-" {
+            index = value.index(after: index)
+            guard index < value.endIndex else { return false }
+        }
+
+        var integerDigits = 0
+        while index < value.endIndex, value[index].isASCII, value[index].isNumber {
+            integerDigits += 1
+            index = value.index(after: index)
+        }
+        guard integerDigits > 0 else { return false }
+
+        if index == value.endIndex {
+            return true
+        }
+
+        guard value[index] == "." else { return false }
+        index = value.index(after: index)
+
+        var fractionalDigits = 0
+        while index < value.endIndex, value[index].isASCII, value[index].isNumber {
+            fractionalDigits += 1
+            index = value.index(after: index)
+        }
+        return fractionalDigits > 0 && index == value.endIndex
     }
 
     // MARK: - Internal CSV & Line-by-Line Result Builders

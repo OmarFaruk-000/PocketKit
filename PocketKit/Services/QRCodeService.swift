@@ -22,6 +22,16 @@ struct QRScanVerificationResult: Equatable, Sendable {
     }
 }
 
+struct QRDecodeImageResult: Equatable, Sendable {
+    let payload: String
+    let totalDetectedCount: Int
+
+    nonisolated init(payload: String, totalDetectedCount: Int) {
+        self.payload = payload
+        self.totalDetectedCount = totalDetectedCount
+    }
+}
+
 final class QRCodeService {
     static let shared = QRCodeService()
     private let context = CIContext()
@@ -411,25 +421,42 @@ extension QRCodeService {
 
     /// Decodes the first valid QR string payload from an `NSImage` using Apple Vision.
     static func decodeQRPayload(from image: NSImage) -> String? {
+        decodeQRResult(from: image)?.payload
+    }
+
+    /// Decodes the first valid QR payload and total detected QR count from an `NSImage`.
+    static func decodeQRResult(from image: NSImage) -> QRDecodeImageResult? {
         guard let cgImage = extractCGImageForDecoding(from: image) else { return nil }
-        return decodeQRPayload(from: cgImage)
+        return decodeQRResult(from: cgImage)
     }
 
     /// Thread-safe, `Sendable`-compliant Vision QR decoder reading directly from an image file URL
     /// while respecting EXIF orientation metadata.
     nonisolated static func decodeQRPayload(from url: URL) -> String? {
+        decodeQRResult(from: url)?.payload
+    }
+
+    /// Thread-safe, `Sendable`-compliant Vision QR decoder reading directly from an image file URL
+    /// while respecting EXIF orientation metadata, returning the first payload and total count.
+    nonisolated static func decodeQRResult(from url: URL) -> QRDecodeImageResult? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else {
             return nil
         }
-        return decodeQRPayload(fromImageSource: source)
+        return decodeQRResult(fromImageSource: source)
     }
 
     /// Thread-safe, `Sendable`-compliant Vision QR decoder reading directly from raw image data.
     nonisolated static func decodeQRPayload(from data: Data) -> String? {
+        decodeQRResult(from: data)?.payload
+    }
+
+    /// Thread-safe, `Sendable`-compliant Vision QR decoder reading directly from raw image data,
+    /// returning the first valid payload and total detected QR count.
+    nonisolated static func decodeQRResult(from data: Data) -> QRDecodeImageResult? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else {
             return nil
         }
-        return decodeQRPayload(fromImageSource: source)
+        return decodeQRResult(fromImageSource: source)
     }
 
     /// Thread-safe, `Sendable`-compliant Vision QR decoder extracting the first valid QR payload
@@ -438,8 +465,17 @@ extension QRCodeService {
         from cgImage: CGImage,
         orientation: CGImagePropertyOrientation = .up
     ) -> String? {
-        if let payload = detectQRPayload(in: cgImage, orientation: orientation) {
-            return payload
+        decodeQRResult(from: cgImage, orientation: orientation)?.payload
+    }
+
+    /// Thread-safe, `Sendable`-compliant Vision QR decoder extracting the first valid QR payload
+    /// and total detected QR count from a `CGImage` (with automatic backdrop fallback for transparent QR PNGs).
+    nonisolated static func decodeQRResult(
+        from cgImage: CGImage,
+        orientation: CGImagePropertyOrientation = .up
+    ) -> QRDecodeImageResult? {
+        if let result = detectQRResult(in: cgImage, orientation: orientation) {
+            return result
         }
 
         // Transparent QR PNGs (e.g. exported with transparent background) may need
@@ -454,17 +490,17 @@ extension QRCodeService {
         guard hasAlpha else { return nil }
 
         if let onWhite = compositeForDecoding(cgImage, whiteBackdrop: true),
-           let payload = detectQRPayload(in: onWhite, orientation: orientation) {
-            return payload
+           let result = detectQRResult(in: onWhite, orientation: orientation) {
+            return result
         }
         if let onBlack = compositeForDecoding(cgImage, whiteBackdrop: false),
-           let payload = detectQRPayload(in: onBlack, orientation: orientation) {
-            return payload
+           let result = detectQRResult(in: onBlack, orientation: orientation) {
+            return result
         }
         return nil
     }
 
-    private nonisolated static func decodeQRPayload(fromImageSource source: CGImageSource) -> String? {
+    private nonisolated static func decodeQRResult(fromImageSource source: CGImageSource) -> QRDecodeImageResult? {
         let options: [CFString: Any] = [
             kCGImageSourceShouldCache: false
         ]
@@ -479,13 +515,13 @@ extension QRCodeService {
             orientation = parsedOrientation
         }
 
-        return decodeQRPayload(from: cgImage, orientation: orientation)
+        return decodeQRResult(from: cgImage, orientation: orientation)
     }
 
-    private nonisolated static func detectQRPayload(
+    private nonisolated static func detectQRResult(
         in cgImage: CGImage,
         orientation: CGImagePropertyOrientation
-    ) -> String? {
+    ) -> QRDecodeImageResult? {
         let request = VNDetectBarcodesRequest()
         request.symbologies = [.qr]
 
@@ -500,15 +536,23 @@ extension QRCodeService {
             return nil
         }
 
+        var validPayloads: [String] = []
         for observation in observations {
             guard observation.symbology == .qr,
                   let payload = observation.payloadStringValue,
                   !payload.isEmpty else {
                 continue
             }
-            return payload
+            validPayloads.append(payload)
         }
-        return nil
+
+        guard let firstPayload = validPayloads.first else {
+            return nil
+        }
+        return QRDecodeImageResult(
+            payload: firstPayload,
+            totalDetectedCount: validPayloads.count
+        )
     }
 
     private nonisolated static func compositeForDecoding(

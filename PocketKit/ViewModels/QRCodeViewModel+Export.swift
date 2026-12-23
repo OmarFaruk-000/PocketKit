@@ -143,18 +143,18 @@ extension QRCodeViewModel {
         importTask?.cancel()
         let targetURL = url
         importTask = Task { @MainActor [weak self] in
-            let decodedPayload = await Task.detached(priority: .userInitiated) {
+            let decodedResult = await Task.detached(priority: .userInitiated) {
                 let didAccess = targetURL.startAccessingSecurityScopedResource()
                 defer {
                     if didAccess {
                         targetURL.stopAccessingSecurityScopedResource()
                     }
                 }
-                return QRCodeService.decodeQRPayload(from: targetURL)
+                return QRCodeService.decodeQRResult(from: targetURL)
             }.value
 
             guard !Task.isCancelled, let self else { return }
-            self.handleDecodedImportResult(decodedPayload)
+            self.handleDecodedImportResult(decodedResult)
             self.importTask = nil
         }
     }
@@ -169,12 +169,12 @@ extension QRCodeViewModel {
             return
         }
         importTask = Task { @MainActor [weak self] in
-            let decodedPayload = await Task.detached(priority: .userInitiated) {
-                QRCodeService.decodeQRPayload(from: cgImage)
+            let decodedResult = await Task.detached(priority: .userInitiated) {
+                QRCodeService.decodeQRResult(from: cgImage)
             }.value
 
             guard !Task.isCancelled, let self else { return }
-            self.handleDecodedImportResult(decodedPayload)
+            self.handleDecodedImportResult(decodedResult)
             self.importTask = nil
         }
     }
@@ -185,32 +185,39 @@ extension QRCodeViewModel {
         importTask?.cancel()
         let imageData = data
         importTask = Task { @MainActor [weak self] in
-            let decodedPayload = await Task.detached(priority: .userInitiated) {
-                QRCodeService.decodeQRPayload(from: imageData)
+            let decodedResult = await Task.detached(priority: .userInitiated) {
+                QRCodeService.decodeQRResult(from: imageData)
             }.value
 
             guard !Task.isCancelled, let self else { return }
-            self.handleDecodedImportResult(decodedPayload)
+            self.handleDecodedImportResult(decodedResult)
             self.importTask = nil
         }
     }
 
     @MainActor
-    private func handleDecodedImportResult(_ decodedPayload: String?) {
-        guard let raw = decodedPayload,
-              !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+    private func handleDecodedImportResult(_ decodedResult: QRDecodeImageResult?) {
+        guard let decodedResult,
+              !decodedResult.payload.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             postFeedback("No QR code found in image", isError: true)
             return
         }
 
-        let parsed = QRCodeService.parseRawPayload(raw)
+        let parsed = QRCodeService.parseRawPayload(decodedResult.payload)
         applyDecodedPayload(parsed)
         recordCurrentQRInHistory()
-        postFeedback(parsed.importConfirmationMessage, isError: false)
+        let bannerMessage: String
+        if decodedResult.totalDetectedCount > 1 {
+            bannerMessage = "\(parsed.importConfirmationMessage) (1 of \(decodedResult.totalDetectedCount) QR codes found)"
+        } else {
+            bannerMessage = parsed.importConfirmationMessage
+        }
+        postFeedback(bannerMessage, isError: false)
     }
 
     @MainActor
     private func applyDecodedPayload(_ parsed: QRDecodedImportPayload) {
+        let wasSuppressing = isSuppressingGeneration
         isSuppressingGeneration = true
         switch parsed {
         case .urlOrText(let text):
@@ -250,6 +257,7 @@ extension QRCodeViewModel {
         case .location(let location):
             selectedType = .location
             applyLocationPayload(location)
+            locationMapFocusNonce &+= 1
         case .whatsapp(let whatsapp):
             selectedType = .whatsapp
             applyWhatsAppPayload(whatsapp)
@@ -257,8 +265,10 @@ extension QRCodeViewModel {
             selectedType = .social
             applySocialPayload(social)
         }
-        isSuppressingGeneration = false
-        generateQRCode()
+        isSuppressingGeneration = wasSuppressing
+        if !wasSuppressing {
+            generateQRCode()
+        }
     }
 
     @MainActor

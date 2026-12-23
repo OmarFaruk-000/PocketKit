@@ -544,11 +544,19 @@ struct QRFolderGalleryView: View {
                                             onOpenInStudio(item)
                                         },
                                         onCopyPNG: {
+                                            if item.entry.isWiFiPasswordRedacted {
+                                                presentToast(
+                                                    "Open in Studio and re-enter Wi-Fi password before copying",
+                                                    isError: true
+                                                )
+                                                return false
+                                            }
                                             let copied = viewModel.copySavedQRPNG(item)
                                             presentToast(
                                                 copied ? "Copied \"\(item.title)\" PNG" : "Failed to copy PNG",
                                                 isError: !copied
                                             )
+                                            return copied
                                         },
                                         onRename: {
                                             itemPendingRename = item
@@ -1116,7 +1124,7 @@ private struct QRFolderItemCard: View {
     let selectedCount: Int
     let onSelect: (Bool) -> Void
     let onOpen: () -> Void
-    let onCopyPNG: () -> Void
+    let onCopyPNG: () -> Bool
     let onRename: () -> Void
     let onMove: (UUID) -> Void
     let onDeleteSingle: () -> Void
@@ -1285,8 +1293,9 @@ private struct QRFolderItemCard: View {
                 .accessibilityLabel("Open \(item.title) in QR Code Studio")
 
                 Button {
-                    onCopyPNG()
-                    triggerCopyIndicator()
+                    if onCopyPNG() {
+                        triggerCopyIndicator()
+                    }
                 } label: {
                     Label(
                         didCopyRecently ? "Copied" : "Copy PNG",
@@ -1301,7 +1310,11 @@ private struct QRFolderItemCard: View {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .fixedSize(horizontal: true, vertical: false)
-                .help("Copy PNG to Clipboard")
+                .help(
+                    item.entry.isWiFiPasswordRedacted
+                        ? "Open in Studio to re-enter Wi-Fi password before copying"
+                        : "Copy PNG to Clipboard"
+                )
                 .accessibilityLabel("Copy \(item.title) PNG to clipboard")
             }
         }
@@ -1343,8 +1356,9 @@ private struct QRFolderItemCard: View {
             }
 
             Button {
-                onCopyPNG()
-                triggerCopyIndicator()
+                if onCopyPNG() {
+                    triggerCopyIndicator()
+                }
             } label: {
                 Label("Copy PNG", systemImage: "doc.on.doc")
             }
