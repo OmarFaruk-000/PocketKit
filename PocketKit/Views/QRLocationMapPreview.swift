@@ -194,12 +194,22 @@ struct QRLocationMapPreview: View {
 
         let latitudeText = Self.formatCoordinate(latitude)
         let longitudeText = Self.formatCoordinate(longitude)
+        let didChangeCoordinate: Bool
+        if let existing = coordinate {
+            didChangeCoordinate = abs(existing.latitude - latitude) > 1e-6
+                || abs(existing.longitude - longitude) > 1e-6
+        } else {
+            didChangeCoordinate = true
+        }
 
         mapTapNonce &+= 1
         let wasSuppressing = viewModel.isSuppressingGeneration
         viewModel.isSuppressingGeneration = true
         viewModel.locationLatitude = latitudeText
         viewModel.locationLongitude = longitudeText
+        if didChangeCoordinate {
+            viewModel.locationLabel = ""
+        }
         viewModel.isSuppressingGeneration = wasSuppressing
         if !wasSuppressing {
             viewModel.generateQRCode()

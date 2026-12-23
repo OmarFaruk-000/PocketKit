@@ -178,8 +178,24 @@ final class UnitConverterViewModel {
             )
             recordUndoSnapshot(previousSnapshot)
 
+            let oldUnits = selectedCategory.crossStandardUnits(primaryMode: oldValue)
+            let previousFromID = oldUnits.indices.contains(fromUnitIndex) ? oldUnits[fromUnitIndex].id : nil
+            let previousToID = oldUnits.indices.contains(toUnitIndex) ? oldUnits[toUnitIndex].id : nil
+
             performBatchUpdate {
-                resetUnits()
+                if selectedCategory == .digitalStorage {
+                    let newUnits = currentUnits
+                    fromUnitIndex = previousFromID.flatMap { id in
+                        newUnits.firstIndex(where: { $0.id == id })
+                    } ?? 0
+                    toUnitIndex = previousToID.flatMap { id in
+                        newUnits.firstIndex(where: { $0.id == id })
+                    } ?? (newUnits.count > 1 ? 1 : 0)
+                }
+            }
+
+            if selectedCategory == .digitalStorage {
+                recomputeActiveConversion()
             }
 
             preferences.digitalStorageModeRawValue = digitalStorageMode.rawValue
@@ -495,11 +511,13 @@ final class UnitConverterViewModel {
         let nextBasePx = diskPreferences.typographyBasePx.isFinite
             ? max(1.0, diskPreferences.typographyBasePx)
             : 16.0
+        let nextStorageMode = DigitalStorageMode(rawValue: diskPreferences.digitalStorageModeRawValue) ?? digitalStorageMode
 
         let precisionChanged = decimalPrecision != nextPrecision
         let basePxChanged = typographyBasePx != nextBasePx
+        let storageModeChanged = digitalStorageMode != nextStorageMode
 
-        guard preferences != diskPreferences || precisionChanged || basePxChanged else {
+        guard preferences != diskPreferences || precisionChanged || basePxChanged || storageModeChanged else {
             return
         }
 
@@ -511,9 +529,26 @@ final class UnitConverterViewModel {
             if basePxChanged {
                 typographyBasePx = nextBasePx
             }
+            if storageModeChanged {
+                let oldUnits = selectedCategory == .digitalStorage ? currentUnits : []
+                let previousFromID = oldUnits.indices.contains(fromUnitIndex) ? oldUnits[fromUnitIndex].id : nil
+                let previousToID = oldUnits.indices.contains(toUnitIndex) ? oldUnits[toUnitIndex].id : nil
+
+                digitalStorageMode = nextStorageMode
+
+                if selectedCategory == .digitalStorage {
+                    let newUnits = currentUnits
+                    fromUnitIndex = previousFromID.flatMap { id in
+                        newUnits.firstIndex(where: { $0.id == id })
+                    } ?? 0
+                    toUnitIndex = previousToID.flatMap { id in
+                        newUnits.firstIndex(where: { $0.id == id })
+                    } ?? (newUnits.count > 1 ? 1 : 0)
+                }
+            }
         }
 
-        if precisionChanged || basePxChanged {
+        if precisionChanged || basePxChanged || (storageModeChanged && selectedCategory == .digitalStorage) {
             recomputeActiveConversion()
         }
     }
@@ -636,7 +671,6 @@ final class UnitConverterViewModel {
         let wasTargetSide = (activeInputSide == .target)
         let exactSrcForTargetSwap = exactSourceValue
         let wasLengthFeetSource = (selectedCategory == .length && fromUnit.symbol == "ft")
-        let feetInchesValue = (!wasTargetSide && wasLengthFeetSource) ? parsedFeetInchesValue(from: fromValueString) : nil
 
         performBatchUpdate {
             if wasTargetSide, let exactSrc = exactSrcForTargetSwap, exactSrc.isFinite {
@@ -647,8 +681,13 @@ final class UnitConverterViewModel {
             fromUnitIndex = toUnitIndex
             toUnitIndex = previousFromIndex
 
-            if let feetValue = feetInchesValue, fromUnit.symbol != "ft" {
-                fromValueString = formatEditableNumericValue(feetValue)
+            if !wasTargetSide, wasLengthFeetSource,
+               let normalized = normalizedValueIfLeavingFeetInches(
+                   fromValueString,
+                   newCategory: selectedCategory,
+                   newFromUnit: fromUnit
+               ) {
+                fromValueString = normalized
             }
         }
 
@@ -676,11 +715,26 @@ final class UnitConverterViewModel {
         newCategory: ConversionCategory,
         newFromUnit: NamedDimension
     ) -> String? {
-        guard newCategory != .length || newFromUnit.symbol != "ft",
-              let feetValue = parsedFeetInchesValue(from: text) else {
+        guard newCategory != .length || newFromUnit.symbol != "ft" else {
             return nil
         }
-        return formatEditableNumericValue(feetValue)
+        if let feetValue = parsedFeetInchesValue(from: text) {
+            return formatEditableNumericValue(feetValue)
+        }
+
+        let feetInchesQuotes: Set<Character> = [
+            "'", "\"", "\u{2018}", "\u{2019}", "\u{201C}", "\u{201D}", "\u{2032}", "\u{2033}"
+        ]
+        guard text.contains(where: { feetInchesQuotes.contains($0) }) else {
+            return nil
+        }
+
+        let stripped = String(text.filter { !feetInchesQuotes.contains($0) })
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if let value = UnitExpressionParser.parseValue(stripped), value.isFinite {
+            return formatEditableNumericValue(value)
+        }
+        return stripped
     }
 
     func setSourceFromCompare(unitIndex: Int) {

@@ -932,8 +932,7 @@ struct QRSocialTemplateFormView: View {
     private func copyGeneratedLink() {
         let payload = viewModel.encodedSocialPayload
         guard !payload.isEmpty else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(payload, forType: .string)
+        PasteboardHelper.copy(text: payload)
 
         copyFeedbackTask?.cancel()
         withAnimation(.easeInOut(duration: 0.15)) {

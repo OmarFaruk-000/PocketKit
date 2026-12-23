@@ -15,17 +15,20 @@ struct QRStyleUndoEntry: Equatable, Sendable {
     let actionName: String
     let logoToken: UUID?
     let captionTextOverride: String?
+    let targetMode: QRType?
 
     nonisolated init(
         snapshot: QRDesignSnapshot,
         actionName: String,
         logoToken: UUID? = nil,
-        captionTextOverride: String? = nil
+        captionTextOverride: String? = nil,
+        targetMode: QRType? = nil
     ) {
         self.snapshot = snapshot
         self.actionName = actionName
         self.logoToken = logoToken
         self.captionTextOverride = captionTextOverride
+        self.targetMode = targetMode
     }
 }
 
@@ -63,14 +66,16 @@ struct QRStyleUndoStack: Equatable, Sendable {
         before snapshot: QRDesignSnapshot,
         actionName: String,
         logoToken: UUID? = nil,
-        captionTextOverride: String? = nil
+        captionTextOverride: String? = nil,
+        targetMode: QRType? = nil
     ) {
         undoEntries.append(
             QRStyleUndoEntry(
                 snapshot: snapshot,
                 actionName: actionName,
                 logoToken: logoToken,
-                captionTextOverride: captionTextOverride
+                captionTextOverride: captionTextOverride,
+                targetMode: targetMode
             )
         )
         if undoEntries.count > maxDepth {
@@ -83,7 +88,8 @@ struct QRStyleUndoStack: Equatable, Sendable {
     nonisolated mutating func popUndo(
         currentSnapshot: QRDesignSnapshot,
         currentLogoToken: UUID? = nil,
-        currentCaptionText: String? = nil
+        currentCaptionText: String? = nil,
+        targetMode: QRType? = nil
     ) -> QRStyleUndoEntry? {
         guard let entry = undoEntries.popLast() else { return nil }
         let redoCaptionOverride: String? = entry.captionTextOverride != nil ? currentCaptionText : nil
@@ -92,7 +98,8 @@ struct QRStyleUndoStack: Equatable, Sendable {
                 snapshot: currentSnapshot,
                 actionName: entry.actionName,
                 logoToken: currentLogoToken,
-                captionTextOverride: redoCaptionOverride
+                captionTextOverride: redoCaptionOverride,
+                targetMode: targetMode ?? entry.targetMode
             )
         )
         if redoEntries.count > maxDepth {
@@ -105,7 +112,8 @@ struct QRStyleUndoStack: Equatable, Sendable {
     nonisolated mutating func popRedo(
         currentSnapshot: QRDesignSnapshot,
         currentLogoToken: UUID? = nil,
-        currentCaptionText: String? = nil
+        currentCaptionText: String? = nil,
+        targetMode: QRType? = nil
     ) -> QRStyleUndoEntry? {
         guard let entry = redoEntries.popLast() else { return nil }
         let undoCaptionOverride: String? = entry.captionTextOverride != nil ? currentCaptionText : nil
@@ -114,7 +122,8 @@ struct QRStyleUndoStack: Equatable, Sendable {
                 snapshot: currentSnapshot,
                 actionName: entry.actionName,
                 logoToken: currentLogoToken,
-                captionTextOverride: undoCaptionOverride
+                captionTextOverride: undoCaptionOverride,
+                targetMode: targetMode ?? entry.targetMode
             )
         )
         if undoEntries.count > maxDepth {
@@ -134,15 +143,18 @@ struct QRStyleTransaction: Equatable, Sendable {
     let startSnapshot: QRDesignSnapshot
     let actionName: String
     let startLogoToken: UUID?
+    let targetMode: QRType?
 
     nonisolated init(
         startSnapshot: QRDesignSnapshot,
         actionName: String,
-        startLogoToken: UUID? = nil
+        startLogoToken: UUID? = nil,
+        targetMode: QRType? = nil
     ) {
         self.startSnapshot = startSnapshot
         self.actionName = actionName
         self.startLogoToken = startLogoToken
+        self.targetMode = targetMode
     }
 }
 
@@ -278,18 +290,19 @@ extension QRCodeViewModel {
         activeCoalescingState = nil
         resignActiveTextFieldFocusIfNeeded()
 
-        let before = captureDesignSnapshot(includeCenterMark: true)
-        let beforeLogoToken = registerUndoLogoToken(for: activeCenterImage)
-        let beforeCaption = trackCaptionText ? captionText : nil
+        let mutationMode = selectedType
+        let before = captureDesignSnapshot(for: mutationMode, includeCenterMark: true)
+        let beforeLogoToken = registerUndoLogoToken(for: activeCenterImage(for: mutationMode))
+        let beforeCaption = trackCaptionText ? captionConfig(for: mutationMode).text : nil
 
         let wasSuppressing = isSuppressingGeneration
         isSuppressingGeneration = true
         mutation()
         isSuppressingGeneration = wasSuppressing
 
-        let after = captureDesignSnapshot(includeCenterMark: true)
-        let afterLogoToken = registerUndoLogoToken(for: activeCenterImage)
-        let afterCaption = trackCaptionText ? captionText : nil
+        let after = captureDesignSnapshot(for: mutationMode, includeCenterMark: true)
+        let afterLogoToken = registerUndoLogoToken(for: activeCenterImage(for: mutationMode))
+        let afterCaption = trackCaptionText ? captionConfig(for: mutationMode).text : nil
 
         let didChange = before != after
             || beforeLogoToken != afterLogoToken
@@ -301,7 +314,8 @@ extension QRCodeViewModel {
             before: before,
             actionName: actionName,
             logoToken: beforeLogoToken,
-            captionTextOverride: trackCaptionText ? beforeCaption : nil
+            captionTextOverride: trackCaptionText ? beforeCaption : nil,
+            targetMode: mutationMode
         )
 
         if !wasSuppressing {
@@ -328,12 +342,14 @@ extension QRCodeViewModel {
         activeCoalescingState = nil
         resignActiveTextFieldFocusIfNeeded()
 
-        let startSnapshot = captureDesignSnapshot(includeCenterMark: true)
-        let startLogoToken = registerUndoLogoToken(for: activeCenterImage)
+        let mutationMode = selectedType
+        let startSnapshot = captureDesignSnapshot(for: mutationMode, includeCenterMark: true)
+        let startLogoToken = registerUndoLogoToken(for: activeCenterImage(for: mutationMode))
         activeStyleTransaction = QRStyleTransaction(
             startSnapshot: startSnapshot,
             actionName: actionName,
-            startLogoToken: startLogoToken
+            startLogoToken: startLogoToken,
+            targetMode: mutationMode
         )
     }
 
@@ -345,8 +361,9 @@ extension QRCodeViewModel {
         activeStyleTransaction = nil
 
         guard !isApplyingUndoRedo else { return }
-        let finalSnapshot = captureDesignSnapshot(includeCenterMark: true)
-        let finalLogoToken = registerUndoLogoToken(for: activeCenterImage)
+        let mutationMode = transaction.targetMode ?? selectedType
+        let finalSnapshot = captureDesignSnapshot(for: mutationMode, includeCenterMark: true)
+        let finalLogoToken = registerUndoLogoToken(for: activeCenterImage(for: mutationMode))
         guard transaction.startSnapshot != finalSnapshot
                 || transaction.startLogoToken != finalLogoToken else {
             return
@@ -355,7 +372,8 @@ extension QRCodeViewModel {
         recordUndoStep(
             before: transaction.startSnapshot,
             actionName: transaction.actionName,
-            logoToken: transaction.startLogoToken
+            logoToken: transaction.startLogoToken,
+            targetMode: mutationMode
         )
     }
 
@@ -387,16 +405,17 @@ extension QRCodeViewModel {
         }
         resignActiveTextFieldFocusIfNeeded()
 
-        let before = captureDesignSnapshot(includeCenterMark: true)
-        let beforeLogoToken = registerUndoLogoToken(for: activeCenterImage)
+        let mutationMode = selectedType
+        let before = captureDesignSnapshot(for: mutationMode, includeCenterMark: true)
+        let beforeLogoToken = registerUndoLogoToken(for: activeCenterImage(for: mutationMode))
 
         let wasSuppressing = isSuppressingGeneration
         isSuppressingGeneration = true
         mutation()
         isSuppressingGeneration = wasSuppressing
 
-        let after = captureDesignSnapshot(includeCenterMark: true)
-        let afterLogoToken = registerUndoLogoToken(for: activeCenterImage)
+        let after = captureDesignSnapshot(for: mutationMode, includeCenterMark: true)
+        let afterLogoToken = registerUndoLogoToken(for: activeCenterImage(for: mutationMode))
 
         guard before != after || beforeLogoToken != afterLogoToken else { return }
 
@@ -413,7 +432,12 @@ extension QRCodeViewModel {
             }
         }
 
-        recordUndoStep(before: before, actionName: actionName, logoToken: beforeLogoToken)
+        recordUndoStep(
+            before: before,
+            actionName: actionName,
+            logoToken: beforeLogoToken,
+            targetMode: mutationMode
+        )
         activeCoalescingState = QRStyleCoalescingState(key: key, lastMutationDate: now)
     }
 
@@ -533,13 +557,15 @@ extension QRCodeViewModel {
         before snapshot: QRDesignSnapshot,
         actionName: String,
         logoToken: UUID? = nil,
-        captionTextOverride: String? = nil
+        captionTextOverride: String? = nil,
+        targetMode: QRType? = nil
     ) {
         styleUndoStack.record(
             before: snapshot,
             actionName: actionName,
             logoToken: logoToken,
-            captionTextOverride: captionTextOverride
+            captionTextOverride: captionTextOverride,
+            targetMode: targetMode
         )
         pruneUnusedUndoLogos()
 
@@ -599,13 +625,15 @@ extension QRCodeViewModel {
         activeStyleTransaction = nil
         activeCoalescingState = nil
 
-        let currentSnapshot = captureDesignSnapshot(includeCenterMark: true)
-        let currentLogoToken = registerUndoLogoToken(for: activeCenterImage)
-        let currentCaption = captionText
+        let destinationMode = styleUndoStack.undoEntries.last?.targetMode ?? selectedType
+        let currentSnapshot = captureDesignSnapshot(for: destinationMode, includeCenterMark: true)
+        let currentLogoToken = registerUndoLogoToken(for: activeCenterImage(for: destinationMode))
+        let currentCaption = captionConfig(for: destinationMode).text
         guard let entry = styleUndoStack.popUndo(
             currentSnapshot: currentSnapshot,
             currentLogoToken: currentLogoToken,
-            currentCaptionText: currentCaption
+            currentCaptionText: currentCaption,
+            targetMode: destinationMode
         ) else {
             return nil
         }
@@ -620,13 +648,15 @@ extension QRCodeViewModel {
         activeStyleTransaction = nil
         activeCoalescingState = nil
 
-        let currentSnapshot = captureDesignSnapshot(includeCenterMark: true)
-        let currentLogoToken = registerUndoLogoToken(for: activeCenterImage)
-        let currentCaption = captionText
+        let destinationMode = styleUndoStack.redoEntries.last?.targetMode ?? selectedType
+        let currentSnapshot = captureDesignSnapshot(for: destinationMode, includeCenterMark: true)
+        let currentLogoToken = registerUndoLogoToken(for: activeCenterImage(for: destinationMode))
+        let currentCaption = captionConfig(for: destinationMode).text
         guard let entry = styleUndoStack.popRedo(
             currentSnapshot: currentSnapshot,
             currentLogoToken: currentLogoToken,
-            currentCaptionText: currentCaption
+            currentCaptionText: currentCaption,
+            targetMode: destinationMode
         ) else {
             return nil
         }
@@ -638,6 +668,7 @@ extension QRCodeViewModel {
 
     @MainActor
     private func applyUndoRedoEntry(_ entry: QRStyleUndoEntry, previousLogoToken: UUID?) {
+        let destinationMode = entry.targetMode ?? selectedType
         let restoredLogo = entry.logoToken.flatMap { undoLogoImagesByToken[$0] }
 
         isApplyingUndoRedo = true
@@ -645,18 +676,21 @@ extension QRCodeViewModel {
         isSuppressingGeneration = true
         applyDesignSnapshot(
             entry.snapshot,
+            for: destinationMode,
             includeCenterMark: true,
             resolvedLogoImage: restoredLogo
         )
         if entry.snapshot.centerMark.type == .image,
            entry.logoToken == nil,
            previousLogoToken != nil {
-            var mark = centerMarkConfig(for: selectedType)
+            var mark = centerMarkConfig(for: destinationMode)
             mark.customImage = nil
-            centerMarkByMode[selectedType] = mark
+            centerMarkByMode[destinationMode] = mark
         }
         if let restoredCaption = entry.captionTextOverride {
-            captionText = restoredCaption
+            var caption = captionConfig(for: destinationMode)
+            caption.text = restoredCaption
+            captionByMode[destinationMode] = caption
         }
         isSuppressingGeneration = wasSuppressing
         isApplyingUndoRedo = false

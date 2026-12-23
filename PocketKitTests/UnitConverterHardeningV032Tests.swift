@@ -1935,3 +1935,201 @@ struct UnitConverterFinalEdgeCaseRegressionTests {
         #expect(storage.loadHistory().count == 1)
     }
 }
+
+
+// MARK: - Suite 8: v0.3.4 Deep Audit Regressions
+
+@MainActor
+@Suite("Unit Converter v0.3.4 Deep Audit Regressions")
+struct UnitConverterDeepAuditV034RegressionTests {
+
+    @Test("Leaving Length/ft with incomplete '5\\'' via fromUnitIndex normalizes to '5'")
+    func leavingFeetInchesWithIncompleteQuoteViaFromUnitIndex() {
+        let vm = UnitConverterViewModel()
+        vm.selectedCategory = .length
+        vm.fromUnitIndex = 7 // Feet (ft)
+        vm.toUnitIndex = 4   // Meters (m)
+        vm.fromValueString = "5'"
+
+        vm.fromUnitIndex = 4 // Meters (m)
+
+        #expect(vm.fromUnit.id == "length.m")
+        #expect(vm.fromValueString == "5")
+        let allowed = UnitConverterHeroCard.isAllowedInput(vm.fromValueString, allowsFeetInches: false)
+        #expect(allowed == true)
+    }
+
+    @Test("Leaving Length/ft with incomplete '5\\'' via swapUnits normalizes to '5'")
+    func leavingFeetInchesWithIncompleteQuoteViaSwapUnits() {
+        let vm = UnitConverterViewModel()
+        vm.selectedCategory = .length
+        vm.fromUnitIndex = 7 // Feet (ft)
+        vm.toUnitIndex = 4   // Meters (m)
+        vm.fromValueString = "5'"
+
+        vm.swapUnits()
+
+        #expect(vm.fromUnit.id == "length.m")
+        #expect(vm.toUnit.id == "length.ft")
+        #expect(vm.fromValueString == "5")
+        let allowed = UnitConverterHeroCard.isAllowedInput(vm.fromValueString, allowsFeetInches: false)
+        #expect(allowed == true)
+    }
+
+    @Test("Leaving Length/ft with incomplete quote via applyPinnedPair normalizes cleanly")
+    func leavingFeetInchesWithIncompleteQuoteViaApplyPinnedPair() {
+        let vm = UnitConverterViewModel()
+        vm.selectedCategory = .length
+        vm.fromUnitIndex = 7 // Feet (ft)
+        vm.toUnitIndex = 4   // Meters (m)
+        vm.fromValueString = "5' "
+
+        let pinnedPair = PinnedConversionPair(
+            categoryRawValue: ConversionCategory.length.rawValue,
+            fromUnitID: "length.m",
+            toUnitID: "length.cm",
+            fromUnitName: "Meters (m)",
+            toUnitName: "Centimeters (cm)",
+            fromSymbol: "m",
+            toSymbol: "cm"
+        )
+        vm.applyPinnedPair(pinnedPair)
+
+        #expect(vm.fromUnit.id == "length.m")
+        #expect(vm.fromValueString == "5")
+        let allowed = UnitConverterHeroCard.isAllowedInput(vm.fromValueString, allowsFeetInches: false)
+        #expect(allowed == true)
+    }
+
+    @Test("Leaving Length/ft with incomplete quote via selectSearchResult normalizes cleanly")
+    func leavingFeetInchesWithIncompleteQuoteViaSelectSearchResult() throws {
+        let vm = UnitConverterViewModel()
+        vm.selectedCategory = .length
+        vm.fromUnitIndex = 7 // Feet (ft)
+        vm.toUnitIndex = 4   // Meters (m)
+        vm.fromValueString = "12\""
+
+        let metersResult = try #require(
+            UnitQueryParser.shared.searchUnits(
+                matching: "meters",
+                preferredStorageMode: vm.digitalStorageMode,
+                limit: 12
+            ).first(where: { $0.category == .length && $0.unit.id == "length.m" })
+        )
+        vm.selectSearchResult(metersResult)
+
+        #expect(vm.fromUnit.id == "length.m")
+        #expect(vm.fromValueString == "12")
+        let allowed = UnitConverterHeroCard.isAllowedInput(vm.fromValueString, allowsFeetInches: false)
+        #expect(allowed == true)
+    }
+
+    @Test("Toggling digitalStorageMode SI -> IEC -> SI preserves fromValueString and unit IDs")
+    func togglingDigitalStorageModePreservesInputAndUnits() throws {
+        let vm = UnitConverterViewModel()
+        vm.selectedCategory = .digitalStorage
+        vm.digitalStorageMode = .siDecimal
+
+        let siUnits = vm.currentUnits
+        let gibIndex = try #require(siUnits.firstIndex(where: { $0.id == "storage.gib_iec" }))
+        let gbIndex = try #require(siUnits.firstIndex(where: { $0.id == "storage.gb_si" }))
+
+        vm.fromUnitIndex = gibIndex
+        vm.toUnitIndex = gbIndex
+        vm.fromValueString = "512"
+
+        vm.digitalStorageMode = .binaryIEC
+        #expect(vm.fromValueString == "512")
+        #expect(vm.fromUnit.id == "storage.gib_iec")
+        #expect(vm.toUnit.id == "storage.gb_si")
+        #expect(!vm.toValueString.isEmpty)
+
+        vm.digitalStorageMode = .siDecimal
+        #expect(vm.fromValueString == "512")
+        #expect(vm.fromUnit.id == "storage.gib_iec")
+        #expect(vm.toUnit.id == "storage.gb_si")
+        #expect(!vm.toValueString.isEmpty)
+    }
+
+    @Test("reloadPreferencesFromStorage syncs external digitalStorageMode without polluting undoStack")
+    func reloadPreferencesSyncsDigitalStorageModeWithoutUndoPollution() throws {
+        let tempDir = try makeIsolatedTempDirectory()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let storage = HistoryStorageService(baseDirectoryURL: tempDir, legacyDefaults: nil)
+        let vm = UnitConverterViewModel(storage: storage, persistsChanges: true)
+        vm.selectedCategory = .digitalStorage
+        vm.digitalStorageMode = .siDecimal
+
+        let gibIndex = try #require(vm.currentUnits.firstIndex(where: { $0.id == "storage.gib_iec" }))
+        let gbIndex = try #require(vm.currentUnits.firstIndex(where: { $0.id == "storage.gb_si" }))
+        vm.fromUnitIndex = gibIndex
+        vm.toUnitIndex = gbIndex
+        vm.fromValueString = "256"
+        vm.undoStack.removeAll()
+
+        var externalPrefs = storage.loadPreferences()
+        externalPrefs.digitalStorageModeRawValue = DigitalStorageMode.binaryIEC.rawValue
+        storage.savePreferences(externalPrefs)
+
+        vm.reloadPreferencesFromStorage()
+
+        #expect(vm.digitalStorageMode == .binaryIEC)
+        #expect(vm.fromUnit.id == "storage.gib_iec")
+        #expect(vm.toUnit.id == "storage.gb_si")
+        #expect(vm.fromValueString == "256")
+        #expect(vm.undoStack.isEmpty)
+    }
+
+    @Test("Volume aliases cc, cm3, and cm³ resolve to Milliliters (mL)")
+    func volumeCubicCentimeterAliasesParseCleanly() throws {
+        let ccMatch = try #require(UnitQueryParser.shared.parse("500 cc to L"))
+        let ccConverted = try #require(ccMatch.convertedValue)
+        #expect(ccMatch.category == .volume)
+        #expect(ccMatch.fromUnit.id == "volume.ml")
+        #expect(ccMatch.toUnit?.id == "volume.l")
+        #expect(abs(ccConverted - 0.5) < 1e-12)
+
+        let cm3Match = try #require(UnitQueryParser.shared.parse("250 cm3 to mL"))
+        let cm3Converted = try #require(cm3Match.convertedValue)
+        #expect(cm3Match.fromUnit.id == "volume.ml")
+        #expect(cm3Match.toUnit?.id == "volume.ml")
+        #expect(abs(cm3Converted - 250.0) < 1e-12)
+
+        let cmSuperMatch = try #require(UnitQueryParser.shared.parse("250 cm³ to mL"))
+        let cmSuperConverted = try #require(cmSuperMatch.convertedValue)
+        #expect(cmSuperMatch.fromUnit.id == "volume.ml")
+        #expect(cmSuperMatch.toUnit?.id == "volume.ml")
+        #expect(abs(cmSuperConverted - 250.0) < 1e-12)
+    }
+
+    @Test("Spaced caret exponents ('100 m ^ 2 to ft ^ 2' and '250 cm ^ 3 to mL') parse cleanly")
+    func spacedCaretExponentsParseCleanly() throws {
+        let areaMatch = try #require(UnitQueryParser.shared.parse("100 m ^ 2 to ft ^ 2"))
+        #expect(areaMatch.category == .area)
+        #expect(areaMatch.fromUnit.id == "area.m2")
+        #expect(areaMatch.toUnit?.id == "area.ft2")
+        #expect(areaMatch.convertedValue != nil)
+
+        let volMatch = try #require(UnitQueryParser.shared.parse("250 cm ^ 3 to mL"))
+        let volConverted = try #require(volMatch.convertedValue)
+        #expect(volMatch.category == .volume)
+        #expect(volMatch.fromUnit.id == "volume.ml")
+        #expect(volMatch.toUnit?.id == "volume.ml")
+        #expect(abs(volConverted - 250.0) < 1e-12)
+    }
+
+    @Test("Below-absolute-zero detection matches Smart Bar warning parity for '-300 c to k'")
+    func belowAbsoluteZeroDetectionForSmartBarParity() throws {
+        let celsius = try #require(
+            ConversionCategory.temperature.units(mode: .siDecimal).first(where: { $0.id == "temp.c" })
+        )
+        #expect(UnitConversionService.shared.isBelowAbsoluteZero(value: -300, unit: celsius) == true)
+        #expect(UnitConversionService.shared.isBelowAbsoluteZero(value: -273.15, unit: celsius) == false)
+
+        let match = try #require(UnitQueryParser.shared.parse("-300 c to k"))
+        #expect(match.category == .temperature)
+        #expect(match.fromUnit.id == "temp.c")
+        #expect(UnitConversionService.shared.isBelowAbsoluteZero(value: match.value, unit: match.fromUnit) == true)
+    }
+}

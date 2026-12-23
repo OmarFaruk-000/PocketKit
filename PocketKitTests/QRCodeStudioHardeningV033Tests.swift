@@ -1642,3 +1642,366 @@ struct QRHardeningSuite9Round2AuditSealTests {
         #expect(!helper.isRequestInFlight)
     }
 }
+
+
+// MARK: - Suite 10: v0.3.4 Deep Audit Regressions
+
+@Suite("Suite 10 — v0.3.4 Deep Audit Regressions")
+struct QRHardeningSuite10DeepAuditV034Tests {
+    @Test("Cross-mode Undo/Redo isolates center symbol and caption style between .urlText and .wifi")
+    @MainActor
+    func crossModeUndoIsolatesCenterSymbolAndCaptionStyle() throws {
+        let tempDir = try QRHardeningTestHelpers.makeTemporaryDirectory(label: "v034-cross-mode-symbol")
+        let suite = "com.pocketkit.tests.\(UUID().uuidString)"
+        let (viewModel, defaults) = QRHardeningTestHelpers.makeIsolatedViewModel(in: tempDir, suiteName: suite)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        // Configure .wifi with its own center symbol and caption first
+        viewModel.selectedType = .wifi
+        viewModel.centerMarkType = .symbol
+        viewModel.centerSymbolPreset = .wifi
+        viewModel.captionText = "Guest Wi-Fi"
+        viewModel.captionPosition = .top
+
+        // Switch to .urlText and perform an undoable style mutation
+        viewModel.selectedType = .urlText
+        viewModel.performUndoableStyleMutation(actionName: "Style URL") {
+            viewModel.centerMarkType = .symbol
+            viewModel.centerSymbolPreset = .star
+            viewModel.captionPosition = .bottom
+        }
+        #expect(viewModel.centerMarkConfig(for: .urlText).type == .symbol)
+        #expect(viewModel.centerMarkConfig(for: .urlText).symbolPreset == .star)
+
+        // Switch back to .wifi and invoke undoStyle()
+        viewModel.selectedType = .wifi
+        viewModel.undoStyle()
+
+        // .wifi MUST remain completely untouched while .urlText reverts
+        #expect(viewModel.centerMarkConfig(for: .wifi).type == .symbol)
+        #expect(viewModel.centerMarkConfig(for: .wifi).symbolPreset == .wifi)
+        #expect(viewModel.captionConfig(for: .wifi).text == "Guest Wi-Fi")
+        #expect(viewModel.captionConfig(for: .wifi).position == .top)
+        #expect(viewModel.centerMarkConfig(for: .urlText).type == .none)
+
+        // Redo restores .urlText without polluting .wifi
+        viewModel.redoStyle()
+        #expect(viewModel.centerMarkConfig(for: .urlText).type == .symbol)
+        #expect(viewModel.centerMarkConfig(for: .urlText).symbolPreset == .star)
+        #expect(viewModel.centerMarkConfig(for: .wifi).symbolPreset == .wifi)
+        #expect(viewModel.captionConfig(for: .wifi).text == "Guest Wi-Fi")
+    }
+
+    @Test("Cross-mode Undo/Redo isolates custom logo images across modes")
+    @MainActor
+    func crossModeUndoIsolatesCustomLogoImage() throws {
+        let tempDir = try QRHardeningTestHelpers.makeTemporaryDirectory(label: "v034-cross-mode-logo")
+        let suite = "com.pocketkit.tests.\(UUID().uuidString)"
+        let (viewModel, defaults) = QRHardeningTestHelpers.makeIsolatedViewModel(in: tempDir, suiteName: suite)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let urlLogo = try QRHardeningTestHelpers.makeOpaqueLogoNSImage(r: 0.9, g: 0.2, b: 0.1)
+        let wifiLogo = try QRHardeningTestHelpers.makeOpaqueLogoNSImage(r: 0.1, g: 0.5, b: 0.9)
+
+        viewModel.selectedType = .wifi
+        viewModel.logo = wifiLogo
+
+        viewModel.selectedType = .urlText
+        viewModel.performUndoableStyleMutation(actionName: "Add URL Logo") {
+            viewModel.logo = urlLogo
+        }
+        #expect(viewModel.activeCenterImage(for: .urlText) === urlLogo)
+
+        // Switch to .wifi and undo — .wifi logo must stay intact while .urlText logo reverts
+        viewModel.selectedType = .wifi
+        viewModel.undoStyle()
+
+        #expect(viewModel.activeCenterImage(for: .wifi) === wifiLogo)
+        #expect(viewModel.activeCenterImage(for: .urlText) == nil)
+        #expect(viewModel.centerMarkConfig(for: .urlText).type == .none)
+
+        viewModel.redoStyle()
+        #expect(viewModel.activeCenterImage(for: .urlText) === urlLogo)
+        #expect(viewModel.activeCenterImage(for: .wifi) === wifiLogo)
+    }
+
+    @Test("Cross-mode Quick Caption Undo isolates .social caption from .urlText caption")
+    @MainActor
+    func crossModeQuickCaptionUndoIsolatesSocialFromURLText() throws {
+        let tempDir = try QRHardeningTestHelpers.makeTemporaryDirectory(label: "v034-cross-mode-caption")
+        let suite = "com.pocketkit.tests.\(UUID().uuidString)"
+        let (viewModel, defaults) = QRHardeningTestHelpers.makeIsolatedViewModel(in: tempDir, suiteName: suite)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        viewModel.selectedType = .urlText
+        viewModel.captionText = "My Site"
+
+        viewModel.selectedType = .social
+        viewModel.socialPlatform = .github
+        viewModel.socialHandle = "pocketkit"
+        viewModel.captionText = "Before Social"
+        viewModel.applySocialQuickCaption()
+        #expect(viewModel.captionConfig(for: .social).text == "@pocketkit")
+
+        // Switch to .urlText and undo
+        viewModel.selectedType = .urlText
+        viewModel.undoStyle()
+
+        #expect(viewModel.captionConfig(for: .urlText).text == "My Site")
+        #expect(viewModel.captionConfig(for: .social).text == "Before Social")
+
+        // Redo restores .social without touching .urlText
+        viewModel.redoStyle()
+        #expect(viewModel.captionConfig(for: .urlText).text == "My Site")
+        #expect(viewModel.captionConfig(for: .social).text == "@pocketkit")
+    }
+
+    @Test("Cross-mode slider transaction Undo isolates centerScale to originating mode")
+    @MainActor
+    func crossModeSliderTransactionUndoIsolatesTargetMode() throws {
+        let tempDir = try QRHardeningTestHelpers.makeTemporaryDirectory(label: "v034-cross-mode-slider")
+        let suite = "com.pocketkit.tests.\(UUID().uuidString)"
+        let (viewModel, defaults) = QRHardeningTestHelpers.makeIsolatedViewModel(in: tempDir, suiteName: suite)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        viewModel.selectedType = .wifi
+        viewModel.centerScale = 0.28
+
+        viewModel.selectedType = .urlText
+        viewModel.centerScale = 0.20
+        viewModel.beginStyleTransaction(actionName: "Resize Mark")
+        viewModel.centerScale = 0.26
+        viewModel.endStyleTransaction()
+
+        viewModel.selectedType = .wifi
+        viewModel.undoStyle()
+
+        #expect(abs(viewModel.centerMarkConfig(for: .wifi).scale - 0.26) < 1e-6)
+        #expect(abs(viewModel.centerMarkConfig(for: .urlText).scale - 0.20) < 1e-6)
+    }
+
+    @Test("QRBatchParser CSV respects custom maxPayloadUTF8Bytes and preserves default 2,953 formatting")
+    func batchParserCSVRespectsCustomByteCapacity() throws {
+        let payload1500 = String(repeating: "A", count: 1500)
+        let csv = "payload,filename\n\(payload1500),row-1500\nhttps://apple.com,apple"
+
+        let highECResult = QRBatchParser.parse(csv, maxPayloadUTF8Bytes: 1250)
+        #expect(highECResult.items.count == 1)
+        #expect(highECResult.items.first?.sanitizedFilename == "apple")
+        #expect(highECResult.skippedRows.count == 1)
+        let skippedReason = try #require(highECResult.skippedRows.first?.reason)
+        #expect(skippedReason.contains("1,250 UTF-8 bytes"))
+
+        // Default limit (2,953) accepts 1,500 bytes and rejects >2,953 with "2,953 UTF-8 bytes"
+        let defaultResult = QRBatchParser.parse(csv)
+        #expect(defaultResult.items.count == 2)
+        #expect(defaultResult.skippedRows.isEmpty)
+
+        let payload3000 = String(repeating: "B", count: 3000)
+        let overMaxResult = QRBatchParser.parse("payload,filename\n\(payload3000),too-big")
+        #expect(overMaxResult.items.isEmpty)
+        let overMaxReason = try #require(overMaxResult.skippedRows.first?.reason)
+        #expect(overMaxReason.contains("2,953 UTF-8 bytes"))
+    }
+
+    @Test("QRBatchParser line-by-line respects custom maxPayloadUTF8Bytes")
+    func batchParserLineByLineRespectsCustomByteCapacity() throws {
+        let payload1500 = String(repeating: "Z", count: 1500)
+        let raw = "\(payload1500)\nhttps://pocketkit.app"
+
+        let result = QRBatchParser.parse(raw, maxPayloadUTF8Bytes: 1250)
+        #expect(result.items.count == 1)
+        #expect(result.skippedRows.count == 1)
+        let reason = try #require(result.skippedRows.first?.reason)
+        #expect(reason.contains("1,250 UTF-8 bytes"))
+    }
+
+    @Test("activeBatchByteCapacity reflects .medium (2200), .quartile (1650), .high (1250), and logo lock (1250)")
+    @MainActor
+    func activeBatchByteCapacityTracksCorrectionLevelAndLogoLock() throws {
+        let tempDir = try QRHardeningTestHelpers.makeTemporaryDirectory(label: "v034-batch-cap")
+        let suite = "com.pocketkit.tests.\(UUID().uuidString)"
+        let (viewModel, defaults) = QRHardeningTestHelpers.makeIsolatedViewModel(in: tempDir, suiteName: suite)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        viewModel.centerMarkType = .none
+        viewModel.correctionLevel = .medium
+        #expect(viewModel.activeBatchByteCapacity == 2200)
+
+        viewModel.correctionLevel = .quartile
+        #expect(viewModel.activeBatchByteCapacity == 1650)
+
+        viewModel.correctionLevel = .high
+        #expect(viewModel.activeBatchByteCapacity == 1250)
+
+        viewModel.correctionLevel = .low
+        #expect(viewModel.activeBatchByteCapacity == 2200)
+
+        // Enabling a center mark with auto-boost locks EC to .high (1250)
+        viewModel.autoBoostErrorCorrectionForCenterMark = true
+        viewModel.centerMarkType = .symbol
+        #expect(viewModel.isErrorCorrectionLocked == true)
+        #expect(viewModel.activeBatchByteCapacity == 1250)
+    }
+
+    @Test("refreshBatchParseResult re-validates batchRawInput against updated Studio error correction")
+    @MainActor
+    func refreshBatchParseResultRevalidatesAgainstStudioCapacity() throws {
+        let tempDir = try QRHardeningTestHelpers.makeTemporaryDirectory(label: "v034-batch-refresh")
+        let suite = "com.pocketkit.tests.\(UUID().uuidString)"
+        let (viewModel, defaults) = QRHardeningTestHelpers.makeIsolatedViewModel(in: tempDir, suiteName: suite)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        viewModel.centerMarkType = .none
+        viewModel.correctionLevel = .low
+        viewModel.batchRawInput = String(repeating: "X", count: 1500)
+        #expect(viewModel.batchParseResult.items.count == 1)
+        #expect(viewModel.batchParseResult.skippedRows.isEmpty)
+
+        viewModel.correctionLevel = .high
+        viewModel.refreshBatchParseResult()
+
+        #expect(viewModel.batchParseResult.items.isEmpty)
+        #expect(viewModel.batchParseResult.skippedRows.count == 1)
+        let reason = try #require(viewModel.batchParseResult.skippedRows.first?.reason)
+        #expect(reason.contains("1,250 UTF-8 bytes"))
+    }
+
+    @Test("QRBatchExporter enforces active EC byte capacity per item")
+    func batchExporterSkipsOversizedRowForHighEC() async throws {
+        let tempDir = try QRHardeningTestHelpers.makeTemporaryDirectory(label: "v034-batch-export-cap")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let oversizedItem = QRBatchItem(
+            rowNumber: 1,
+            payload: String(repeating: "Q", count: 1500),
+            sanitizedFilename: "oversized",
+            caption: nil
+        )
+        var snapshot = QRDesignSnapshot.default
+        snapshot.correctionLevel = .high
+
+        let report = await QRBatchExporter.export(
+            items: [oversizedItem],
+            format: .png,
+            outputFolderURL: tempDir,
+            designSnapshot: snapshot
+        )
+
+        #expect(report.succeededCount == 0)
+        #expect(report.skippedRows.count == 1)
+        let reason = try #require(report.skippedRows.first?.reason)
+        #expect(reason.contains("1,250 UTF-8 bytes"))
+    }
+
+    @Test("renderSavedQRThumbnailAsync returns non-nil NSImage for saved item with custom caption color and SF Symbol")
+    @MainActor
+    func renderSavedQRThumbnailAsyncRendersCustomCaptionAndSymbol() async throws {
+        let tempDir = try QRHardeningTestHelpers.makeTemporaryDirectory(label: "v034-async-thumb")
+        let suite = "com.pocketkit.tests.\(UUID().uuidString)"
+        let (viewModel, defaults) = QRHardeningTestHelpers.makeIsolatedViewModel(in: tempDir, suiteName: suite)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let folder = try #require(viewModel.createFolder(name: "AsyncThumb"))
+        viewModel.selectedType = .urlText
+        viewModel.inputText = "https://pocketkit.app/async-thumb"
+        viewModel.centerMarkType = .symbol
+        viewModel.centerSymbolPreset = .star
+        viewModel.captionText = "Scan Async"
+        viewModel.useCustomCaptionColor = true
+        viewModel.captionColor = Color(red: 0.2, green: 0.4, blue: 0.8)
+
+        let savedItem = try #require(viewModel.saveCurrentQR(toFolder: folder.id, customTitle: "Async"))
+        let thumbnail = try #require(await viewModel.renderSavedQRThumbnailAsync(for: savedItem))
+
+        #expect(thumbnail.size.width > 0)
+        #expect(thumbnail.size.height > thumbnail.size.width)
+    }
+
+    @Test("Setting outputDimension triggers QR regeneration via didSet only when value changes")
+    @MainActor
+    func outputDimensionDidSetTriggersRegeneration() throws {
+        let tempDir = try QRHardeningTestHelpers.makeTemporaryDirectory(label: "v034-output-dim")
+        let suite = "com.pocketkit.tests.\(UUID().uuidString)"
+        let (viewModel, defaults) = QRHardeningTestHelpers.makeIsolatedViewModel(in: tempDir, suiteName: suite)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        viewModel.inputText = "https://pocketkit.app/dimension"
+        let beforeCounter = viewModel.generationCounter
+
+        viewModel.outputDimension = 2048
+        #expect(viewModel.generationCounter == beforeCounter + 1)
+
+        // Assigning the same dimension must not schedule a duplicate render
+        viewModel.outputDimension = 2048
+        #expect(viewModel.generationCounter == beforeCounter + 1)
+    }
+
+    @Test("shareableQRPNG.exportFilename matches Wi-Fi template slug ('PocketKit-WiFi.png')")
+    @MainActor
+    func shareableQRPNGExportFilenameMatchesWiFiSlug() async throws {
+        let tempDir = try QRHardeningTestHelpers.makeTemporaryDirectory(label: "v034-share-wifi")
+        let suite = "com.pocketkit.tests.\(UUID().uuidString)"
+        let (viewModel, defaults) = QRHardeningTestHelpers.makeIsolatedViewModel(in: tempDir, suiteName: suite)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        viewModel.selectedType = .wifi
+        viewModel.wifiSSID = "PocketNet"
+        await viewModel.generationTask?.value
+
+        let shareable = try #require(viewModel.shareableQRPNG)
+        #expect(shareable.exportFilename == "PocketKit-WiFi.png")
+    }
+
+    @Test("shareableQRPNG.exportFilename tracks Email and Social platform slugs")
+    @MainActor
+    func shareableQRPNGExportFilenameTracksEmailAndSocialSlugs() async throws {
+        let tempDir = try QRHardeningTestHelpers.makeTemporaryDirectory(label: "v034-share-slugs")
+        let suite = "com.pocketkit.tests.\(UUID().uuidString)"
+        let (viewModel, defaults) = QRHardeningTestHelpers.makeIsolatedViewModel(in: tempDir, suiteName: suite)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        viewModel.selectedType = .email
+        viewModel.emailTo = "team@pocketkit.app"
+        await viewModel.generationTask?.value
+        let emailShare = try #require(viewModel.shareableQRPNG)
+        #expect(emailShare.exportFilename == "PocketKit-Email.png")
+
+        viewModel.selectedType = .social
+        viewModel.socialPlatform = .github
+        viewModel.socialHandle = "pocketkit"
+        await viewModel.generationTask?.value
+        let socialShare = try #require(viewModel.shareableQRPNG)
+        #expect(socialShare.exportFilename == "PocketKit-GitHub.png")
+    }
+}

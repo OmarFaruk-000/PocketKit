@@ -12,6 +12,7 @@ struct UnitConverterHeroCard: View {
     let onSaveToHistory: () -> Void
     let onTogglePin: () -> Void
     let onInvalidInput: () -> Void
+    var onSwapUnits: (() -> Void)? = nil
 
     @State private var fromText: String = ""
     @State private var lastValidFromText: String = ""
@@ -243,7 +244,11 @@ struct UnitConverterHeroCard: View {
     private var swapButton: some View {
         let isDisabled = viewModel.fromUnitIndex == viewModel.toUnitIndex
         return Button {
-            viewModel.swapUnits()
+            if let onSwapUnits {
+                onSwapUnits()
+            } else {
+                viewModel.swapUnits()
+            }
         } label: {
             Image(systemName: "arrow.left.arrow.right")
                 .font(.system(size: 15, weight: .semibold))

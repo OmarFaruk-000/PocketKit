@@ -15,12 +15,14 @@ extension QRCodeViewModel {
     /// User-entered payload and caption text are intentionally excluded.
     @MainActor
     func captureDesignSnapshot(
+        for mode: QRType? = nil,
         includeCenterMark: Bool = true,
         logoAssetID: String? = nil
     ) -> QRDesignSnapshot {
+        let targetMode = mode ?? selectedType
         let centerMarkSnapshot: QRCenterMarkStyleSnapshot
         if includeCenterMark {
-            let markConfig = centerMarkConfig(for: selectedType)
+            let markConfig = centerMarkConfig(for: targetMode)
             centerMarkSnapshot = QRCenterMarkStyleSnapshot(
                 type: markConfig.type,
                 symbolName: markConfig.symbolPreset.symbolName,
@@ -35,7 +37,7 @@ extension QRCodeViewModel {
             centerMarkSnapshot = .default
         }
 
-        let caption = captionConfig(for: selectedType)
+        let caption = captionConfig(for: targetMode)
         let captionStyleSnapshot = QRCaptionStyleSnapshot(
             position: caption.position,
             fontStyle: caption.fontStyle,
@@ -67,7 +69,8 @@ extension QRCodeViewModel {
     ///
     /// - Parameters:
     ///   - snapshot: The visual design snapshot to apply.
-    ///   - includeCenterMark: When `true`, updates the active mode's center mark settings
+    ///   - mode: Optional target mode for per-mode center mark and caption settings; defaults to `selectedType`.
+    ///   - includeCenterMark: When `true`, updates the target mode's center mark settings
     ///     and auto-boost error correction toggle; when `false`, preserves the existing
     ///     center mark untouched.
     ///   - resolvedLogoImage: Optional logo image resolved externally from `logoAssetID`.
@@ -78,9 +81,11 @@ extension QRCodeViewModel {
     @MainActor
     func applyDesignSnapshot(
         _ snapshot: QRDesignSnapshot,
+        for mode: QRType? = nil,
         includeCenterMark: Bool = true,
         resolvedLogoImage: NSImage? = nil
     ) {
+        let targetMode = mode ?? selectedType
         let wasSuppressing = isSuppressingGeneration
         isSuppressingGeneration = true
 
@@ -96,20 +101,20 @@ extension QRCodeViewModel {
         outputDimension = CGFloat(snapshot.outputDimension)
         margin = CGFloat(snapshot.margin)
 
-        var caption = captionConfig(for: selectedType)
+        var caption = captionConfig(for: targetMode)
         caption.position = snapshot.captionStyle.position
         caption.fontStyle = snapshot.captionStyle.fontStyle
         caption.weight = snapshot.captionStyle.weight
         caption.size = QRStyleOptions.clampedCaptionSize(snapshot.captionStyle.size)
         caption.useCustomColor = snapshot.captionStyle.useCustomColor
         caption.color = snapshot.captionStyle.customColor.color
-        captionByMode[selectedType] = caption
+        captionByMode[targetMode] = caption
 
         if includeCenterMark {
-            var mark = centerMarkConfig(for: selectedType)
+            var mark = centerMarkConfig(for: targetMode)
             mark.type = snapshot.centerMark.type
             mark.symbolPreset = QRCenterSymbolPreset(rawValue: snapshot.centerMark.symbolName)
-                ?? Self.defaultSymbolPreset(for: selectedType)
+                ?? Self.defaultSymbolPreset(for: targetMode)
             mark.backingShape = snapshot.centerMark.backingShape
             mark.scale = QRStyleOptions.clampedCenterScale(snapshot.centerMark.scale)
             mark.imageFitMode = snapshot.centerMark.centerImageFitMode
@@ -127,7 +132,7 @@ extension QRCodeViewModel {
                 break
             }
 
-            centerMarkByMode[selectedType] = mark
+            centerMarkByMode[targetMode] = mark
             autoBoostErrorCorrectionForCenterMark = snapshot.centerMark.autoBoostErrorCorrection
         }
 

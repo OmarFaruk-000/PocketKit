@@ -69,7 +69,7 @@ extension QRCodeViewModel {
         panel.nameFieldStringValue = suggestedExportFileName(extension: "svg")
 
         let outcome: QRExportOutcome = await withCheckedContinuation { continuation in
-            panel.begin { response in
+            let handleResponse: (NSApplication.ModalResponse) -> Void = { response in
                 guard response == .OK, let url = panel.url else {
                     continuation.resume(returning: .cancelled)
                     return
@@ -80,6 +80,11 @@ extension QRCodeViewModel {
                 } catch {
                     continuation.resume(returning: .failed("Failed to save SVG"))
                 }
+            }
+            if let hostWindow = NSApp.keyWindow ?? NSApp.mainWindow {
+                panel.beginSheetModal(for: hostWindow, completionHandler: handleResponse)
+            } else {
+                panel.begin(completionHandler: handleResponse)
             }
         }
         if outcome == .saved {
@@ -278,7 +283,7 @@ extension QRCodeViewModel {
         panel.nameFieldStringValue = suggestedExportFileName(extension: "png")
 
         let outcome: QRExportOutcome = await withCheckedContinuation { continuation in
-            panel.begin { response in
+            let handleResponse: (NSApplication.ModalResponse) -> Void = { response in
                 guard response == .OK, let url = panel.url else {
                     continuation.resume(returning: .cancelled)
                     return
@@ -295,6 +300,11 @@ extension QRCodeViewModel {
                 }
                 let success = self.saveImage(qrImage, to: url)
                 continuation.resume(returning: success ? .saved : .failed("Failed to save PNG"))
+            }
+            if let hostWindow = NSApp.keyWindow ?? NSApp.mainWindow {
+                panel.beginSheetModal(for: hostWindow, completionHandler: handleResponse)
+            } else {
+                panel.begin(completionHandler: handleResponse)
             }
         }
         if outcome == .saved {
@@ -347,7 +357,7 @@ extension QRCodeViewModel {
         )
 
         let outcome: QRPDFExportOutcome = await withCheckedContinuation { continuation in
-            panel.begin { response in
+            let handleResponse: (NSApplication.ModalResponse) -> Void = { response in
                 guard response == .OK, let url = panel.url else {
                     continuation.resume(returning: .cancelled)
                     return
@@ -358,6 +368,11 @@ extension QRCodeViewModel {
                 } catch {
                     continuation.resume(returning: .failed("Failed to save Vector PDF"))
                 }
+            }
+            if let hostWindow = NSApp.keyWindow ?? NSApp.mainWindow {
+                panel.beginSheetModal(for: hostWindow, completionHandler: handleResponse)
+            } else {
+                panel.begin(completionHandler: handleResponse)
             }
         }
         if case .saved = outcome {

@@ -672,6 +672,14 @@ struct UnitQueryParser: Sendable {
             result = result.replacingOccurrences(of: "/ ", with: "/")
         }
 
+        // Normalize spaces around caret exponents (e.g. "m ^ 2" -> "m^2").
+        while result.contains(" ^") {
+            result = result.replacingOccurrences(of: " ^", with: "^")
+        }
+        while result.contains("^ ") {
+            result = result.replacingOccurrences(of: "^ ", with: "^")
+        }
+
         // Normalize caret exponents inside area/volume unit tokens (e.g. "m^2" -> "m2", "ft^3" -> "ft3").
         if result.hasSuffix("^2") || result.hasSuffix("^3") {
             let prefixEnd = result.index(result.endIndex, offsetBy: -2)

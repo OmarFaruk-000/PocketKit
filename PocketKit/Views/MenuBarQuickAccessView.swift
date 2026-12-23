@@ -61,6 +61,7 @@ struct MenuBarQuickAccessView: View {
     @State private var qrImage: NSImage?
     @State private var qrErrorMessage: String?
     @State private var qrGenerationCounter: UInt64 = 0
+    @State private var qrRenderTask: Task<Void, Never>?
 
     // MARK: - Quick Dev State
     @State private var devMode: QuickDevMode = .json
@@ -113,6 +114,12 @@ struct MenuBarQuickAccessView: View {
             reloadPinnedPairs()
             reloadConverterPreferences()
             regenerateQRCode()
+        }
+        .onDisappear {
+            qrRenderTask?.cancel()
+            qrRenderTask = nil
+            copyFeedbackTask?.cancel()
+            copyFeedbackTask = nil
         }
         .onChange(of: selectedTab) { _, newTab in
             if newTab == .convert {
@@ -1253,6 +1260,9 @@ struct MenuBarQuickAccessView: View {
     // MARK: - Actions
 
     private func regenerateQRCode() {
+        qrRenderTask?.cancel()
+        qrRenderTask = nil
+
         qrGenerationCounter += 1
         let currentGeneration = qrGenerationCounter
 
@@ -1270,21 +1280,65 @@ struct MenuBarQuickAccessView: View {
             return
         }
 
-        qrErrorMessage = nil
-        let payload = qrInputText
+        guard let job = QRCodeService.shared.prepareRenderJob(
+            payload: qrInputText,
+            correctionLevel: .medium,
+            foregroundColor: .black,
+            backgroundColor: .white,
+            dimension: 512,
+            margin: 2,
+            logo: nil
+        ) else {
+            qrImage = nil
+            qrErrorMessage = "Unable to generate QR code for current input"
+            return
+        }
 
-        Task {
-            let result = QRCodeService.shared.generate(
-                payload: payload,
-                correctionLevel: .medium,
-                foregroundColor: .black,
-                backgroundColor: .white,
-                dimension: 512,
-                margin: 2,
-                logo: nil
-            )
-            guard qrGenerationCounter == currentGeneration else { return }
-            qrImage = result.image
+        qrErrorMessage = nil
+
+        qrRenderTask = Task { @MainActor in
+            let workerTask = Task.detached(priority: .userInitiated) { () -> CGImage? in
+                guard !Task.isCancelled else { return nil }
+                let matrix = QRCodeService.extractPDFQRMatrix(
+                    payload: job.payload,
+                    correctionLevel: job.correctionLevel,
+                    hasCenterMark: job.centerMark != nil,
+                    autoBoostErrorCorrection: job.autoBoostErrorCorrection
+                )
+                guard !Task.isCancelled, !matrix.isEmpty else { return nil }
+                return QRCodeService.renderCGImageCore(
+                    matrix: matrix,
+                    foregroundRGBA: job.foregroundRGBA,
+                    backgroundRGBA: job.backgroundRGBA,
+                    gradientEndRGBA: job.gradientEndRGBA,
+                    captionRGBA: job.captionRGBA,
+                    pixelDimension: job.pixelDimension,
+                    margin: job.margin,
+                    centerMark: job.centerMark,
+                    caption: job.caption,
+                    style: job.style,
+                    geometry: job.geometry
+                )
+            }
+
+            let cgImage = await withTaskCancellationHandler {
+                await workerTask.value
+            } onCancel: {
+                workerTask.cancel()
+            }
+
+            guard !Task.isCancelled, qrGenerationCounter == currentGeneration else { return }
+
+            if let cgImage {
+                qrImage = NSImage(
+                    cgImage: cgImage,
+                    size: NSSize(width: cgImage.width, height: cgImage.height)
+                )
+                qrErrorMessage = nil
+            } else {
+                qrImage = nil
+                qrErrorMessage = "Unable to generate QR code for current input"
+            }
         }
     }
 

@@ -412,7 +412,7 @@ private struct QRActionBarView: View {
             if let qrImage = viewModel.qrImage, let shareItem = viewModel.shareableQRPNG {
                 ShareLink(
                     item: shareItem,
-                    preview: SharePreview("PocketKit-QR.png", image: Image(nsImage: qrImage))
+                    preview: SharePreview(shareItem.exportFilename, image: Image(nsImage: qrImage))
                 ) {
                     Label("Share", systemImage: "square.and.arrow.up")
                         .font(labelFont)

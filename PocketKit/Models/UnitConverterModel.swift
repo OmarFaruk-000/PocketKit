@@ -475,7 +475,7 @@ enum ConversionCategory: String, CaseIterable, Identifiable, Hashable, Sendable 
                     name: "Milliliters (mL)",
                     symbol: "mL",
                     scale: .linear(1e-3),
-                    aliases: ["ml", "milliliter", "milliliters", "millilitre", "millilitres"]
+                    aliases: ["ml", "milliliter", "milliliters", "millilitre", "millilitres", "cc", "cm3", "cm³"]
                 ),
                 NamedDimension(
                     id: "volume.cl",

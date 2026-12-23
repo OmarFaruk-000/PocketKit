@@ -203,6 +203,8 @@ struct UnitConverterView: View {
                             triggerFeedback("Copied \(value)")
                         },
                         onSelectSearchResult: handleSelectSearchResult,
+                        onUndo: handleUndo,
+                        onRedo: handleRedo,
                         favoritesPopover: { favoritesPopoverContent },
                         historyPopover: { historyPopoverContent },
                         guidePopover: { UnitGuidePopoverView() }
@@ -220,7 +222,8 @@ struct UnitConverterView: View {
                             if !showInvalidInputAlert {
                                 showInvalidInputAlert = true
                             }
-                        }
+                        },
+                        onSwapUnits: handleSwapUnits
                     )
 
                     UnitCompareMatrixView(
@@ -412,11 +415,17 @@ struct UnitConverterView: View {
     private func startUndoKeyMonitor() {
         undoKeyMonitor.start(
             onUndo: {
+                guard !isHistoryPresented && !isFavoritesPresented && !isGuidePresented else {
+                    return false
+                }
                 guard viewModel.canUndo else { return false }
                 handleUndo()
                 return true
             },
             onRedo: {
+                guard !isHistoryPresented && !isFavoritesPresented && !isGuidePresented else {
+                    return false
+                }
                 guard viewModel.canRedo else { return false }
                 handleRedo()
                 return true

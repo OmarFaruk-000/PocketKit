@@ -327,11 +327,20 @@ struct QRBatchExporter: Sendable {
             )
         }
 
-        guard item.payload.utf8.count <= QRBatchParser.maxQRPayloadUTF8Bytes else {
+        let activeCapacity = QRCodeService.byteCapacity(
+            for: context.correctionLevel,
+            hasLogo: context.renderCenterMark != nil && context.autoBoostErrorCorrection
+        )
+        guard item.payload.utf8.count <= activeCapacity else {
+            let formatter = NumberFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.numberStyle = .decimal
+            formatter.usesGroupingSeparator = true
+            let formattedLimit = formatter.string(from: NSNumber(value: activeCapacity)) ?? "\(activeCapacity)"
             return QRBatchSkippedRow(
                 rowNumber: item.rowNumber,
                 rawPreview: previewSnippet(for: item.payload),
-                reason: "Payload exceeds QR maximum capacity (2,953 UTF-8 bytes)"
+                reason: "Payload exceeds QR maximum capacity (\(formattedLimit) UTF-8 bytes)"
             )
         }
 
