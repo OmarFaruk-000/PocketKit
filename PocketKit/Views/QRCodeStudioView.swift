@@ -32,11 +32,16 @@ final class QRStudioCommandTarget: Equatable {
     func savePNG() {
         guard let viewModel else { return }
         Task { @MainActor in
-            let success = await viewModel.exportPNG()
-            viewModel.postFeedback(
-                success ? "Saved as PNG" : "Save cancelled or failed",
-                isError: !success
-            )
+            let outcome = await viewModel.exportPNGOutcome()
+            switch outcome {
+            case .saved:
+                viewModel.postFeedback("Saved as PNG", isError: false)
+            case .cancelled:
+                break
+            case .failed(let message):
+                let detail = message.trimmingCharacters(in: .whitespacesAndNewlines)
+                viewModel.postFeedback(detail.isEmpty ? "Failed to save PNG" : detail, isError: true)
+            }
         }
     }
 

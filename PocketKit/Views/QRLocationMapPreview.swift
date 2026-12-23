@@ -79,6 +79,8 @@ struct QRLocationMapPreview: View {
         }
         .onDisappear {
             reachability.stop()
+            locationHelper.cancel()
+            isLocating = false
             messageDismissTask?.cancel()
             messageDismissTask = nil
         }
@@ -175,7 +177,12 @@ struct QRLocationMapPreview: View {
 
     // MARK: - Actions
 
-    /// Writes tapped map coordinates back to the form fields at 6 decimal places.
+    /// Formats a coordinate value with 6 decimal places locked to POSIX ASCII digits and dot separator.
+    nonisolated static func formatCoordinate(_ value: Double) -> String {
+        String(format: "%.6f", locale: Locale(identifier: "en_US_POSIX"), value)
+    }
+
+    /// Writes tapped map coordinates back to the form fields at 6 decimal places atomically.
     private func placePin(at tapped: CLLocationCoordinate2D) {
         let latitude = min(max(tapped.latitude, -90), 90)
         var longitude = tapped.longitude.truncatingRemainder(dividingBy: 360)
@@ -185,12 +192,18 @@ struct QRLocationMapPreview: View {
             longitude += 360
         }
 
-        let latitudeText = String(format: "%.6f", latitude)
-        let longitudeText = String(format: "%.6f", longitude)
+        let latitudeText = Self.formatCoordinate(latitude)
+        let longitudeText = Self.formatCoordinate(longitude)
 
         mapTapNonce &+= 1
+        let wasSuppressing = viewModel.isSuppressingGeneration
+        viewModel.isSuppressingGeneration = true
         viewModel.locationLatitude = latitudeText
         viewModel.locationLongitude = longitudeText
+        viewModel.isSuppressingGeneration = wasSuppressing
+        if !wasSuppressing {
+            viewModel.generateQRCode()
+        }
     }
 
     private func requestMyLocation() {
@@ -208,6 +221,8 @@ struct QRLocationMapPreview: View {
                 showStatusMessage("Location access is off. Allow PocketKit in System Settings › Privacy & Security › Location Services, or enter coordinates manually.")
             case .unavailable:
                 showStatusMessage("Couldn’t determine your location. Enter coordinates manually.")
+            case .timedOut(let message):
+                showStatusMessage(message)
             }
         }
     }

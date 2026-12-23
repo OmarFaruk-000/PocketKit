@@ -155,7 +155,7 @@ struct QRBatchParser: Sendable {
             return sanitized
         }
 
-        return String(format: "qr-%03d", max(1, fallbackIndex))
+        return String(format: "qr-%03d", locale: Locale(identifier: "en_US_POSIX"), max(1, fallbackIndex))
     }
 
     /// Resolves a list of base filenames using case-insensitive tracking (`lowercased()`)
@@ -341,10 +341,8 @@ struct QRBatchParser: Sendable {
         guard let firstIndex = records.firstIndex(where: { !$0.isCompletelyBlankLine }) else {
             return nil
         }
-        // Only inspect the initial non-blank row as potential CSV header
-        guard firstIndex == 0 else { return nil }
 
-        let firstRecord = records[0]
+        let firstRecord = records[firstIndex]
         let normalizedTokens = firstRecord.fields.map {
             $0.value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         }
@@ -366,21 +364,24 @@ struct QRBatchParser: Sendable {
             .union(captionHeaderNames)
         let recognizedCount = normalizedTokens.filter { allKnownHeaders.contains($0) }.count
 
+        let hasFollowingDataRow = (firstIndex + 1 < records.count)
+            && records[(firstIndex + 1)...].contains { !$0.isCompletelyBlankLine }
+
         if firstRecord.fields.count == 1 {
-            // Single-column header (`url`, `payload`, etc.) requires at least one data row below
-            guard records.count >= 2 else { return nil }
+            // Single-column header (`url`, `payload`, etc.) requires at least one non-blank data row below
+            guard hasFollowingDataRow else { return nil }
         } else {
             // Multi-column header either matches 2+ known header names or sits above data rows
             let allPlausibleColumnNames = normalizedTokens.allSatisfy { token in
                 token.count <= 32 && !token.contains("/") && !token.contains("@")
             }
-            guard allPlausibleColumnNames && (recognizedCount >= 2 || records.count >= 2) else {
+            guard allPlausibleColumnNames && (recognizedCount >= 2 || hasFollowingDataRow) else {
                 return nil
             }
         }
 
         return CSVHeaderMapping(
-            headerRecordIndex: 0,
+            headerRecordIndex: firstIndex,
             columnCount: firstRecord.fields.count,
             payloadColumn: payloadCol,
             filenameColumn: filenameCol,
@@ -723,14 +724,64 @@ struct QRBatchParser: Sendable {
 
     private nonisolated static func extractWiFiSSIDForSlug(from wifiString: String) -> String? {
         let body = String(wifiString.dropFirst(5))
-        for segment in body.split(separator: ";") {
-            if segment.hasPrefix("S:") || segment.hasPrefix("s:") {
-                let ssid = String(segment.dropFirst(2)).trimmingCharacters(in: .whitespacesAndNewlines)
+        var index = body.startIndex
+
+        while index < body.endIndex {
+            if body[index] == ";" {
+                index = body.index(after: index)
+                continue
+            }
+
+            let keyStart = index
+            var colonIndex: String.Index?
+            while index < body.endIndex {
+                let ch = body[index]
+                if ch == ":" {
+                    colonIndex = index
+                    index = body.index(after: index)
+                    break
+                } else if ch == ";" {
+                    index = body.index(after: index)
+                    break
+                }
+                index = body.index(after: index)
+            }
+
+            guard let foundColon = colonIndex else { continue }
+            let key = String(body[keyStart..<foundColon])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .uppercased()
+
+            var value = ""
+            while index < body.endIndex {
+                let ch = body[index]
+                if ch == ";" {
+                    index = body.index(after: index)
+                    break
+                }
+                if ch == "\\" {
+                    let next = body.index(after: index)
+                    if next < body.endIndex {
+                        let escaped = body[next]
+                        if escaped == "\\" || escaped == ";" || escaped == ":" || escaped == "," || escaped == "\"" {
+                            value.append(escaped)
+                            index = body.index(after: next)
+                            continue
+                        }
+                    }
+                }
+                value.append(ch)
+                index = body.index(after: index)
+            }
+
+            if key == "S" {
+                let ssid = value.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !ssid.isEmpty {
                     return ssid
                 }
             }
         }
+
         return nil
     }
 }

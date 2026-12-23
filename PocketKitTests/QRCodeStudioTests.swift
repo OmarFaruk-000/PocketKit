@@ -235,7 +235,7 @@ final class QRCodeStudioTests: XCTestCase {
     func testByteCapacityBudgets() {
         XCTAssertEqual(QRCodeService.byteCapacity(for: .low, hasLogo: false), 2200)
         XCTAssertEqual(QRCodeService.byteCapacity(for: .medium, hasLogo: false), 2200)
-        XCTAssertEqual(QRCodeService.byteCapacity(for: .quartile, hasLogo: false), 2200)
+        XCTAssertEqual(QRCodeService.byteCapacity(for: .quartile, hasLogo: false), 1650)
         XCTAssertEqual(QRCodeService.byteCapacity(for: .high, hasLogo: false), 1250)
         XCTAssertEqual(QRCodeService.byteCapacity(for: .low, hasLogo: true), 1250)
     }

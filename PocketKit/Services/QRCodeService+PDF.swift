@@ -19,6 +19,9 @@ extension QRCodeService {
     /// without a caption; expands height proportionally when captioned).
     nonisolated static let defaultPDFPageDimension: CGFloat = 512
 
+    /// Shared thread-safe CoreImage context reused across off-main-actor QR matrix extractions.
+    private nonisolated static let sharedCIContext = CIContext()
+
     // MARK: - Sendable PDF Render Job
 
     struct PDFRGBAColor: Sendable, Hashable {
@@ -372,7 +375,19 @@ extension QRCodeService {
                 ctx.fill(drawRect)
 
             case .customImage(let customImage):
-                ctx.draw(customImage, in: drawRect)
+                if job.colorSpace == .grayscale || job.colorSpace == .cmyk {
+                    let calibrated = calibrateCustomLogoForPDF(
+                        customImage,
+                        colorSpace: job.colorSpace,
+                        targetColorSpace: targetColorSpace
+                    )
+                    if let alphaMask = calibrated.alphaMask {
+                        ctx.clip(to: drawRect, mask: alphaMask)
+                    }
+                    ctx.draw(calibrated.image, in: drawRect)
+                } else {
+                    ctx.draw(customImage, in: drawRect)
+                }
             }
             ctx.restoreGState()
         }
@@ -395,6 +410,175 @@ extension QRCodeService {
     }
 
     // MARK: - Color Space Calibration (sRGB, Print-Safe CMYK, Grayscale)
+
+    /// Calibrates a custom center logo `CGImage` into `targetColorSpace` (`.grayscale` or `.cmyk`)
+    /// while preserving crisp alpha transparency via an unpremultiplied straight-RGB conversion
+    /// paired with a separate 8-bit `DeviceGray` soft alpha mask for `CGContext.clip(to:mask:)`.
+    private nonisolated static func calibrateCustomLogoForPDF(
+        _ customImage: CGImage,
+        colorSpace: QRPDFColorSpace,
+        targetColorSpace: CGColorSpace
+    ) -> (image: CGImage, alphaMask: CGImage?) {
+        guard colorSpace == .grayscale || colorSpace == .cmyk else {
+            return (customImage, nil)
+        }
+
+        let width = customImage.width
+        let height = customImage.height
+        guard width > 0, height > 0 else {
+            return (customImage, nil)
+        }
+
+        let sourceHasAlpha: Bool
+        switch customImage.alphaInfo {
+        case .none, .noneSkipFirst, .noneSkipLast:
+            sourceHasAlpha = false
+        default:
+            sourceHasAlpha = true
+        }
+
+        // Fast path for opaque logos: CoreGraphics ICC-converts directly into targetColorSpace.
+        if !sourceHasAlpha {
+            if let converted = renderOpaqueImage(customImage, into: targetColorSpace) {
+                return (converted, nil)
+            }
+            return (customImage, nil)
+        }
+
+        // Render source into 8-bit premultiplied sRGB so we can separate an 8-bit DeviceGray
+        // alpha mask and unpremultiply RGB channels prior to ICC conversion into Gray/CMYK.
+        let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        let rgbaBytesPerRow = width * 4
+        var rgbaPixels = [UInt8](repeating: 0, count: height * rgbaBytesPerRow)
+
+        let extractedRGBA: Bool = rgbaPixels.withUnsafeMutableBytes { rawBuffer in
+            guard let baseAddress = rawBuffer.baseAddress,
+                  let rgbaCtx = CGContext(
+                      data: baseAddress,
+                      width: width,
+                      height: height,
+                      bitsPerComponent: 8,
+                      bytesPerRow: rgbaBytesPerRow,
+                      space: srgbSpace,
+                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                  ) else {
+                return false
+            }
+            rgbaCtx.interpolationQuality = .high
+            rgbaCtx.draw(customImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+
+        guard extractedRGBA else {
+            if let converted = renderOpaqueImage(customImage, into: targetColorSpace) {
+                return (converted, nil)
+            }
+            return (customImage, nil)
+        }
+
+        let pixelCount = width * height
+        var alphaBytes = [UInt8](repeating: 255, count: pixelCount)
+        var opaqueRGBX = [UInt8](repeating: 255, count: pixelCount * 4)
+        var hasAnyTransparency = false
+
+        for i in 0..<pixelCount {
+            let base = i * 4
+            let a = rgbaPixels[base + 3]
+            alphaBytes[i] = a
+            if a < 255 {
+                hasAnyTransparency = true
+            }
+            if a == 255 {
+                opaqueRGBX[base] = rgbaPixels[base]
+                opaqueRGBX[base + 1] = rgbaPixels[base + 1]
+                opaqueRGBX[base + 2] = rgbaPixels[base + 2]
+                opaqueRGBX[base + 3] = 255
+            } else if a > 0 {
+                let alphaInt = Int(a)
+                let half = alphaInt / 2
+                opaqueRGBX[base] = UInt8(min(255, (Int(rgbaPixels[base]) * 255 + half) / alphaInt))
+                opaqueRGBX[base + 1] = UInt8(min(255, (Int(rgbaPixels[base + 1]) * 255 + half) / alphaInt))
+                opaqueRGBX[base + 2] = UInt8(min(255, (Int(rgbaPixels[base + 2]) * 255 + half) / alphaInt))
+                opaqueRGBX[base + 3] = 255
+            } else {
+                opaqueRGBX[base] = 255
+                opaqueRGBX[base + 1] = 255
+                opaqueRGBX[base + 2] = 255
+                opaqueRGBX[base + 3] = 255
+            }
+        }
+
+        if !hasAnyTransparency {
+            if let converted = renderOpaqueImage(customImage, into: targetColorSpace) {
+                return (converted, nil)
+            }
+            return (customImage, nil)
+        }
+
+        let opaqueRGBData = Data(opaqueRGBX)
+        guard let rgbProvider = CGDataProvider(data: opaqueRGBData as CFData),
+              let opaqueRGBImage = CGImage(
+                  width: width,
+                  height: height,
+                  bitsPerComponent: 8,
+                  bitsPerPixel: 32,
+                  bytesPerRow: rgbaBytesPerRow,
+                  space: srgbSpace,
+                  bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+                  provider: rgbProvider,
+                  decode: nil,
+                  shouldInterpolate: true,
+                  intent: .defaultIntent
+              ),
+              let calibratedImage = renderOpaqueImage(opaqueRGBImage, into: targetColorSpace) else {
+            return (customImage, nil)
+        }
+
+        let alphaData = Data(alphaBytes)
+        let alphaMask: CGImage?
+        if let alphaProvider = CGDataProvider(data: alphaData as CFData) {
+            alphaMask = CGImage(
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bitsPerPixel: 8,
+                bytesPerRow: width,
+                space: CGColorSpaceCreateDeviceGray(),
+                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
+                provider: alphaProvider,
+                decode: nil,
+                shouldInterpolate: true,
+                intent: .defaultIntent
+            )
+        } else {
+            alphaMask = nil
+        }
+
+        return (calibratedImage, alphaMask)
+    }
+
+    private nonisolated static func renderOpaqueImage(
+        _ image: CGImage,
+        into targetColorSpace: CGColorSpace
+    ) -> CGImage? {
+        let width = image.width
+        let height = image.height
+        guard width > 0, height > 0 else { return nil }
+        guard let ctx = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: targetColorSpace,
+            bitmapInfo: CGImageAlphaInfo.none.rawValue
+        ) else {
+            return nil
+        }
+        ctx.interpolationQuality = .high
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return ctx.makeImage()
+    }
 
     private nonisolated static func makePDFColorSpace(for colorSpace: QRPDFColorSpace) -> CGColorSpace {
         switch colorSpace {
@@ -498,8 +682,7 @@ extension QRCodeService {
         let height = Int(extent.height)
         guard width > 0, height > 0 else { return [] }
 
-        let ciContext = CIContext()
-        guard let cgImage = ciContext.createCGImage(outputCIImage, from: extent) else {
+        guard let cgImage = sharedCIContext.createCGImage(outputCIImage, from: extent) else {
             return []
         }
 

@@ -36,6 +36,11 @@ final class QRCodeService {
     /// (retained for backward compatibility with existing tests).
     static let maxLogoOverlayFraction: CGFloat = 0.22
 
+    /// Mathematically exact WCAG 2.1 equal-contrast luminance midpoint
+    /// (`sqrt(1.05 * 0.05) - 0.05 ≈ 0.1791`) where pure white and pure black
+    /// achieve identical contrast ratios against a backdrop.
+    nonisolated static let wcagEqualContrastLuminanceMidpoint: CGFloat = 0.1791
+
     private init() {}
 
     enum ResolvedCenterMark {
@@ -192,7 +197,22 @@ final class QRCodeService {
         let fg = NSColor(foreground).usingColorSpace(.sRGB) ?? .black
         let bg = NSColor(background).usingColorSpace(.sRGB) ?? .white
 
-        let fgLuminance = calculateLuminance(r: fg.redComponent, g: fg.greenComponent, b: fg.blueComponent)
+        let fgR: CGFloat
+        let fgG: CGFloat
+        let fgB: CGFloat
+        let fgAlpha = min(1, max(0, fg.alphaComponent))
+        if fgAlpha < 0.999 {
+            let invAlpha = 1 - fgAlpha
+            fgR = fg.redComponent * fgAlpha + bg.redComponent * invAlpha
+            fgG = fg.greenComponent * fgAlpha + bg.greenComponent * invAlpha
+            fgB = fg.blueComponent * fgAlpha + bg.blueComponent * invAlpha
+        } else {
+            fgR = fg.redComponent
+            fgG = fg.greenComponent
+            fgB = fg.blueComponent
+        }
+
+        let fgLuminance = calculateLuminance(r: fgR, g: fgG, b: fgB)
         let bgLuminance = calculateLuminance(r: bg.redComponent, g: bg.greenComponent, b: bg.blueComponent)
 
         let lighter = max(fgLuminance, bgLuminance)
@@ -203,7 +223,7 @@ final class QRCodeService {
 
     private func calculateLuminance(r: CGFloat, g: CGFloat, b: CGFloat) -> CGFloat {
         func toLinear(_ c: CGFloat) -> CGFloat {
-            return c <= 0.03928 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+            return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
         }
         return 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b)
     }
@@ -237,10 +257,21 @@ extension QRCodeService {
             .replacingOccurrences(of: ",", with: "\\,")
     }
 
+    /// Sanitizes a vCard URI value (`URL:`, `X-SOCIALPROFILE:`, etc.) by stripping
+    /// CR/LF line breaks and trimming surrounding whitespace without backslash-escaping
+    /// URI syntax delimiters such as `,` or `;`.
+    nonisolated static func sanitizeVCardURI(_ string: String) -> String {
+        string
+            .replacingOccurrences(of: "\r", with: "")
+            .replacingOccurrences(of: "\n", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     /// Safe UTF-8 byte budget per error-correction level. Keeps generated
     /// modules dense-but-scannable and gives a deterministic guardrail.
     nonisolated static func byteCapacity(for level: QRCorrectionLevel, hasLogo: Bool) -> Int {
         if hasLogo || level == .high { return 1250 }
+        if level == .quartile { return 1650 }
         return 2200
     }
 
@@ -275,7 +306,7 @@ extension QRCodeService {
         let year = components.year ?? 2000
         let month = components.month ?? 1
         let day = components.day ?? 1
-        return String(format: "%04d-%02d-%02d", year, month, day)
+        return String(format: "%04d-%02d-%02d", locale: Locale(identifier: "en_US_POSIX"), year, month, day)
     }
 
     /// Normalizes vCard `BDAY` values (`YYYY-MM-DD`, `YYYYMMDD`, or ISO-8601 prefix)
@@ -339,7 +370,7 @@ extension QRCodeService {
         guard verified.year == year, verified.month == month, verified.day == day else {
             return ""
         }
-        return String(format: "%04d-%02d-%02d", year, month, day)
+        return String(format: "%04d-%02d-%02d", locale: Locale(identifier: "en_US_POSIX"), year, month, day)
     }
 
     /// Parses a Gregorian `YYYY-MM-DD` vCard `BDAY` string back into a local-noon `Date`.

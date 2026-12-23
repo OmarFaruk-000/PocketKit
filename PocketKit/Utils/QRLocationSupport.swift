@@ -48,23 +48,39 @@ final class QRNetworkReachability {
 
 @MainActor
 final class QRLocationRequestHelper: NSObject, CLLocationManagerDelegate {
-    enum Outcome {
+    enum Outcome: Equatable, Sendable {
         case located(latitude: Double, longitude: Double)
         case denied
         case unavailable
+        case timedOut(String)
     }
+
+    nonisolated static let defaultTimeoutDuration: Duration = .seconds(15)
+    nonisolated static let timeoutFailureMessage = "Location request timed out. Try again or enter coordinates manually."
 
     // The manager is created lazily on the first `My Location` tap so that merely
     // opening the Location template never touches Core Location.
-    private var manager: CLLocationManager?
+    nonisolated(unsafe) private var manager: CLLocationManager?
+    nonisolated(unsafe) private var timeoutTask: Task<Void, Never>?
     private var completion: (@MainActor (Outcome) -> Void)?
+    private var activeTimeoutDuration: Duration = QRLocationRequestHelper.defaultTimeoutDuration
     private var isAwaitingAuthorization = false
+
+    deinit {
+        timeoutTask?.cancel()
+        manager?.stopUpdatingLocation()
+        manager?.delegate = nil
+    }
 
     var isRequestInFlight: Bool { completion != nil }
 
-    func requestCurrentLocation(completion: @escaping @MainActor (Outcome) -> Void) {
+    func requestCurrentLocation(
+        timeout: Duration = QRLocationRequestHelper.defaultTimeoutDuration,
+        completion: @escaping @MainActor (Outcome) -> Void
+    ) {
         guard self.completion == nil else { return }
         self.completion = completion
+        self.activeTimeoutDuration = timeout
 
         let activeManager: CLLocationManager
         if let existing = manager {
@@ -72,10 +88,10 @@ final class QRLocationRequestHelper: NSObject, CLLocationManagerDelegate {
         } else {
             let created = CLLocationManager()
             created.desiredAccuracy = kCLLocationAccuracyNearestTenMeters
-            created.delegate = self
             manager = created
             activeManager = created
         }
+        activeManager.delegate = self
 
         switch activeManager.authorizationStatus {
         case .notDetermined:
@@ -84,11 +100,41 @@ final class QRLocationRequestHelper: NSObject, CLLocationManagerDelegate {
         case .denied, .restricted:
             finish(.denied)
         default:
+            startTimeoutTask(duration: timeout)
             activeManager.requestLocation()
         }
     }
 
+    /// Cancels any in-flight Core Location request and timeout cleanly without
+    /// invoking the pending completion handler or emitting an error banner.
+    @MainActor
+    func cancel() {
+        timeoutTask?.cancel()
+        timeoutTask = nil
+        manager?.stopUpdatingLocation()
+        manager?.delegate = nil
+        completion = nil
+        isAwaitingAuthorization = false
+    }
+
+    private func startTimeoutTask(duration: Duration) {
+        timeoutTask?.cancel()
+        timeoutTask = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(for: duration)
+            } catch {
+                return
+            }
+            guard !Task.isCancelled, let self, self.completion != nil else { return }
+            self.finish(.timedOut(Self.timeoutFailureMessage))
+        }
+    }
+
     private func finish(_ outcome: Outcome) {
+        timeoutTask?.cancel()
+        timeoutTask = nil
+        manager?.stopUpdatingLocation()
+        manager?.delegate = nil
         let pending = completion
         completion = nil
         isAwaitingAuthorization = false
@@ -106,15 +152,18 @@ final class QRLocationRequestHelper: NSObject, CLLocationManagerDelegate {
             finish(.denied)
         default:
             isAwaitingAuthorization = false
+            startTimeoutTask(duration: activeTimeoutDuration)
             manager?.requestLocation()
         }
     }
 
     private func handleLocation(latitude: Double, longitude: Double) {
+        guard completion != nil else { return }
         finish(.located(latitude: latitude, longitude: longitude))
     }
 
     private func handleFailure(isDenied: Bool) {
+        guard completion != nil else { return }
         finish(isDenied ? .denied : .unavailable)
     }
 

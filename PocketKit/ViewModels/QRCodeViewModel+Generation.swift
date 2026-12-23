@@ -65,83 +65,103 @@ extension QRCodeViewModel {
             let escapedPassword = QRCodeService.escapeWifiString(wifiPassword)
             return "WIFI:T:\(security.wireToken);S:\(escapedSSID);P:\(escapedPassword);H:\(wifiIsHidden ? "true" : "false");;"
         case .vcard:
-            var lines = ["BEGIN:VCARD", "VERSION:3.0"]
-            let first = contactFirstName.trimmingCharacters(in: .whitespacesAndNewlines)
-            let last = contactLastName.trimmingCharacters(in: .whitespacesAndNewlines)
-            let org = contactOrganization.trimmingCharacters(in: .whitespacesAndNewlines)
-            let dept = contactDepartment.trimmingCharacters(in: .whitespacesAndNewlines)
-            let title = contactTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-            let mobilePhone = contactPhone.trimmingCharacters(in: .whitespacesAndNewlines)
-            let workPhone = contactWorkPhone.trimmingCharacters(in: .whitespacesAndNewlines)
-            let homePhone = contactHomePhone.trimmingCharacters(in: .whitespacesAndNewlines)
-            let email = contactEmail.trimmingCharacters(in: .whitespacesAndNewlines)
-            let website = contactWebsite.trimmingCharacters(in: .whitespacesAndNewlines)
-            let street = contactStreet.trimmingCharacters(in: .whitespacesAndNewlines)
-            let city = contactCity.trimmingCharacters(in: .whitespacesAndNewlines)
-            let state = contactState.trimmingCharacters(in: .whitespacesAndNewlines)
-            let postal = contactPostalCode.trimmingCharacters(in: .whitespacesAndNewlines)
-            let country = contactCountry.trimmingCharacters(in: .whitespacesAndNewlines)
-            let nickname = contactNickname.trimmingCharacters(in: .whitespacesAndNewlines)
-            let linkedIn = contactLinkedIn.trimmingCharacters(in: .whitespacesAndNewlines)
-            let gitHub = contactGitHub.trimmingCharacters(in: .whitespacesAndNewlines)
-            let notes = contactNotes.trimmingCharacters(in: .whitespacesAndNewlines)
-
-            if !first.isEmpty || !last.isEmpty {
-                lines.append("N:\(QRCodeService.escapeVCardString(last));\(QRCodeService.escapeVCardString(first));;;")
-                let fullName = [first, last].filter { !$0.isEmpty }.joined(separator: " ")
-                lines.append("FN:\(QRCodeService.escapeVCardString(fullName))")
-            }
-            if !org.isEmpty && !dept.isEmpty {
-                lines.append("ORG:\(QRCodeService.escapeVCardString(org));\(QRCodeService.escapeVCardString(dept))")
-            } else if !org.isEmpty {
-                lines.append("ORG:\(QRCodeService.escapeVCardString(org))")
-            } else if !dept.isEmpty {
-                lines.append("ORG:;\(QRCodeService.escapeVCardString(dept))")
-            }
-            if !title.isEmpty {
-                lines.append("TITLE:\(QRCodeService.escapeVCardString(title))")
-            }
-            if !mobilePhone.isEmpty {
-                lines.append("TEL;TYPE=CELL:\(QRCodeService.escapeVCardString(mobilePhone))")
-            }
-            if !workPhone.isEmpty {
-                lines.append("TEL;TYPE=WORK:\(QRCodeService.escapeVCardString(workPhone))")
-            }
-            if !homePhone.isEmpty {
-                lines.append("TEL;TYPE=HOME:\(QRCodeService.escapeVCardString(homePhone))")
-            }
-            if !email.isEmpty {
-                lines.append("EMAIL;TYPE=INTERNET:\(QRCodeService.escapeVCardString(email))")
-            }
-            if !website.isEmpty {
-                lines.append("URL:\(QRCodeService.escapeVCardString(website))")
-            }
-            if ![street, city, state, postal, country].allSatisfy(\.isEmpty) {
-                // ADR: POBox;Extended;Street;Locality;Region;PostalCode;Country
-                lines.append(
-                    "ADR;TYPE=WORK:;;\(QRCodeService.escapeVCardString(street));\(QRCodeService.escapeVCardString(city));\(QRCodeService.escapeVCardString(state));\(QRCodeService.escapeVCardString(postal));\(QRCodeService.escapeVCardString(country))"
-                )
-            }
-            if !nickname.isEmpty {
-                lines.append("NICKNAME:\(QRCodeService.escapeVCardString(nickname))")
-            }
-            if contactIncludeBirthday {
-                lines.append("BDAY:\(QRCodeService.formatVCardBirthday(contactBirthday))")
-            }
-            if !linkedIn.isEmpty {
-                lines.append("X-SOCIALPROFILE;type=linkedin:\(QRCodeService.escapeVCardString(linkedIn))")
-            }
-            if !gitHub.isEmpty {
-                lines.append("X-SOCIALPROFILE;type=github:\(QRCodeService.escapeVCardString(gitHub))")
-            }
-            if !notes.isEmpty {
-                lines.append("NOTE:\(QRCodeService.escapeVCardString(notes))")
-            }
-            lines.append("END:VCARD")
-            return lines.joined(separator: "\r\n")
+            return Self.encodeVCardPayload(currentContactPayload)
         case .email, .phoneSMS, .event, .location, .whatsapp, .social:
             return encodedTemplatePayload(for: selectedType)
         }
+    }
+
+    /// Encodes a `QRContactPayload` into a vCard 3.0 wire string (`RFC 2426`),
+    /// emitting an `FN:` fallback from `organization` (preferred) or `nickname` when
+    /// both first and last name are empty, and sanitizing URI fields without
+    /// backslash-escaping URL delimiters.
+    nonisolated static func encodeVCardPayload(
+        _ contact: QRContactPayload,
+        fallbackIfEmpty: String? = nil
+    ) -> String {
+        var lines = ["BEGIN:VCARD", "VERSION:3.0"]
+        let first = contact.firstName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let last = contact.lastName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let org = contact.organization.trimmingCharacters(in: .whitespacesAndNewlines)
+        let dept = contact.department.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = contact.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let mobilePhone = contact.mobilePhone.trimmingCharacters(in: .whitespacesAndNewlines)
+        let workPhone = contact.workPhone.trimmingCharacters(in: .whitespacesAndNewlines)
+        let homePhone = contact.homePhone.trimmingCharacters(in: .whitespacesAndNewlines)
+        let email = contact.email.trimmingCharacters(in: .whitespacesAndNewlines)
+        let website = QRCodeService.sanitizeVCardURI(contact.website)
+        let street = contact.street.trimmingCharacters(in: .whitespacesAndNewlines)
+        let city = contact.city.trimmingCharacters(in: .whitespacesAndNewlines)
+        let state = contact.state.trimmingCharacters(in: .whitespacesAndNewlines)
+        let postal = contact.postalCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        let country = contact.country.trimmingCharacters(in: .whitespacesAndNewlines)
+        let nickname = contact.nickname.trimmingCharacters(in: .whitespacesAndNewlines)
+        let birthday = contact.birthday.trimmingCharacters(in: .whitespacesAndNewlines)
+        let linkedIn = QRCodeService.sanitizeVCardURI(contact.linkedIn)
+        let gitHub = QRCodeService.sanitizeVCardURI(contact.gitHub)
+        let notes = contact.notes.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if !first.isEmpty || !last.isEmpty {
+            lines.append("N:\(QRCodeService.escapeVCardString(last));\(QRCodeService.escapeVCardString(first));;;")
+            let fullName = [first, last].filter { !$0.isEmpty }.joined(separator: " ")
+            lines.append("FN:\(QRCodeService.escapeVCardString(fullName))")
+        } else if !org.isEmpty {
+            lines.append("FN:\(QRCodeService.escapeVCardString(org))")
+        } else if !nickname.isEmpty {
+            lines.append("FN:\(QRCodeService.escapeVCardString(nickname))")
+        }
+
+        if !org.isEmpty && !dept.isEmpty {
+            lines.append("ORG:\(QRCodeService.escapeVCardString(org));\(QRCodeService.escapeVCardString(dept))")
+        } else if !org.isEmpty {
+            lines.append("ORG:\(QRCodeService.escapeVCardString(org))")
+        } else if !dept.isEmpty {
+            lines.append("ORG:;\(QRCodeService.escapeVCardString(dept))")
+        }
+        if !title.isEmpty {
+            lines.append("TITLE:\(QRCodeService.escapeVCardString(title))")
+        }
+        if !mobilePhone.isEmpty {
+            lines.append("TEL;TYPE=CELL:\(QRCodeService.escapeVCardString(mobilePhone))")
+        }
+        if !workPhone.isEmpty {
+            lines.append("TEL;TYPE=WORK:\(QRCodeService.escapeVCardString(workPhone))")
+        }
+        if !homePhone.isEmpty {
+            lines.append("TEL;TYPE=HOME:\(QRCodeService.escapeVCardString(homePhone))")
+        }
+        if !email.isEmpty {
+            lines.append("EMAIL;TYPE=INTERNET:\(QRCodeService.escapeVCardString(email))")
+        }
+        if !website.isEmpty {
+            lines.append("URL:\(website)")
+        }
+        if ![street, city, state, postal, country].allSatisfy(\.isEmpty) {
+            // ADR: POBox;Extended;Street;Locality;Region;PostalCode;Country
+            lines.append(
+                "ADR;TYPE=WORK:;;\(QRCodeService.escapeVCardString(street));\(QRCodeService.escapeVCardString(city));\(QRCodeService.escapeVCardString(state));\(QRCodeService.escapeVCardString(postal));\(QRCodeService.escapeVCardString(country))"
+            )
+        }
+        if !nickname.isEmpty {
+            lines.append("NICKNAME:\(QRCodeService.escapeVCardString(nickname))")
+        }
+        if !birthday.isEmpty {
+            lines.append("BDAY:\(birthday)")
+        }
+        if !linkedIn.isEmpty {
+            lines.append("X-SOCIALPROFILE;type=linkedin:\(linkedIn)")
+        }
+        if !gitHub.isEmpty {
+            lines.append("X-SOCIALPROFILE;type=github:\(gitHub)")
+        }
+        if !notes.isEmpty {
+            lines.append("NOTE:\(QRCodeService.escapeVCardString(notes))")
+        }
+        lines.append("END:VCARD")
+        if let fallbackIfEmpty, lines.count <= 3 {
+            return fallbackIfEmpty
+        }
+        return lines.joined(separator: "\r\n")
     }
 
     /// Exact live encoded payload string for the active mode, or empty string
@@ -159,6 +179,8 @@ extension QRCodeViewModel {
         // Increment counter immediately to invalidate previous tasks
         let currentGeneration = generationCounter + 1
         generationCounter = currentGeneration
+        generationTask?.cancel()
+        generationTask = nil
         verificationTask?.cancel()
         verificationTask = nil
 
@@ -212,16 +234,29 @@ extension QRCodeViewModel {
 
         let isTransparentBackground = styleOptions.isTransparentBackground
 
-        Task { @MainActor [weak self] in
-            let output = await Task.detached(priority: .userInitiated) {
+        self.generationTask = Task { @MainActor [weak self] in
+            let renderTask = Task.detached(priority: .userInitiated) {
                 QRCodeService.render(job: job)
-            }.value
+            }
+            let output = await withTaskCancellationHandler {
+                await renderTask.value
+            } onCancel: {
+                renderTask.cancel()
+            }
 
+            guard !Task.isCancelled else { return }
             guard let self, self.generationCounter == currentGeneration else { return }
+            self.generationTask = nil
             self.qrImage = output.cgImage.map { NSImage(cgImage: $0, size: output.imageSize) }
             self.pngData = output.pngData
             self.svgData = output.svgString
             self.isGenerating = false
+
+            if output.cgImage == nil {
+                self.validationMessage = "Unable to generate QR code for current content and error correction level"
+                self.scanVerificationState = .idle
+                return
+            }
 
             self.scheduleScanVerification(
                 cgImage: output.cgImage,
@@ -276,14 +311,17 @@ extension QRCodeViewModel {
         }
     }
 
-    /// True when the active foreground (or gradient average) is dark enough to test against white.
+    /// True when the active foreground (or gradient average) is darker than the WCAG
+    /// equal-contrast luminance midpoint (`0.1791`) so transparent QR verification tests
+    /// against the mathematically higher-contrast backdrop (white vs. black).
     private var isDarkForegroundForTestBackdrop: Bool {
+        let threshold = QRCodeService.wcagEqualContrastLuminanceMidpoint
         let primaryLuminance = QRCodeService.shared.calculateRelativeLuminance(of: foregroundColor)
         if useGradient {
             let endLuminance = QRCodeService.shared.calculateRelativeLuminance(of: gradientEndColor)
-            return ((primaryLuminance + endLuminance) / 2.0) < 0.5
+            return ((primaryLuminance + endLuminance) / 2.0) < threshold
         }
-        return primaryLuminance < 0.5
+        return primaryLuminance < threshold
     }
 
     /// Honest primary status message backed by real Apple Vision QR decoding.
@@ -296,7 +334,7 @@ extension QRCodeViewModel {
                 return "Transparent BG • Geometry verified, check surface contrast"
             }
             let ratio = contrastRatio
-            let formatted = String(format: "%.1f", ratio)
+            let formatted = String(format: "%.1f", locale: Locale(identifier: "en_US_POSIX"), ratio)
             if ratio >= 4.5 {
                 return isForegroundDarkerThanBackground
                     ? "Scan-Verified • High Contrast (\(formatted):1)"

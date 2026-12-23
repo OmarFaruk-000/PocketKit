@@ -522,7 +522,7 @@ final class QRCodeViewModel {
             if rounded.truncatingRemainder(dividingBy: 1) == 0 {
                 return String(Int(rounded))
             }
-            return String(format: "%.1f", rounded)
+            return String(format: "%.1f", locale: Locale(identifier: "en_US_POSIX"), rounded)
         }
 
         if ratio >= 1.0 {
@@ -767,7 +767,7 @@ final class QRCodeViewModel {
             return "Transparent BG • Check surface contrast"
         }
         let ratio = contrastRatio
-        let formatted = String(format: "%.1f", ratio)
+        let formatted = String(format: "%.1f", locale: Locale(identifier: "en_US_POSIX"), ratio)
         if ratio >= 4.5 {
             return isForegroundDarkerThanBackground
                 ? "Scan Ready • High Contrast (\(formatted):1)"
@@ -801,9 +801,15 @@ final class QRCodeViewModel {
     var scanVerificationState: QRScanVerificationState = .idle
 
     func swapColors() {
+        let wasSuppressing = isSuppressingGeneration
+        isSuppressingGeneration = true
         let oldForeground = foregroundColor
         foregroundColor = backgroundColor
         backgroundColor = oldForeground
+        isSuppressingGeneration = wasSuppressing
+        if !wasSuppressing {
+            generateQRCode()
+        }
     }
 
     var qrImage: NSImage?
@@ -812,8 +818,10 @@ final class QRCodeViewModel {
     private(set) var latestFeedback: QRFeedbackBanner?
 
     var generationCounter: UInt64 = 0
-    var verificationTask: Task<Void, Never>?
-    var importTask: Task<Void, Never>?
+    @ObservationIgnored var generationTask: Task<Void, Never>?
+    @ObservationIgnored var verificationTask: Task<Void, Never>?
+    @ObservationIgnored var importTask: Task<Void, Never>?
+    @ObservationIgnored var activePrintDelegate: NSObject?
     var isSuppressingGeneration: Bool = false
 
     // MARK: - Design Undo/Redo State Hooks (implemented in QRCodeViewModel+Undo.swift)
@@ -827,6 +835,8 @@ final class QRCodeViewModel {
     @ObservationIgnored let undoRegistrationTarget = QRUndoRegistrationTarget()
     @ObservationIgnored var registeredUndoManagerUndoCount: Int = 0
     @ObservationIgnored var registeredUndoManagerRedoCount: Int = 0
+    @ObservationIgnored var undoLogoImagesByToken: [UUID: NSImage] = [:]
+    @ObservationIgnored var undoLogoTokensByIdentity: [ObjectIdentifier: UUID] = [:]
 
     // MARK: - Custom Style Presets State Hooks (implemented in QRCodeViewModel+Presets.swift)
 
@@ -895,6 +905,13 @@ final class QRCodeViewModel {
         generateQRCode()
     }
 
+    deinit {
+        generationTask?.cancel()
+        verificationTask?.cancel()
+        importTask?.cancel()
+        batchExportTask?.cancel()
+    }
+
     @MainActor
     func postFeedback(_ message: String, isError: Bool = false) {
         latestFeedback = QRFeedbackBanner(message: message, isError: isError)
@@ -903,32 +920,68 @@ final class QRCodeViewModel {
     @MainActor
     func selectLogo() {
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.png, .jpeg]
+        panel.allowedContentTypes = [.png, .jpeg, .heic, .tiff, .webP, .image]
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
 
         let targetType = self.selectedType
-        panel.begin { response in
-            guard response == .OK,
-                  let url = panel.url,
-                  let image = NSImage(contentsOf: url) else {
+        panel.begin { [weak self] response in
+            guard let self, response == .OK, let url = panel.url else {
                 return
             }
-            var config = self.centerMarkConfig(for: targetType)
-            config.customImage = image
-            config.type = .image
-            self.centerMarkByMode[targetType] = config
+
+            let didAccess = url.startAccessingSecurityScopedResource()
+            defer {
+                if didAccess {
+                    url.stopAccessingSecurityScopedResource()
+                }
+            }
+
+            let loadedImage: NSImage?
+            if let direct = NSImage(contentsOf: url),
+               direct.size.width > 0,
+               direct.size.height > 0 {
+                loadedImage = direct
+            } else if let data = try? Data(contentsOf: url),
+                      let fromData = NSImage(data: data),
+                      fromData.size.width > 0,
+                      fromData.size.height > 0 {
+                loadedImage = fromData
+            } else {
+                loadedImage = nil
+            }
+
+            guard let image = loadedImage else {
+                self.postFeedback("Unable to load logo image", isError: true)
+                return
+            }
+
             if self.selectedType == targetType {
-                self.generateQRCode()
+                self.performUndoableStyleMutation(actionName: "Choose Logo") {
+                    var config = self.centerMarkConfig(for: targetType)
+                    config.customImage = image
+                    config.type = .image
+                    self.centerMarkByMode[targetType] = config
+                }
+            } else {
+                var config = self.centerMarkConfig(for: targetType)
+                config.customImage = image
+                config.type = .image
+                self.centerMarkByMode[targetType] = config
             }
         }
     }
 
+    @MainActor
     func removeLogo() {
-        var config = centerMarkConfig(for: selectedType)
-        config.customImage = nil
-        centerMarkByMode[selectedType] = config
-        generateQRCode()
+        performUndoableStyleMutation(actionName: "Remove Logo") {
+            var config = centerMarkConfig(for: selectedType)
+            config.customImage = nil
+            if config.type == .image {
+                config.type = .none
+            }
+            centerMarkByMode[selectedType] = config
+        }
     }
 
     func applySample() {
