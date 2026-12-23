@@ -854,9 +854,16 @@ struct UnitQueryParser: Sendable {
 
             var bestByKey: [String: UnitCandidate] = [:]
 
-            func record(_ entries: [IndexedUnit]?, tier: MatchTier) {
+            func record(_ entries: [IndexedUnit]?, tier: MatchTier, applyConflictGuard: Bool) {
                 guard let entries else { return }
                 for entry in entries {
+                    if applyConflictGuard,
+                       Self.hasConflictingMixedCaseSymbol(
+                           token: normalizedCaseSensitive,
+                           candidate: entry
+                       ) {
+                        continue
+                    }
                     let key = "\(entry.category.rawValue)::\(entry.unit.id)"
                     if let existing = bestByKey[key] {
                         if tier.rawValue > existing.tier.rawValue {
@@ -868,12 +875,131 @@ struct UnitQueryParser: Sendable {
                 }
             }
 
-            record(byExactSymbol[normalizedCaseSensitive], tier: .exactSymbolCaseSensitive)
-            record(byExactAlias[normalizedCaseSensitive], tier: .exactAliasCaseSensitive)
-            record(byPrimaryLowercased[normalizedLower], tier: .primaryCaseInsensitive)
-            record(bySecondaryLowercased[normalizedLower], tier: .secondaryCaseInsensitive)
+            record(byExactSymbol[normalizedCaseSensitive], tier: .exactSymbolCaseSensitive, applyConflictGuard: false)
+            record(byExactAlias[normalizedCaseSensitive], tier: .exactAliasCaseSensitive, applyConflictGuard: false)
+            record(byPrimaryLowercased[normalizedLower], tier: .primaryCaseInsensitive, applyConflictGuard: true)
+            record(bySecondaryLowercased[normalizedLower], tier: .secondaryCaseInsensitive, applyConflictGuard: true)
 
             return Array(bestByKey.values)
+        }
+
+        private static let siMilliMegaPicoPetaUnitIDs: Set<String> = [
+            "length.mm",
+            "weight.mg",
+            "storage.mb_si",
+            "storage.pb_si",
+            "storage.mib_iec",
+            "storage.pib_iec",
+            "area.mm2",
+            "volume.ml",
+            "time.ms",
+            "rate.mbps",
+            "rate.MBps",
+            "pressure.mpa",
+            "pressure.mbar",
+            "energy.mj",
+            "power.mw_milli",
+            "power.mw_mega",
+            "freq.mhz",
+            "typo.mm"
+        ]
+
+        private static func hasConflictingMixedCaseSymbol(
+            token: String,
+            candidate: IndexedUnit
+        ) -> Bool {
+            let tokenLower = token.lowercased()
+            let tokenIsMixedCase = isMixedCaseASCII(token)
+
+            // Guard mixed-case compact "/sec" data-transfer aliases (e.g. "Mb/sec", "KB/sec", "TB/sec")
+            // where lowercase "b/" denotes bits and uppercase "B/" denotes bytes.
+            if tokenIsMixedCase,
+               candidate.category == .dataTransfer,
+               tokenLower.hasSuffix("/sec") {
+                let isByteRateUnit = candidate.unit.id == "rate.Bps"
+                    || candidate.unit.id == "rate.KBps"
+                    || candidate.unit.id == "rate.MBps"
+                    || candidate.unit.id == "rate.GBps"
+                let isBitRateUnit = candidate.unit.id == "rate.bps"
+                    || candidate.unit.id == "rate.kbps"
+                    || candidate.unit.id == "rate.mbps"
+                    || candidate.unit.id == "rate.gbps"
+                    || candidate.unit.id == "rate.tbps"
+
+                if isByteRateUnit && token.contains("b/") {
+                    return true
+                }
+                if isBitRateUnit && token.contains("B/") {
+                    return true
+                }
+            }
+
+            guard tokenLower == candidate.symbolLowercased else {
+                return false
+            }
+
+            let symbol = candidate.normalizedSymbol
+            guard token.count == symbol.count else {
+                return false
+            }
+
+            let symbolIsMixedCase = isMixedCaseASCII(symbol)
+
+            // Guard mixed-case tokens (e.g. "Mb", "mHz", "mJ", "mPa", "Mw", "pB") as well as
+            // uppercase SI-prefix inversion against 2-character mixed-case symbols (e.g. "ML" vs "mL", "MW" vs "mW").
+            let isUppercasePrefixInversion = !tokenIsMixedCase
+                && symbolIsMixedCase
+                && token.count == 2
+                && containsASCIIUppercase(token)
+
+            guard tokenIsMixedCase || isUppercasePrefixInversion else {
+                return false
+            }
+
+            // 1. Bit vs Byte conflict ('b' vs 'B') for digital storage & data transfer units.
+            if tokenIsMixedCase,
+               candidate.category == .digitalStorage || candidate.category == .dataTransfer {
+                for (tokenChar, symbolChar) in zip(token, symbol) {
+                    if (tokenChar == "b" && symbolChar == "B")
+                        || (tokenChar == "B" && symbolChar == "b") {
+                        return true
+                    }
+                }
+            }
+
+            // 2. Milli ('m') vs Mega ('M') or Pico ('p') vs Peta ('P') SI-prefix conflict.
+            if siMilliMegaPicoPetaUnitIDs.contains(candidate.unit.id),
+               let tokenFirst = token.first,
+               let symbolFirst = symbol.first {
+                if (tokenFirst == "m" && symbolFirst == "M")
+                    || (tokenFirst == "M" && symbolFirst == "m")
+                    || (tokenFirst == "p" && symbolFirst == "P")
+                    || (tokenFirst == "P" && symbolFirst == "p") {
+                    return true
+                }
+            }
+
+            return false
+        }
+
+        private static func isMixedCaseASCII(_ text: String) -> Bool {
+            var hasUpper = false
+            var hasLower = false
+            for scalar in text.unicodeScalars {
+                if scalar.value >= 65 && scalar.value <= 90 {
+                    hasUpper = true
+                } else if scalar.value >= 97 && scalar.value <= 122 {
+                    hasLower = true
+                }
+                if hasUpper && hasLower {
+                    return true
+                }
+            }
+            return false
+        }
+
+        private static func containsASCIIUppercase(_ text: String) -> Bool {
+            text.unicodeScalars.contains { $0.value >= 65 && $0.value <= 90 }
         }
 
         private static func makeEntry(
@@ -897,6 +1023,12 @@ struct UnitQueryParser: Sendable {
                 let lowerAlias = normalizedAlias.lowercased()
                 primaryAliases.insert(lowerAlias)
                 searchAliasesSet.insert(lowerAlias)
+            }
+
+            for exactExtra in extraCaseSensitiveAliases(for: unit.id) {
+                let normalizedExtra = UnitQueryParser.normalizeUnitTokenPreservingCase(exactExtra)
+                guard !normalizedExtra.isEmpty else { continue }
+                exactAliases.insert(normalizedExtra)
             }
 
             let extras = extraPrimaryAliases(for: unit.id)
@@ -930,6 +1062,29 @@ struct UnitQueryParser: Sendable {
                 nameWordsLowercased: nameWords,
                 categoryNameLowercased: categoryNameLower
             )
+        }
+
+        private static func extraCaseSensitiveAliases(for unitId: String) -> [String] {
+            switch unitId {
+            case "rate.Bps":
+                return ["Bps"]
+            case "rate.KBps":
+                return ["KBps", "KB/sec"]
+            case "rate.MBps":
+                return ["MBps", "MB/sec"]
+            case "rate.GBps":
+                return ["GBps", "GB/sec"]
+            case "rate.kbps":
+                return ["Kb/s", "Kbit/s", "Kb/sec"]
+            case "rate.mbps":
+                return ["Mb/s", "Mbit/s", "Mb/sec"]
+            case "rate.gbps":
+                return ["Gb/s", "Gbit/s", "Gb/sec"]
+            case "rate.tbps":
+                return ["Tb/s", "Tbit/s", "Tb/sec"]
+            default:
+                return []
+            }
         }
 
         private static func extraPrimaryAliases(for unitId: String) -> [String] {

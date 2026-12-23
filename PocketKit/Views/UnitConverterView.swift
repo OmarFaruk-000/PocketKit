@@ -137,6 +137,7 @@ struct UnitConverterView: View {
         let fromUnitIndex: Int
         let toUnitIndex: Int
         let selectedCategory: ConversionCategory
+        let activeInputSide: UnitConverterViewModel.ActiveInputSide
         let canUndo: Bool
         let canRedo: Bool
     }
@@ -180,6 +181,7 @@ struct UnitConverterView: View {
             fromUnitIndex: viewModel.fromUnitIndex,
             toUnitIndex: viewModel.toUnitIndex,
             selectedCategory: viewModel.selectedCategory,
+            activeInputSide: viewModel.activeInputSide,
             canUndo: viewModel.canUndo,
             canRedo: viewModel.canRedo
         )
@@ -227,9 +229,8 @@ struct UnitConverterView: View {
                             PasteboardHelper.copy(text: value)
                             triggerFeedback("Copied \(value)")
                         },
-                        onSetAsSource: { index, value in
-                            viewModel.fromUnitIndex = index
-                            viewModel.fromValueString = value.replacingOccurrences(of: ",", with: "")
+                        onSetAsSource: { index, _ in
+                            viewModel.setSourceFromCompare(unitIndex: index)
                             triggerFeedback("Source set to \(viewModel.fromUnit.symbol)")
                         },
                         onSetAsTarget: { index in
@@ -266,6 +267,7 @@ struct UnitConverterView: View {
             if !isPresented && !showBulkDeleteConfirmation {
                 viewModel.isEditingHistory = false
                 viewModel.deselectAllHistory()
+                viewModel.historySearchText = ""
             }
         }
         .alert("Numbers & Math Only", isPresented: $showInvalidInputAlert) {
@@ -290,6 +292,7 @@ struct UnitConverterView: View {
                 if !isHistoryPresented {
                     viewModel.isEditingHistory = false
                     viewModel.deselectAllHistory()
+                    viewModel.historySearchText = ""
                 }
                 triggerFeedback("Deleted \(count) \(count == 1 ? "entry" : "entries")")
             }
@@ -297,6 +300,7 @@ struct UnitConverterView: View {
                 if !isHistoryPresented {
                     viewModel.isEditingHistory = false
                     viewModel.deselectAllHistory()
+                    viewModel.historySearchText = ""
                 }
             }
         } message: {
@@ -387,7 +391,7 @@ struct UnitConverterView: View {
 
     private func syncCommandTarget() {
         commandTarget.canSave = viewModel.makeRecord() != nil
-        commandTarget.canCopyResult = !viewModel.toValueString.isEmpty
+        commandTarget.canCopyResult = !viewModel.fromValueString.isEmpty && !viewModel.toValueString.isEmpty
         commandTarget.canSwap = viewModel.fromUnitIndex != viewModel.toUnitIndex
         commandTarget.canUndo = viewModel.canUndo
         commandTarget.canRedo = viewModel.canRedo
@@ -447,22 +451,33 @@ struct UnitConverterView: View {
     }
 
     private func handleSaveToHistory() {
-        if viewModel.saveCurrentToHistory() != nil {
+        switch viewModel.saveCurrentToHistoryOutcome() {
+        case .saved:
             triggerFeedback("Saved to history")
-        } else {
+        case .duplicate:
+            triggerFeedback("Already saved in history")
+        case .invalid:
             triggerFeedback("Nothing to save", isError: true)
         }
     }
 
     private func handleCopyResult() {
-        guard !viewModel.toValueString.isEmpty else { return }
-        PasteboardHelper.copy(text: viewModel.toValueString)
-        triggerFeedback("Copied \(viewModel.toValueString)")
+        let resultText = viewModel.activeInputSide == .target
+            ? viewModel.fromValueString
+            : viewModel.toValueString
+        guard !resultText.isEmpty else { return }
+        PasteboardHelper.copy(text: resultText)
+        triggerFeedback("Copied \(resultText)")
     }
 
     private func handleCopyEquation() {
-        guard !viewModel.toValueString.isEmpty else { return }
-        let equation = "\(viewModel.fromValueString) \(viewModel.fromUnit.symbol) = \(viewModel.toValueString) \(viewModel.toUnit.symbol)"
+        guard !viewModel.fromValueString.isEmpty, !viewModel.toValueString.isEmpty else { return }
+        let equation: String
+        if viewModel.activeInputSide == .target {
+            equation = "\(viewModel.toValueString) \(viewModel.toUnit.symbol) = \(viewModel.fromValueString) \(viewModel.fromUnit.symbol)"
+        } else {
+            equation = "\(viewModel.fromValueString) \(viewModel.fromUnit.symbol) = \(viewModel.toValueString) \(viewModel.toUnit.symbol)"
+        }
         PasteboardHelper.copy(text: equation)
         triggerFeedback("Copied equation")
     }

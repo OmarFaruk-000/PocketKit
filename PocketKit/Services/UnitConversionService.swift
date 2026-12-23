@@ -12,6 +12,7 @@ final class UnitConversionService: Sendable {
     private static let cssPixelInMeters: Double = 0.0254 / 96.0
     nonisolated private static let relativeIntegerSnapTolerance: Double = 1e-12
     private static let absoluteZeroToleranceKelvin: Double = -1e-9
+    nonisolated private static let posixLocale = Locale(identifier: "en_US_POSIX")
 
     private init() {}
 
@@ -81,21 +82,37 @@ final class UnitConversionService: Sendable {
         let precision = max(0, decimalPrecision)
 
         if abs(value) >= 1e12 || (abs(value) > 0 && abs(value) < pow(10.0, -Double(precision))) {
-            let formatter = NumberFormatter()
-            formatter.numberStyle = .scientific
-            formatter.positiveFormat = "0.00e+00"
-            formatter.maximumFractionDigits = precision
-            formatter.exponentSymbol = "e"
-            return formatter.string(from: NSNumber(value: value)) ?? "\(value)"
+            return formatScientific(value, precision: precision)
         }
 
         let formatter = NumberFormatter()
+        formatter.locale = Self.posixLocale
         formatter.numberStyle = .decimal
+        formatter.decimalSeparator = "."
+        formatter.groupingSeparator = ","
+        formatter.groupingSize = 3
+        formatter.usesGroupingSeparator = true
         formatter.minimumFractionDigits = 0
         formatter.maximumFractionDigits = precision
-        formatter.groupingSeparator = ","
-        formatter.usesGroupingSeparator = true
-        return formatter.string(from: NSNumber(value: value)) ?? String(format: "%.\(precision)f", value)
+        return formatter.string(from: NSNumber(value: value)) ?? String(format: "%.\(precision)f", locale: Self.posixLocale, value)
+    }
+
+    nonisolated private func formatScientific(_ value: Double, precision: Int) -> String {
+        let raw = String(format: "%.\(precision)e", locale: Self.posixLocale, value).lowercased()
+        guard precision > 2, let eIndex = raw.firstIndex(of: "e") else {
+            return raw
+        }
+
+        var mantissa = String(raw[..<eIndex])
+        let exponent = raw[raw.index(after: eIndex)...]
+        if let dotIndex = mantissa.firstIndex(of: ".") {
+            var fractionalDigits = mantissa.distance(from: mantissa.index(after: dotIndex), to: mantissa.endIndex)
+            while fractionalDigits > 2 && mantissa.hasSuffix("0") {
+                mantissa.removeLast()
+                fractionalDigits -= 1
+            }
+        }
+        return "\(mantissa)e\(exponent)"
     }
 
     func isBelowAbsoluteZero(value: Double, unit: NamedDimension) -> Bool {

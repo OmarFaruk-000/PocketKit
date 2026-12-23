@@ -227,6 +227,16 @@ private struct UnitCompareCard: View {
         return stripped.isEmpty ? trimmed : stripped
     }
 
+    private var storageStandardTag: String? {
+        if item.unit.id.hasSuffix("_si") {
+            return "SI"
+        }
+        if item.unit.id.hasSuffix("_iec") {
+            return "IEC"
+        }
+        return nil
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center, spacing: 6) {
@@ -241,6 +251,18 @@ private struct UnitCompareCard: View {
                 }
                 if item.isTarget {
                     activeRoleBadge("To")
+                }
+
+                if let standardTag = storageStandardTag {
+                    Text(standardTag)
+                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.tertiary)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(
+                            Color.primary.opacity(0.045),
+                            in: RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        )
                 }
 
                 Text(item.unit.symbol)
@@ -280,6 +302,7 @@ private struct UnitCompareCard: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.regular)
+                .disabled(item.isSource)
                 .help("Set \(item.unit.name) as source")
 
                 Button {

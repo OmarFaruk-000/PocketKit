@@ -85,6 +85,16 @@ struct UnitHistoryPopoverView: View {
                 resetDragSelectionState()
             }
         }
+        .onChange(of: viewModel.historySearchText) { _, _ in
+            let visibleIDs = Set(filteredItems.map(\.id))
+            let prunedSelection = viewModel.selectedHistoryIDs.intersection(visibleIDs)
+            if viewModel.selectedHistoryIDs != prunedSelection {
+                viewModel.selectedHistoryIDs = prunedSelection
+            }
+            if let anchorID = lastSelectionAnchorID, !visibleIDs.contains(anchorID) {
+                lastSelectionAnchorID = nil
+            }
+        }
     }
 
     // MARK: - Header

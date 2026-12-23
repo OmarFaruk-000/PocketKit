@@ -1077,8 +1077,26 @@ enum ConversionCategory: String, CaseIterable, Identifiable, Hashable, Sendable 
         }
     }
 
-    func unitIndex(matchingStoredName storedName: String, mode: DigitalStorageMode = .siDecimal) -> Int? {
-        let availableUnits = units(mode: mode)
+    func crossStandardUnits(primaryMode: DigitalStorageMode) -> [NamedDimension] {
+        guard self == .digitalStorage else {
+            return units(mode: primaryMode)
+        }
+        let primaryUnits = units(mode: primaryMode)
+        let alternateMode: DigitalStorageMode = (primaryMode == .siDecimal) ? .binaryIEC : .siDecimal
+        let alternateUnits = units(mode: alternateMode).filter {
+            $0.id != "storage.b" && $0.id != "storage.B"
+        }
+        return primaryUnits + alternateUnits
+    }
+
+    func unitIndex(
+        matchingStoredName storedName: String,
+        mode: DigitalStorageMode = .siDecimal,
+        includeCrossStandard: Bool = false
+    ) -> Int? {
+        let availableUnits = includeCrossStandard
+            ? crossStandardUnits(primaryMode: mode)
+            : units(mode: mode)
 
         if let exactIndex = availableUnits.firstIndex(where: { $0.name == storedName || $0.id == storedName }) {
             return exactIndex
@@ -1367,6 +1385,9 @@ struct UnitConverterSnapshot: Equatable, Sendable {
     let toUnitIndex: Int
     let fromValueString: String
     let decimalPrecision: Int
+    let typographyBasePx: Double
+    let toValueString: String
+    let activeInputSideIsTarget: Bool
 
     nonisolated init(
         category: ConversionCategory,
@@ -1374,7 +1395,10 @@ struct UnitConverterSnapshot: Equatable, Sendable {
         fromUnitIndex: Int,
         toUnitIndex: Int,
         fromValueString: String,
-        decimalPrecision: Int
+        decimalPrecision: Int,
+        typographyBasePx: Double = 16.0,
+        toValueString: String = "",
+        activeInputSideIsTarget: Bool = false
     ) {
         self.category = category
         self.digitalStorageMode = digitalStorageMode
@@ -1382,5 +1406,8 @@ struct UnitConverterSnapshot: Equatable, Sendable {
         self.toUnitIndex = toUnitIndex
         self.fromValueString = fromValueString
         self.decimalPrecision = decimalPrecision
+        self.typographyBasePx = typographyBasePx
+        self.toValueString = toValueString
+        self.activeInputSideIsTarget = activeInputSideIsTarget
     }
 }

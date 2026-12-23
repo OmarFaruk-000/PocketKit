@@ -245,7 +245,7 @@ struct UnitGuidePopoverView: View {
 
                 standardRow(
                     title: "CSS & Print Base rem",
-                    detail: "Relative typography units (rem, em) compute from your configurable root pixel size (16 px default)."
+                    detail: "Root-relative typography units (rem) compute from your configurable root pixel size (16 px default)."
                 )
             }
         }

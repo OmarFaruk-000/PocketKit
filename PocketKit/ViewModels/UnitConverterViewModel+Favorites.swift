@@ -78,6 +78,7 @@ extension UnitConverterViewModel {
         }
 
         let preChangeSnapshot = currentSnapshot()
+        let wasLengthFeetSource = (selectedCategory == .length && fromUnit.symbol == "ft")
 
         performBatchUpdate {
             selectedCategory = targetCategory
@@ -89,18 +90,37 @@ extension UnitConverterViewModel {
 
             let units = currentUnits
             if let fromIndex = units.firstIndex(where: { $0.id == pair.fromUnitID })
-                ?? targetCategory.unitIndex(matchingStoredName: pair.fromUnitName, mode: digitalStorageMode) {
+                ?? targetCategory.unitIndex(
+                    matchingStoredName: pair.fromUnitName,
+                    mode: digitalStorageMode,
+                    includeCrossStandard: true
+                ) {
                 fromUnitIndex = fromIndex
             } else {
                 fromUnitIndex = 0
             }
 
             if let toIndex = units.firstIndex(where: { $0.id == pair.toUnitID })
-                ?? targetCategory.unitIndex(matchingStoredName: pair.toUnitName, mode: digitalStorageMode) {
+                ?? targetCategory.unitIndex(
+                    matchingStoredName: pair.toUnitName,
+                    mode: digitalStorageMode,
+                    includeCrossStandard: true
+                ) {
                 toUnitIndex = toIndex
             } else {
                 toUnitIndex = units.count > 1 ? 1 : 0
             }
+
+            if wasLengthFeetSource,
+               let normalized = normalizedValueIfLeavingFeetInches(
+                   fromValueString,
+                   newCategory: selectedCategory,
+                   newFromUnit: fromUnit
+               ) {
+                fromValueString = normalized
+            }
+
+            resetActiveInputSideToSource()
         }
 
         if currentSnapshot() != preChangeSnapshot {

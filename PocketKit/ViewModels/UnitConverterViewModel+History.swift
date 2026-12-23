@@ -5,6 +5,12 @@
 
 import Foundation
 
+enum UnitSaveHistoryOutcome: Equatable, Sendable {
+    case saved(ConversionRecord)
+    case duplicate
+    case invalid
+}
+
 @MainActor
 extension UnitConverterViewModel {
     var filteredHistory: [ConversionRecord] {
@@ -23,18 +29,17 @@ extension UnitConverterViewModel {
         }
     }
 
-    /// Captures and prepends the current conversion to `history`, skipping consecutive identical entries.
-    /// Returns the newly inserted record, or `nil` if the current conversion is invalid or a duplicate of the top entry.
+    /// Captures and prepends the current conversion to `history`, distinguishing between saved, duplicate, and invalid states.
     @discardableResult
-    func saveCurrentToHistory() -> ConversionRecord? {
+    func saveCurrentToHistoryOutcome() -> UnitSaveHistoryOutcome {
         guard let record = makeRecord() else {
-            return nil
+            return .invalid
         }
 
         if persistsChanges {
             let result = storage.appendHistoryRecord(record)
             history = result.history
-            return result.didInsert ? record : nil
+            return result.didInsert ? .saved(record) : .duplicate
         }
 
         if let latest = history.first,
@@ -43,7 +48,7 @@ extension UnitConverterViewModel {
            latest.fromUnit == record.fromUnit,
            latest.toValue == record.toValue,
            latest.toUnit == record.toUnit {
-            return nil
+            return .duplicate
         }
 
         history.insert(record, at: 0)
@@ -51,7 +56,19 @@ extension UnitConverterViewModel {
             history = Array(history.prefix(HistoryStorageService.maxHistoryEntries))
         }
 
-        return record
+        return .saved(record)
+    }
+
+    /// Captures and prepends the current conversion to `history`, skipping consecutive identical entries.
+    /// Returns the newly inserted record, or `nil` if the current conversion is invalid or a duplicate of the top entry.
+    @discardableResult
+    func saveCurrentToHistory() -> ConversionRecord? {
+        switch saveCurrentToHistoryOutcome() {
+        case .saved(let record):
+            return record
+        case .duplicate, .invalid:
+            return nil
+        }
     }
 
     func deleteHistoryItem(_ record: ConversionRecord) {

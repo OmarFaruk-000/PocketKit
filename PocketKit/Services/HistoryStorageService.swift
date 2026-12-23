@@ -11,6 +11,8 @@ final class HistoryStorageService: Sendable {
     nonisolated static let maxHistoryEntries: Int = 200
     nonisolated static let shared = HistoryStorageService()
     nonisolated static let historyDidChangeNotification = Notification.Name("PocketKit.UnitConverter.HistoryDidChange")
+    nonisolated static let favoritesDidChangeNotification = Notification.Name("PocketKit.UnitConverter.FavoritesDidChange")
+    nonisolated static let preferencesDidChangeNotification = Notification.Name("PocketKit.UnitConverter.PreferencesDidChange")
     nonisolated static let storePathUserInfoKey = "storePath"
 
     nonisolated static var defaultBaseDirectoryURL: URL {
@@ -159,9 +161,10 @@ final class HistoryStorageService: Sendable {
 
     nonisolated func saveFavorites(_ favorites: [PinnedConversionPair]) {
         ioLock.lock()
-        defer { ioLock.unlock() }
-
         try? writeAtomically(favorites, to: favoritesFileURL)
+        ioLock.unlock()
+
+        postFavoritesDidChange()
     }
 
     // MARK: - Preferences
@@ -185,9 +188,10 @@ final class HistoryStorageService: Sendable {
 
     nonisolated func savePreferences(_ preferences: UnitConverterPreferences) {
         ioLock.lock()
-        defer { ioLock.unlock() }
-
         try? writeAtomically(preferences, to: preferencesFileURL)
+        ioLock.unlock()
+
+        postPreferencesDidChange()
     }
 
     // MARK: - Maintenance
@@ -203,13 +207,27 @@ final class HistoryStorageService: Sendable {
         ioLock.unlock()
 
         postHistoryDidChange()
+        postFavoritesDidChange()
+        postPreferencesDidChange()
     }
 
     // MARK: - Notifications & Corrupt File Quarantine
 
     nonisolated private func postHistoryDidChange() {
+        postStoreNotification(name: Self.historyDidChangeNotification)
+    }
+
+    nonisolated private func postFavoritesDidChange() {
+        postStoreNotification(name: Self.favoritesDidChangeNotification)
+    }
+
+    nonisolated private func postPreferencesDidChange() {
+        postStoreNotification(name: Self.preferencesDidChangeNotification)
+    }
+
+    nonisolated private func postStoreNotification(name: Notification.Name) {
         NotificationCenter.default.post(
-            name: Self.historyDidChangeNotification,
+            name: name,
             object: nil,
             userInfo: [Self.storePathUserInfoKey: baseDirectoryURL.path]
         )
