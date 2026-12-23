@@ -26,8 +26,12 @@ extension QRCodeViewModel {
         guard !trimmedName.isEmpty else { return }
 
         var savedLogoAssetID: String? = nil
-        if includeCenterMark, let customLogo = activeCenterImage {
-            savedLogoAssetID = presetStore.saveLogoImage(customLogo)
+        if includeCenterMark, centerMarkType == .image, let customLogo = activeCenterImage {
+            guard let assetID = presetStore.saveLogoImage(customLogo) else {
+                postFeedback("Failed to save preset logo", isError: true)
+                return
+            }
+            savedLogoAssetID = assetID
         }
 
         let snapshot = captureDesignSnapshot(

@@ -816,7 +816,11 @@ struct QRFolderGalleryView: View {
               itemPendingRename == nil,
               folderRenameConflict == nil,
               itemsPendingDeletion == nil,
+              !viewModel.isHistoryPopoverPresented,
+              !viewModel.isBatchSheetPresented,
+              !viewModel.isSavePresetSheetPresented,
               NSApp.keyWindow?.attachedSheet == nil,
+              NSApp.keyWindow?.sheets.isEmpty != false,
               !(NSApp.keyWindow?.firstResponder is NSTextView) else {
             return false
         }
@@ -1320,7 +1324,8 @@ private struct QRFolderItemCard: View {
                 thumbnailImage = cached
                 return
             }
-            let rendered = viewModel.savedQRThumbnailImage(for: item)
+            let rendered = await viewModel.renderSavedQRThumbnailAsync(for: item)
+            guard !Task.isCancelled else { return }
             if let rendered {
                 QRFolderGalleryView.cacheThumbnail(rendered, for: item)
             }

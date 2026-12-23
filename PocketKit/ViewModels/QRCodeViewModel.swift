@@ -456,7 +456,13 @@ final class QRCodeViewModel {
 
     /// Active custom logo rendered on the QR code when the active mode uses `.image`.
     var activeCenterImage: NSImage? {
-        centerMarkType == .image ? centerMarkConfig(for: selectedType).customImage : nil
+        activeCenterImage(for: selectedType)
+    }
+
+    /// Active custom logo for a specific QR template mode when that mode uses `.image`.
+    func activeCenterImage(for mode: QRType) -> NSImage? {
+        let config = centerMarkConfig(for: mode)
+        return config.type == .image ? config.customImage : nil
     }
 
     private static func aspectRatioDimensions(for image: NSImage) -> CGSize? {
@@ -703,7 +709,13 @@ final class QRCodeViewModel {
         }
     }
 
-    var outputDimension: CGFloat = 1024
+    var outputDimension: CGFloat = 1024 {
+        didSet {
+            if outputDimension != oldValue {
+                generateQRCode()
+            }
+        }
+    }
     var margin: CGFloat = CGFloat(QRDesignSnapshot.defaultMargin) {
         didSet { generateQRCode() }
     }
@@ -865,10 +877,14 @@ final class QRCodeViewModel {
 
     // MARK: - Batch QR Export State Hooks (implemented in QRCodeViewModel+Batch.swift)
 
+    var activeBatchByteCapacity: Int {
+        QRCodeService.byteCapacity(for: correctionLevel, hasLogo: isErrorCorrectionLocked)
+    }
+
     var isBatchSheetPresented: Bool = false
     var batchRawInput: String = "" {
         didSet {
-            batchParseResult = QRBatchParser.parse(batchRawInput)
+            refreshBatchParseResult()
             batchErrorMessage = nil
             if !isBatchExporting {
                 batchReport = nil

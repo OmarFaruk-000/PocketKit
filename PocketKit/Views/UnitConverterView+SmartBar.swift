@@ -15,6 +15,8 @@ struct UnitConverterSmartBarSection<FavoritesPopover: View, HistoryPopover: View
     let onApplySmartQuery: () -> Void
     let onCopySmartResult: (String) -> Void
     let onSelectSearchResult: (UnitSearchResult) -> Void
+    let onUndo: (() -> Void)?
+    let onRedo: (() -> Void)?
     @ViewBuilder let favoritesPopover: () -> FavoritesPopover
     @ViewBuilder let historyPopover: () -> HistoryPopover
     @ViewBuilder let guidePopover: () -> GuidePopover
@@ -29,6 +31,8 @@ struct UnitConverterSmartBarSection<FavoritesPopover: View, HistoryPopover: View
         onApplySmartQuery: @escaping () -> Void,
         onCopySmartResult: @escaping (String) -> Void,
         onSelectSearchResult: @escaping (UnitSearchResult) -> Void,
+        onUndo: (() -> Void)? = nil,
+        onRedo: (() -> Void)? = nil,
         @ViewBuilder favoritesPopover: @escaping () -> FavoritesPopover,
         @ViewBuilder historyPopover: @escaping () -> HistoryPopover,
         @ViewBuilder guidePopover: @escaping () -> GuidePopover
@@ -41,6 +45,8 @@ struct UnitConverterSmartBarSection<FavoritesPopover: View, HistoryPopover: View
         self.onApplySmartQuery = onApplySmartQuery
         self.onCopySmartResult = onCopySmartResult
         self.onSelectSearchResult = onSelectSearchResult
+        self.onUndo = onUndo
+        self.onRedo = onRedo
         self.favoritesPopover = favoritesPopover
         self.historyPopover = historyPopover
         self.guidePopover = guidePopover
@@ -78,7 +84,11 @@ struct UnitConverterSmartBarSection<FavoritesPopover: View, HistoryPopover: View
     private var toolbarActions: some View {
         HStack(spacing: 6) {
             Button {
-                viewModel.undo()
+                if let onUndo {
+                    onUndo()
+                } else {
+                    viewModel.undo()
+                }
             } label: {
                 Image(systemName: "arrow.uturn.backward")
             }
@@ -89,7 +99,11 @@ struct UnitConverterSmartBarSection<FavoritesPopover: View, HistoryPopover: View
             .accessibilityLabel("Undo")
 
             Button {
-                viewModel.redo()
+                if let onRedo {
+                    onRedo()
+                } else {
+                    viewModel.redo()
+                }
             } label: {
                 Image(systemName: "arrow.uturn.forward")
             }
@@ -272,13 +286,15 @@ struct UnitConverterSmartBarSection<FavoritesPopover: View, HistoryPopover: View
 
     @ViewBuilder
     private func smartMatchStrip(for match: UnitQueryMatch) -> some View {
+        let formattedSource = formatSmartSourceValue(for: match)
+        let isBelowZero = UnitConversionService.shared.isBelowAbsoluteZero(value: match.value, unit: match.fromUnit)
+
         HStack(spacing: 8) {
             Image(systemName: match.category.icon)
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(Color.accentColor)
 
             if let converted = match.convertedValue, let target = match.toUnit {
-                let formattedSource = viewModel.formatValue(match.value)
                 let formattedTarget = viewModel.formatValue(converted)
 
                 Text("\(formattedSource) \(match.fromUnit.symbol)  =  \(formattedTarget) \(target.symbol)")
@@ -289,6 +305,10 @@ struct UnitConverterSmartBarSection<FavoritesPopover: View, HistoryPopover: View
 
                 categoryBadge(match.category.rawValue)
                     .fixedSize()
+
+                if isBelowZero {
+                    belowAbsoluteZeroBadge
+                }
 
                 Spacer(minLength: 6)
 
@@ -306,11 +326,15 @@ struct UnitConverterSmartBarSection<FavoritesPopover: View, HistoryPopover: View
                 .controlSize(.small)
                 .fixedSize()
             } else {
-                Text("Jump to \(viewModel.formatValue(match.value)) \(match.fromUnit.name) (\(match.category.rawValue))")
+                Text("Jump to \(formattedSource) \(match.fromUnit.name) (\(match.category.rawValue))")
                     .font(PocketTypography.controlMedium.weight(.semibold).monospacedDigit())
                     .lineLimit(1)
                     .minimumScaleFactor(0.9)
                     .truncationMode(.tail)
+
+                if isBelowZero {
+                    belowAbsoluteZeroBadge
+                }
 
                 Spacer(minLength: 6)
 
@@ -332,6 +356,42 @@ struct UnitConverterSmartBarSection<FavoritesPopover: View, HistoryPopover: View
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .stroke(Color.accentColor.opacity(0.28), lineWidth: 0.75)
         )
+    }
+
+    private var belowAbsoluteZeroBadge: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 10.5, weight: .semibold))
+            Text("Below absolute zero")
+                .font(PocketTypography.meta.weight(.medium))
+        }
+        .foregroundStyle(Color.orange)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 2)
+        .background(Color.orange.opacity(0.14), in: Capsule())
+        .fixedSize()
+    }
+
+    private func formatSmartSourceValue(for match: UnitQueryMatch) -> String {
+        let trimmedRaw = match.rawValueExpression.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedRaw.isEmpty, !UnitExpressionParser.isExpression(trimmedRaw) {
+            return trimmedRaw
+        }
+
+        let normalized = match.value == 0.0 ? 0.0 : match.value
+        if normalized.isFinite,
+           normalized.truncatingRemainder(dividingBy: 1.0) == 0.0,
+           abs(normalized) <= 9_007_199_254_740_992.0 {
+            return String(Int64(normalized))
+        }
+
+        let formatter = NumberFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.numberStyle = .decimal
+        formatter.usesGroupingSeparator = false
+        formatter.minimumFractionDigits = 0
+        formatter.maximumFractionDigits = 8
+        return formatter.string(from: NSNumber(value: normalized)) ?? String(normalized)
     }
 
     private func searchResultRow(_ result: UnitSearchResult) -> some View {

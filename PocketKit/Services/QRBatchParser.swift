@@ -41,7 +41,11 @@ struct QRBatchParser: Sendable {
     /// Parses raw user text or file contents as either RFC-4180 CSV (with or without headers)
     /// or line-by-line payloads, validating UTF-8 byte capacity and producing sanitized,
     /// case-insensitively deduplicated macOS base filenames.
-    nonisolated static func parse(_ rawInput: String) -> QRBatchParseResult {
+    nonisolated static func parse(
+        _ rawInput: String,
+        maxPayloadUTF8Bytes: Int = QRBatchParser.maxQRPayloadUTF8Bytes
+    ) -> QRBatchParseResult {
+        let effectiveMaxBytes = max(1, maxPayloadUTF8Bytes)
         let normalized = normalizeInput(rawInput)
         guard !normalized.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return .empty
@@ -60,9 +64,16 @@ struct QRBatchParser: Sendable {
         let isCSVMode = shouldUseCSVMode(records: csvRecords, headerMapping: headerMapping)
 
         if isCSVMode {
-            return buildCSVResult(records: csvRecords, headerMapping: headerMapping)
+            return buildCSVResult(
+                records: csvRecords,
+                headerMapping: headerMapping,
+                maxPayloadUTF8Bytes: effectiveMaxBytes
+            )
         } else {
-            return buildLineByLineResult(normalizedInput: normalized)
+            return buildLineByLineResult(
+                normalizedInput: normalized,
+                maxPayloadUTF8Bytes: effectiveMaxBytes
+            )
         }
     }
 
@@ -411,13 +422,23 @@ struct QRBatchParser: Sendable {
 
     // MARK: - Internal CSV & Line-by-Line Result Builders
 
+    private nonisolated static func formattedByteCapacity(_ byteLimit: Int) -> String {
+        let formatter = NumberFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.numberStyle = .decimal
+        formatter.usesGroupingSeparator = true
+        return formatter.string(from: NSNumber(value: byteLimit)) ?? "\(byteLimit)"
+    }
+
     private nonisolated static func buildCSVResult(
         records: [CSVRecord],
-        headerMapping: CSVHeaderMapping?
+        headerMapping: CSVHeaderMapping?,
+        maxPayloadUTF8Bytes: Int
     ) -> QRBatchParseResult {
         var items: [QRBatchItem] = []
         var skippedRows: [QRBatchSkippedRow] = []
         var deduplicator = FilenameDeduplicator()
+        let formattedLimit = formattedByteCapacity(maxPayloadUTF8Bytes)
 
         let startIndex = headerMapping != nil ? (headerMapping!.headerRecordIndex + 1) : 0
         var maxObservedColumns = headerMapping?.columnCount ?? 1
@@ -461,12 +482,12 @@ struct QRBatchParser: Sendable {
                 continue
             }
 
-            if payload.utf8.count > maxQRPayloadUTF8Bytes {
+            if payload.utf8.count > maxPayloadUTF8Bytes {
                 skippedRows.append(
                     QRBatchSkippedRow(
                         rowNumber: record.startLineNumber,
                         rawPreview: makeRawPreview(payload),
-                        reason: "Payload exceeds QR maximum capacity (2,953 UTF-8 bytes)"
+                        reason: "Payload exceeds QR maximum capacity (\(formattedLimit) UTF-8 bytes)"
                     )
                 )
                 continue
@@ -517,7 +538,10 @@ struct QRBatchParser: Sendable {
         )
     }
 
-    private nonisolated static func buildLineByLineResult(normalizedInput: String) -> QRBatchParseResult {
+    private nonisolated static func buildLineByLineResult(
+        normalizedInput: String,
+        maxPayloadUTF8Bytes: Int
+    ) -> QRBatchParseResult {
         var rawLines = normalizedInput.components(separatedBy: "\n")
         while let last = rawLines.last,
               last.trimmingCharacters(in: CharacterSet(charactersIn: " \t")).isEmpty {
@@ -527,6 +551,7 @@ struct QRBatchParser: Sendable {
         var items: [QRBatchItem] = []
         var skippedRows: [QRBatchSkippedRow] = []
         var deduplicator = FilenameDeduplicator()
+        let formattedLimit = formattedByteCapacity(maxPayloadUTF8Bytes)
 
         for (zeroBasedIndex, rawLine) in rawLines.enumerated() {
             let rowNumber = zeroBasedIndex + 1
@@ -543,12 +568,12 @@ struct QRBatchParser: Sendable {
                 continue
             }
 
-            if payload.utf8.count > maxQRPayloadUTF8Bytes {
+            if payload.utf8.count > maxPayloadUTF8Bytes {
                 skippedRows.append(
                     QRBatchSkippedRow(
                         rowNumber: rowNumber,
                         rawPreview: makeRawPreview(payload),
-                        reason: "Payload exceeds QR maximum capacity (2,953 UTF-8 bytes)"
+                        reason: "Payload exceeds QR maximum capacity (\(formattedLimit) UTF-8 bytes)"
                     )
                 )
                 continue

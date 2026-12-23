@@ -19,11 +19,20 @@ extension QRCodeViewModel {
     https://example.com/promo-vip,Promo,VIP Offer
     """
 
+    /// Re-parses `batchRawInput` against the active Studio error-correction byte capacity.
+    func refreshBatchParseResult() {
+        batchParseResult = QRBatchParser.parse(
+            batchRawInput,
+            maxPayloadUTF8Bytes: activeBatchByteCapacity
+        )
+    }
+
     /// Presents the Batch QR Export sheet cleanly (triggered from `Export ▾` or `File → Batch Export QR Codes...` `⇧⌘B`).
     @MainActor
     func presentBatchExportSheet() {
         resignActiveTextFieldFocusIfNeeded()
         isHistoryPopoverPresented = false
+        refreshBatchParseResult()
         isBatchSheetPresented = true
     }
 
@@ -145,6 +154,7 @@ extension QRCodeViewModel {
     @MainActor
     func startBatchExport(to folderURL: URL) {
         guard !isBatchExporting else { return }
+        refreshBatchParseResult()
         let parseSnapshot = batchParseResult
         guard !parseSnapshot.items.isEmpty else { return }
 
