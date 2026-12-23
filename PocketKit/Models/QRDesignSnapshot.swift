@@ -302,7 +302,7 @@ struct QRCaptionStyleSnapshot: Sendable, Codable, Equatable {
 struct QRDesignSnapshot: Sendable, Codable, Equatable {
     nonisolated static let currentSchemaVersion: Int = 1
     nonisolated static let defaultOutputDimension: Double = 1024.0
-    nonisolated static let defaultMargin: Double = 0.0
+    nonisolated static let defaultMargin: Double = 2.0
     nonisolated static let `default` = QRDesignSnapshot()
 
     var schemaVersion: Int

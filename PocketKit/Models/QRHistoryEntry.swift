@@ -83,8 +83,7 @@ enum QRHistoryPayloadSnapshot: Codable, Sendable, Equatable {
     nonisolated var isWiFiPasswordRedacted: Bool {
         switch self {
         case .wifi(_, let encryption, _, _, _):
-            let trimmed = encryption.trimmingCharacters(in: .whitespacesAndNewlines)
-            return !trimmed.isEmpty && trimmed.caseInsensitiveCompare("None") != .orderedSame
+            return QRWiFiSecurityType.from(rawOrWireValue: encryption, hasPassword: false).requiresPassword
         case .urlOrText, .contact, .email, .phoneSMS, .event, .location, .whatsapp, .social:
             return false
         }

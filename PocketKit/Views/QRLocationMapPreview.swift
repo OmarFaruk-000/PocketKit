@@ -404,6 +404,7 @@ private struct QRLocationMKMapView: NSViewRepresentable {
         private var lastMapTapNonce: Int = 0
         private var pendingWindowRegion: MKCoordinateRegion?
         private var currentAnnotation: MKPointAnnotation?
+        nonisolated(unsafe) private var pendingSingleClickTask: Task<Void, Never>?
 
         init(
             localZoomMeters: CLLocationDistance,
@@ -413,6 +414,10 @@ private struct QRLocationMKMapView: NSViewRepresentable {
             self.localZoomMeters = localZoomMeters
             self.closeZoomLatitudeDeltaThreshold = closeZoomLatitudeDeltaThreshold
             self.onTapCoordinate = onTapCoordinate
+        }
+
+        deinit {
+            pendingSingleClickTask?.cancel()
         }
 
         func sync(
@@ -533,10 +538,26 @@ private struct QRLocationMKMapView: NSViewRepresentable {
                   let mapView = recognizer.view as? MKMapView else {
                 return
             }
+
+            let clickCount = NSApp.currentEvent?.clickCount ?? 1
+            if clickCount >= 2 {
+                pendingSingleClickTask?.cancel()
+                pendingSingleClickTask = nil
+                return
+            }
+
             let point = recognizer.location(in: mapView)
             let tapped = mapView.convert(point, toCoordinateFrom: mapView)
             guard CLLocationCoordinate2DIsValid(tapped) else { return }
-            onTapCoordinate(tapped)
+
+            pendingSingleClickTask?.cancel()
+            let delaySeconds = min(max(NSEvent.doubleClickInterval, 0.18), 0.28)
+            pendingSingleClickTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(delaySeconds))
+                guard !Task.isCancelled, let self else { return }
+                self.pendingSingleClickTask = nil
+                self.onTapCoordinate(tapped)
+            }
         }
 
         func gestureRecognizer(

@@ -891,8 +891,29 @@ final class QRCodeViewModel {
             }
         }
     }
-    var batchExportFormat: QRBatchExportFormat = .png
-    var batchUsePerRowCaption: Bool = true
+    var batchInputMode: QRBatchInputMode = .auto {
+        didSet {
+            refreshBatchParseResult()
+            batchErrorMessage = nil
+            if !isBatchExporting {
+                batchReport = nil
+            }
+        }
+    }
+    var batchExportFormat: QRBatchExportFormat = .png {
+        didSet {
+            if !isBatchExporting {
+                batchReport = nil
+            }
+        }
+    }
+    var batchUsePerRowCaption: Bool = true {
+        didSet {
+            if !isBatchExporting {
+                batchReport = nil
+            }
+        }
+    }
     var batchParseResult: QRBatchParseResult = .empty
     var isBatchExporting: Bool = false
     var batchProgress: QRBatchProgress?

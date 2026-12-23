@@ -106,6 +106,16 @@ struct QRBatchExporter: Sendable {
         let normalizedFallbackCaption = normalizeSingleLineCaption(fallbackCaptionText)
         var succeededCount = 0
         var skippedRows: [QRBatchSkippedRow] = []
+        var usedLowercasedFilenames: Set<String> = []
+        if let existingEntries = try? FileManager.default.contentsOfDirectory(
+            at: outputFolderURL,
+            includingPropertiesForKeys: nil,
+            options: []
+        ) {
+            for entryURL in existingEntries {
+                usedLowercasedFilenames.insert(entryURL.lastPathComponent.lowercased())
+            }
+        }
 
         for (index, item) in items.enumerated() {
             if Task.isCancelled {
@@ -118,7 +128,11 @@ struct QRBatchExporter: Sendable {
                 )
             }
 
-            let targetFilename = "\(item.sanitizedFilename).\(format.fileExtension)"
+            let targetFilename = uniqueExportFilename(
+                baseName: item.sanitizedFilename,
+                fileExtension: format.fileExtension,
+                existingLowercasedFilenames: &usedLowercasedFilenames
+            )
             let destinationURL = outputFolderURL.appendingPathComponent(targetFilename, isDirectory: false)
 
             let skippedRow: QRBatchSkippedRow? = autoreleasepool {
@@ -158,6 +172,36 @@ struct QRBatchExporter: Sendable {
             skippedRows: skippedRows,
             wasCancelled: false
         )
+    }
+
+    /// Resolves a non-overwriting export filename against existing lowercased entries
+    /// (case-insensitive for macOS APFS/HFS+ safety), appending `-2`, `-3`, ... on collision
+    /// and recording the chosen lowercased name into `existingLowercasedFilenames`.
+    nonisolated static func uniqueExportFilename(
+        baseName: String,
+        fileExtension: String,
+        existingLowercasedFilenames: inout Set<String>
+    ) -> String {
+        let sanitizedBase = baseName.isEmpty ? "qr-item" : baseName
+        let primary = fileExtension.isEmpty ? sanitizedBase : "\(sanitizedBase).\(fileExtension)"
+        let lowerPrimary = primary.lowercased()
+        if !existingLowercasedFilenames.contains(lowerPrimary) {
+            existingLowercasedFilenames.insert(lowerPrimary)
+            return primary
+        }
+
+        var suffix = 2
+        while true {
+            let candidate = fileExtension.isEmpty
+                ? "\(sanitizedBase)-\(suffix)"
+                : "\(sanitizedBase)-\(suffix).\(fileExtension)"
+            let lowerCandidate = candidate.lowercased()
+            if !existingLowercasedFilenames.contains(lowerCandidate) {
+                existingLowercasedFilenames.insert(lowerCandidate)
+                return candidate
+            }
+            suffix += 1
+        }
     }
 
     // MARK: - Shared Batch Render Context (Prepared Once via QRCodeService)

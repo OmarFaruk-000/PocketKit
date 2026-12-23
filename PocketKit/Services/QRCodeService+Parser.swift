@@ -759,10 +759,13 @@ extension QRCodeService {
         }
 
         guard hasCompletedVEvent,
-              !summary.isEmpty,
               let startInfo = parsedStart else {
             return nil
         }
+
+        let resolvedTitle = summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? "Untitled Event"
+            : summary
 
         let isAllDay = startInfo.isAllDay
         let startDate = startInfo.date
@@ -777,7 +780,7 @@ extension QRCodeService {
 
         return .event(
             QREventPayload(
-                title: summary,
+                title: resolvedTitle,
                 location: location,
                 isAllDay: isAllDay,
                 startDate: startDate,
@@ -1246,7 +1249,7 @@ extension QRCodeService {
 
     private nonisolated static func splitHTTPURLComponents(
         _ urlString: String
-    ) -> (host: String, path: String, rawQuery: String)? {
+    ) -> (host: String, path: String, rawQuery: String, rawFragment: String)? {
         let afterScheme: String
         if urlString.count > 8, urlString.prefix(8).caseInsensitiveCompare("https://") == .orderedSame {
             afterScheme = String(urlString.dropFirst(8))
@@ -1256,10 +1259,11 @@ extension QRCodeService {
             return nil
         }
 
-        let beforeFragment = afterScheme
-            .split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)
-            .first
-            .map(String.init) ?? afterScheme
+        let fragmentParts = afterScheme.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)
+        let beforeFragment = String(fragmentParts[0])
+        let rawFragment = fragmentParts.count > 1
+            ? String(fragmentParts[1]).trimmingCharacters(in: .whitespacesAndNewlines)
+            : ""
 
         let queryParts = beforeFragment.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
         let authorityAndPath = String(queryParts[0])
@@ -1281,7 +1285,7 @@ extension QRCodeService {
             .lowercased()
         guard !host.isEmpty else { return nil }
 
-        return (host, path, rawQuery)
+        return (host, path, rawQuery, rawFragment)
     }
 
     private nonisolated static func isGoogleMapsHostAndPath(host: String, path: String) -> Bool {
@@ -1603,7 +1607,9 @@ extension QRCodeService {
     ]
 
     private nonisolated static func parseSocialPayload(_ trimmed: String) -> QRDecodedImportPayload? {
-        guard let urlParts = splitHTTPURLComponents(trimmed) else {
+        guard let urlParts = splitHTTPURLComponents(trimmed),
+              urlParts.rawQuery.isEmpty,
+              urlParts.rawFragment.isEmpty else {
             return nil
         }
 

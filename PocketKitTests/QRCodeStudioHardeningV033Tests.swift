@@ -2005,3 +2005,836 @@ struct QRHardeningSuite10DeepAuditV034Tests {
         #expect(socialShare.exportFilename == "PocketKit-GitHub.png")
     }
 }
+// MARK: - Suite 11: v0.3.5 Complete Audit Regressions
+
+@Suite("Suite 11 — v0.3.5 Complete Audit Regressions")
+struct QRHardeningSuite11CompleteAuditV035Tests {
+
+    // MARK: - Batch Parsing & Mode Override
+
+    @Test("Auto mode keeps plain comma text as Line-by-Line without splitting payload")
+    func batchAutoModeKeepsCommaPlainTextLineByLine() throws {
+        let result = QRBatchParser.parse("Hello, world", mode: .auto)
+        #expect(result.detectedFormatDescription == "Line-by-Line")
+        #expect(result.skippedRows.isEmpty)
+        #expect(result.items.count == 1)
+        #expect(result.items.first?.payload == "Hello, world")
+    }
+
+    @Test("Auto mode keeps geo: URI with comma coordinates as Line-by-Line")
+    func batchAutoModeKeepsGeoURILineByLine() throws {
+        let result = QRBatchParser.parse("geo:23.8103,90.4125", mode: .auto)
+        #expect(result.detectedFormatDescription == "Line-by-Line")
+        #expect(result.skippedRows.isEmpty)
+        #expect(result.items.count == 1)
+        #expect(result.items.first?.payload == "geo:23.8103,90.4125")
+    }
+
+    @Test("Auto mode keeps multi-comma postal address as Line-by-Line")
+    func batchAutoModeKeepsCommaAddressLineByLine() throws {
+        let input = "123 Main St, Dhaka, Bangladesh"
+        let result = QRBatchParser.parse(input, mode: .auto)
+        #expect(result.detectedFormatDescription == "Line-by-Line")
+        #expect(result.skippedRows.isEmpty)
+        #expect(result.items.count == 1)
+        #expect(result.items.first?.payload == input)
+    }
+
+    @Test("Auto mode keeps URL containing comma query parameter as Line-by-Line")
+    func batchAutoModeKeepsCommaQueryURLLineByLine() throws {
+        let input = "https://example.com/?tags=a,b"
+        let result = QRBatchParser.parse(input, mode: .auto)
+        #expect(result.detectedFormatDescription == "Line-by-Line")
+        #expect(result.skippedRows.isEmpty)
+        #expect(result.items.count == 1)
+        #expect(result.items.first?.payload == input)
+    }
+
+    @Test("Auto mode parses website,filename,caption CSV headers cleanly")
+    func batchAutoModeParsesWebsiteFilenameCaptionCSV() throws {
+        let csv = "website,filename,caption\nhttps://a.com,alpha,Visit"
+        let result = QRBatchParser.parse(csv, mode: .auto)
+        #expect(result.detectedFormatDescription.contains("CSV"))
+        #expect(result.skippedRows.isEmpty)
+        let item = try #require(result.items.first)
+        #expect(result.items.count == 1)
+        #expect(item.payload == "https://a.com")
+        #expect(item.sanitizedFilename == "alpha")
+        #expect(item.caption == "Visit")
+    }
+
+    @Test("Auto mode parses site,name CSV headers cleanly")
+    func batchAutoModeParsesSiteNameCSV() throws {
+        let csv = "site,name\nhttps://a.com,a"
+        let result = QRBatchParser.parse(csv, mode: .auto)
+        #expect(result.detectedFormatDescription.contains("CSV"))
+        let item = try #require(result.items.first)
+        #expect(result.items.count == 1)
+        #expect(item.payload == "https://a.com")
+        #expect(item.sanitizedFilename == "a")
+    }
+
+    @Test("Auto mode parses uri,id CSV headers cleanly")
+    func batchAutoModeParsesUriIdCSV() throws {
+        let csv = "uri,id\nhttps://a.com,1"
+        let result = QRBatchParser.parse(csv, mode: .auto)
+        #expect(result.detectedFormatDescription.contains("CSV"))
+        let item = try #require(result.items.first)
+        #expect(result.items.count == 1)
+        #expect(item.payload == "https://a.com")
+        #expect(item.sanitizedFilename == "1")
+    }
+
+    @Test("Auto mode parses value,slug CSV headers cleanly")
+    func batchAutoModeParsesValueSlugCSV() throws {
+        let csv = "value,slug\nHello,hi"
+        let result = QRBatchParser.parse(csv, mode: .auto)
+        #expect(result.detectedFormatDescription.contains("CSV"))
+        let item = try #require(result.items.first)
+        #expect(result.items.count == 1)
+        #expect(item.payload == "Hello")
+        #expect(item.sanitizedFilename == "hi")
+    }
+
+    @Test("Explicit .lineByLine mode forces valid CSV input to remain Line-by-Line")
+    func batchModeLineByLineForcesValidCSVToLineByLine() throws {
+        let csv = "payload,filename\nhttps://a.com,alpha"
+        let result = QRBatchParser.parse(csv, mode: .lineByLine)
+        #expect(result.detectedFormatDescription == "Line-by-Line")
+        #expect(result.items.count == 2)
+        #expect(result.items[0].payload == "payload,filename")
+        #expect(result.items[1].payload == "https://a.com,alpha")
+    }
+
+    @Test("Explicit .csv mode forces unquoted comma text into CSV parsing")
+    func batchModeCSVForcesUnquotedCommaTextIntoCSV() throws {
+        let result = QRBatchParser.parse("Hello, world", mode: .csv)
+        #expect(result.detectedFormatDescription.contains("CSV"))
+        let item = try #require(result.items.first)
+        #expect(result.items.count == 1)
+        #expect(item.payload == "Hello")
+        #expect(item.sanitizedFilename == "world")
+    }
+
+    // MARK: - Non-Overwriting Batch Export
+
+    @Test("uniqueExportFilename appends -2 when primary filename already exists")
+    func uniqueExportFilenameAppendsSuffixOnExistingCollision() {
+        var existing: Set<String> = ["alpha.png"]
+        let resolved = QRBatchExporter.uniqueExportFilename(
+            baseName: "alpha",
+            fileExtension: "png",
+            existingLowercasedFilenames: &existing
+        )
+        #expect(resolved == "alpha-2.png")
+        #expect(existing.contains("alpha-2.png"))
+    }
+
+    @Test("uniqueExportFilename avoids collisions case-insensitively across APFS/HFS+")
+    func uniqueExportFilenameDetectsCollisionsCaseInsensitively() {
+        var existing: Set<String> = [
+            "alpha.png",
+            "ALPHA-2.png".lowercased()
+        ]
+        let resolved = QRBatchExporter.uniqueExportFilename(
+            baseName: "Alpha",
+            fileExtension: "png",
+            existingLowercasedFilenames: &existing
+        )
+        #expect(resolved == "Alpha-3.png")
+        #expect(existing.contains("alpha-3.png"))
+    }
+
+    @Test("uniqueExportFilename records each allocated name to prevent sequential overwrites")
+    func uniqueExportFilenameHandlesSequentialDuplicates() {
+        var existing: Set<String> = []
+        let first = QRBatchExporter.uniqueExportFilename(
+            baseName: "beta",
+            fileExtension: "svg",
+            existingLowercasedFilenames: &existing
+        )
+        let second = QRBatchExporter.uniqueExportFilename(
+            baseName: "BETA",
+            fileExtension: "svg",
+            existingLowercasedFilenames: &existing
+        )
+        #expect(first == "beta.svg")
+        #expect(second == "BETA-2.svg")
+    }
+
+    @Test("QRBatchExporter writes website-2.png and leaves existing website.png bytes untouched")
+    func batchExporterPreservesExistingFileAndWritesSuffixedCopy() async throws {
+        let tempDir = try QRHardeningTestHelpers.makeTemporaryDirectory(label: "v035-batch-no-overwrite")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let existingURL = tempDir.appendingPathComponent("website.png", isDirectory: false)
+        let sentinelBytes = Data("EXISTING-USER-FILE-DO-NOT-OVERWRITE".utf8)
+        try sentinelBytes.write(to: existingURL, options: .atomic)
+
+        let item = QRBatchItem(
+            rowNumber: 1,
+            payload: "https://pocketkit.app/v035-non-overwrite",
+            sanitizedFilename: "website",
+            caption: nil
+        )
+        let report = await QRBatchExporter.export(
+            items: [item],
+            format: .png,
+            outputFolderURL: tempDir,
+            designSnapshot: .default
+        )
+
+        #expect(report.succeededCount == 1)
+        #expect(report.skippedRows.isEmpty)
+
+        // Original file bytes MUST be completely untouched
+        let untouchedBytes = try Data(contentsOf: existingURL)
+        #expect(untouchedBytes == sentinelBytes)
+
+        // Newly exported file MUST be written alongside as website-2.png with valid PNG signature
+        let newURL = tempDir.appendingPathComponent("website-2.png", isDirectory: false)
+        #expect(FileManager.default.fileExists(atPath: newURL.path))
+        let newPNGBytes = try Data(contentsOf: newURL)
+        #expect(Array(newPNGBytes.prefix(4)) == [0x89, 0x50, 0x4E, 0x47])
+    }
+
+    // MARK: - Social Query/Fragment, Event Missing-SUMMARY, SVG Font Fallback & Multi-QR Decode
+
+    @Test("Social parser keeps GitHub URL with query string as .urlOrText intact")
+    func socialParserPreservesGitHubQueryURLAsURLOrText() {
+        let raw = "https://github.com/octocat?tab=repositories"
+        let parsed = QRCodeService.parseRawPayload(raw)
+        guard case .urlOrText(let decoded) = parsed else {
+            Issue.record("Expected .urlOrText for query URL, got \(parsed)")
+            return
+        }
+        #expect(decoded == raw)
+    }
+
+    @Test("Social parser keeps YouTube handle URL with query string as .urlOrText intact")
+    func socialParserPreservesYouTubeQueryURLAsURLOrText() {
+        let raw = "https://www.youtube.com/@pocketkit?sub_confirmation=1"
+        let parsed = QRCodeService.parseRawPayload(raw)
+        guard case .urlOrText(let decoded) = parsed else {
+            Issue.record("Expected .urlOrText for YouTube query URL, got \(parsed)")
+            return
+        }
+        #expect(decoded == raw)
+    }
+
+    @Test("Social parser keeps GitHub URL with fragment as .urlOrText intact")
+    func socialParserPreservesGitHubFragmentURLAsURLOrText() {
+        let raw = "https://github.com/octocat#sponsors"
+        let parsed = QRCodeService.parseRawPayload(raw)
+        guard case .urlOrText(let decoded) = parsed else {
+            Issue.record("Expected .urlOrText for fragment URL, got \(parsed)")
+            return
+        }
+        #expect(decoded == raw)
+    }
+
+    @Test("Social parser still recognizes clean GitHub profile URL as .social(.github, octocat)")
+    func socialParserStillParsesCleanGitHubProfile() {
+        let parsed = QRCodeService.parseRawPayload("https://github.com/octocat")
+        guard case .social(let social) = parsed else {
+            Issue.record("Expected .social(.github, octocat), got \(parsed)")
+            return
+        }
+        #expect(social.platform == .github)
+        #expect(social.handle == "octocat")
+    }
+
+    @Test("Event parser imports VEVENT without SUMMARY as Untitled Event and encodes valid iCal")
+    func eventParserMissingSummaryFallsBackToUntitledEvent() {
+        let rawICal = [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "BEGIN:VEVENT",
+            "DTSTART:20261225T100000Z",
+            "DTEND:20261225T110000Z",
+            "END:VEVENT",
+            "END:VCALENDAR"
+        ].joined(separator: "\r\n")
+
+        let parsed = QRCodeService.parseRawPayload(rawICal)
+        guard case .event(let event) = parsed else {
+            Issue.record("Expected .event payload for VEVENT without SUMMARY, got \(parsed)")
+            return
+        }
+
+        #expect(event.title == "Untitled Event")
+        let encoded = QRCodeService.encodeEventPayload(event)
+        #expect(!encoded.isEmpty)
+        #expect(encoded.contains("BEGIN:VEVENT"))
+        #expect(encoded.contains("SUMMARY:Untitled Event"))
+    }
+
+    @Test("All 4 QRCaptionFontStyle cases emit cross-platform fallback font families in SVG")
+    @MainActor
+    func svgCaptionFontStylesIncludeCrossPlatformFallbacks() throws {
+        let cases: [(QRCaptionFontStyle, [String])] = [
+            (.sfPro, ["Segoe UI", "Roboto"]),
+            (.sfRounded, ["Segoe UI", "Roboto"]),
+            (.sfMono, ["Consolas"]),
+            (.newYork, ["Times New Roman"])
+        ]
+
+        for (fontStyle, expectedAnyTokens) in cases {
+            let style = QRHardeningTestHelpers.makeStyle(
+                captionText: "Scan Me",
+                captionFontStyle: fontStyle
+            )
+            let generated = QRCodeService.shared.generate(
+                payload: "https://pocketkit.app/svg-fonts",
+                correctionLevel: .medium,
+                foregroundColor: .black,
+                backgroundColor: .white,
+                dimension: 512,
+                margin: 2,
+                style: style
+            )
+            let svg = try #require(generated.svgString)
+            let hasFallback = expectedAnyTokens.contains { svg.contains($0) }
+            #expect(hasFallback == true, "Expected \(fontStyle) SVG font-family to include cross-platform fallback")
+        }
+    }
+
+    @Test("QRCodeService.decodeQRResult returns totalDetectedCount == 1 and exact payload for single QR PNG")
+    @MainActor
+    func decodeQRResultReturnsSingleCountAndExactPayload() throws {
+        let payload = "https://pocketkit.app/v035-decode-result"
+        let generated = QRCodeService.shared.generate(
+            payload: payload,
+            correctionLevel: .medium,
+            foregroundColor: .black,
+            backgroundColor: .white,
+            dimension: 512,
+            margin: 2,
+            style: .default
+        )
+        let pngData = try #require(generated.data)
+        let decoded = try #require(QRCodeService.decodeQRResult(from: pngData))
+
+        #expect(decoded.totalDetectedCount == 1)
+        #expect(decoded.payload == payload)
+    }
+
+    // MARK: - Corrupt Backup Logo-Pruning Protection
+
+    @Test("Quarantined corrupt qr-folders.json protects shared HistoryLogos PNGs from pruning")
+    @MainActor
+    func folderStoreQuarantineProtectsSharedLogosFromPruning() throws {
+        let tempDir = try QRHardeningTestHelpers.makeTemporaryDirectory(label: "v035-corrupt-folder-prune")
+        let suite = "com.pocketkit.tests.\(UUID().uuidString)"
+        let (viewModel, defaults) = QRHardeningTestHelpers.makeIsolatedViewModel(in: tempDir, suiteName: suite)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        // Save a logo QR into a folder so the PNG lives in HistoryLogos/
+        let folder = try #require(viewModel.createFolder(name: "Brand"))
+        let logo = try QRHardeningTestHelpers.makeOpaqueLogoNSImage(r: 0.2, g: 0.5, b: 0.9)
+        viewModel.selectedType = .urlText
+        viewModel.inputText = "https://pocketkit.app/folder-logo"
+        viewModel.logo = logo
+        let savedItem = try #require(viewModel.saveCurrentQR(toFolder: folder.id, customTitle: "Brand QR"))
+        let assetID = try #require(savedItem.entry.designSnapshot.centerMark.logoAssetID)
+        let logoURL = try #require(viewModel.historyStore.logoFileURL(for: assetID))
+        #expect(FileManager.default.fileExists(atPath: logoURL.path))
+
+        // Corrupt qr-folders.json on disk, then reload a fresh ViewModel (quarantining the corrupt file)
+        try Data("{corrupt-folders-json:::".utf8).write(to: viewModel.folderStore.fileURL, options: .atomic)
+        let (reloadedVM, _) = QRHardeningTestHelpers.makeIsolatedViewModel(in: tempDir, suiteName: suite)
+
+        #expect(reloadedVM.folders.isEmpty)
+        #expect(reloadedVM.folderStore.hasQuarantinedCorruptBackups() == true)
+
+        // Saving a brand-new logo-free history entry triggers pruneUnusedHistoryLogos(...)
+        reloadedVM.selectedType = .urlText
+        reloadedVM.inputText = "https://pocketkit.app/new-history-entry"
+        reloadedVM.recordCurrentQRInHistory(force: true)
+
+        // The folder's logo PNG MUST remain on disk while a corrupt backup is quarantined
+        #expect(FileManager.default.fileExists(atPath: logoURL.path))
+    }
+
+    @Test("Quarantined corrupt history.json protects shared HistoryLogos PNGs from pruning")
+    @MainActor
+    func historyStoreQuarantineProtectsSharedLogosFromPruning() throws {
+        let tempDir = try QRHardeningTestHelpers.makeTemporaryDirectory(label: "v035-corrupt-history-prune")
+        let suite = "com.pocketkit.tests.\(UUID().uuidString)"
+        let (viewModel, defaults) = QRHardeningTestHelpers.makeIsolatedViewModel(in: tempDir, suiteName: suite)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        // Record a history entry with a custom logo
+        let logo = try QRHardeningTestHelpers.makeOpaqueLogoNSImage(r: 0.8, g: 0.3, b: 0.2)
+        viewModel.selectedType = .urlText
+        viewModel.inputText = "https://pocketkit.app/history-logo"
+        viewModel.logo = logo
+        viewModel.recordCurrentQRInHistory(force: true)
+
+        let historyEntry = try #require(viewModel.historyEntries.first)
+        let assetID = try #require(historyEntry.designSnapshot.centerMark.logoAssetID)
+        let logoURL = try #require(viewModel.historyStore.logoFileURL(for: assetID))
+        #expect(FileManager.default.fileExists(atPath: logoURL.path))
+
+        // Corrupt history.json on disk, then reload a fresh ViewModel (quarantining history.json)
+        try Data("not-valid-json{{{".utf8).write(to: viewModel.historyStore.historyFileURL, options: .atomic)
+        let (reloadedVM, _) = QRHardeningTestHelpers.makeIsolatedViewModel(in: tempDir, suiteName: suite)
+
+        #expect(reloadedVM.historyEntries.isEmpty)
+        #expect(reloadedVM.historyStore.hasQuarantinedCorruptBackups() == true)
+
+        // Saving a new logo-free folder item triggers pruneUnusedHistoryLogos(...)
+        let folder = try #require(reloadedVM.createFolder(name: "Fresh"))
+        reloadedVM.selectedType = .urlText
+        reloadedVM.inputText = "https://pocketkit.app/no-logo"
+        _ = reloadedVM.saveCurrentQR(toFolder: folder.id, customTitle: "No Logo")
+
+        // The history entry's logo PNG MUST remain on disk while a corrupt backup is quarantined
+        #expect(FileManager.default.fileExists(atPath: logoURL.path))
+    }
+
+    @Test("clearAllHistory preserves HistoryLogos PNGs when a quarantined corrupt folder backup exists")
+    @MainActor
+    func clearAllHistoryPreservesLogosWhenFolderBackupQuarantined() throws {
+        let tempDir = try QRHardeningTestHelpers.makeTemporaryDirectory(label: "v035-corrupt-clear-history")
+        let suite = "com.pocketkit.tests.\(UUID().uuidString)"
+        let (viewModel, defaults) = QRHardeningTestHelpers.makeIsolatedViewModel(in: tempDir, suiteName: suite)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let folder = try #require(viewModel.createFolder(name: "Saved"))
+        let logo = try QRHardeningTestHelpers.makeOpaqueLogoNSImage(r: 0.1, g: 0.7, b: 0.4)
+        viewModel.inputText = "https://pocketkit.app/protected-logo"
+        viewModel.logo = logo
+        let savedItem = try #require(viewModel.saveCurrentQR(toFolder: folder.id, customTitle: "Protected"))
+        let assetID = try #require(savedItem.entry.designSnapshot.centerMark.logoAssetID)
+        let logoURL = try #require(viewModel.historyStore.logoFileURL(for: assetID))
+
+        try Data("<<<corrupt>>>".utf8).write(to: viewModel.folderStore.fileURL, options: .atomic)
+        let (reloadedVM, _) = QRHardeningTestHelpers.makeIsolatedViewModel(in: tempDir, suiteName: suite)
+        #expect(reloadedVM.folderStore.hasQuarantinedCorruptBackups() == true)
+
+        reloadedVM.clearAllHistory()
+        #expect(FileManager.default.fileExists(atPath: logoURL.path))
+    }
+
+    // MARK: - Wi-Fi Redaction, Open Wi-Fi Messages, Copy PNG Guard & Quiet Zone Default
+
+    @Test("QRHistoryEntry.isWiFiPasswordRedacted is false for None, nopass, and empty encryption")
+    func wifiRedactionFlagIsFalseForOpenNetworks() {
+        let openNone = QRHistoryEntry(
+            payload: .wifi(ssid: "CafeGuest", encryption: "None", isHidden: false)
+        )
+        let openWire = QRHistoryEntry(
+            payload: .wifi(ssid: "CafeGuest", encryption: "nopass", isHidden: false)
+        )
+        let openEmpty = QRHistoryEntry(
+            payload: .wifi(ssid: "CafeGuest", encryption: "", isHidden: false)
+        )
+
+        #expect(openNone.isWiFiPasswordRedacted == false)
+        #expect(openWire.isWiFiPasswordRedacted == false)
+        #expect(openEmpty.isWiFiPasswordRedacted == false)
+    }
+
+    @Test("QRHistoryEntry.isWiFiPasswordRedacted is true for WPA, WPA2, WPA3, SAE, WEP, and EAP")
+    func wifiRedactionFlagIsTrueForPasswordProtectedNetworks() {
+        let protectedTokens = [
+            "WPA/WPA2",
+            "WPA",
+            "WPA3",
+            "SAE",
+            "WEP",
+            "WPA2-Enterprise (EAP)"
+        ]
+        let allRedacted = protectedTokens.allSatisfy { token in
+            let entry = QRHistoryEntry(
+                payload: .wifi(ssid: "OfficeNet", encryption: token, isHidden: false)
+            )
+            return entry.isWiFiPasswordRedacted
+        }
+        #expect(allRedacted == true)
+    }
+
+    @Test("restoreHistoryEntry on Open Wi-Fi posts clean restore message without password warning")
+    @MainActor
+    func restoreHistoryEntryOpenWiFiDoesNotPostPasswordWarning() throws {
+        let tempDir = try QRHardeningTestHelpers.makeTemporaryDirectory(label: "v035-restore-open-wifi")
+        let suite = "com.pocketkit.tests.\(UUID().uuidString)"
+        let (viewModel, defaults) = QRHardeningTestHelpers.makeIsolatedViewModel(in: tempDir, suiteName: suite)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let openEntry = QRHistoryEntry(
+            payload: .wifi(ssid: "LobbyFree", encryption: "None", isHidden: false)
+        )
+        viewModel.restoreHistoryEntry(openEntry)
+
+        let feedback = try #require(viewModel.latestFeedback?.message)
+        #expect(feedback == "Restored Wi-Fi QR from History")
+        #expect(!feedback.contains("re-enter"))
+    }
+
+    @Test("restoreHistoryEntry posts exact redaction warnings for WPA/WPA2 and WPA2-Enterprise (EAP)")
+    @MainActor
+    func restoreHistoryEntryProtectedAndEAPWiFiPostExactWarnings() throws {
+        let tempDir = try QRHardeningTestHelpers.makeTemporaryDirectory(label: "v035-restore-wpa-eap")
+        let suite = "com.pocketkit.tests.\(UUID().uuidString)"
+        let (viewModel, defaults) = QRHardeningTestHelpers.makeIsolatedViewModel(in: tempDir, suiteName: suite)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let wpaEntry = QRHistoryEntry(
+            payload: .wifi(ssid: "HomeWiFi", encryption: "WPA/WPA2", isHidden: false)
+        )
+        viewModel.restoreHistoryEntry(wpaEntry)
+        #expect(viewModel.latestFeedback?.message == "Restored Wi-Fi QR — re-enter password for privacy")
+
+        let eapEntry = QRHistoryEntry(
+            payload: .wifi(
+                ssid: "CorpWiFi",
+                encryption: "WPA2-Enterprise (EAP)",
+                isHidden: false,
+                eapMethod: "PEAP",
+                eapPhase2Method: "MSCHAPV2"
+            )
+        )
+        viewModel.restoreHistoryEntry(eapEntry)
+        #expect(viewModel.latestFeedback?.message == "Restored Wi-Fi QR — re-enter credentials for privacy")
+    }
+
+    @Test("openSavedQR posts clean title message for Open Wi-Fi and exact warnings for WPA/EAP")
+    @MainActor
+    func openSavedQROpenAndProtectedWiFiPostExactMessages() throws {
+        let tempDir = try QRHardeningTestHelpers.makeTemporaryDirectory(label: "v035-open-saved-wifi")
+        let suite = "com.pocketkit.tests.\(UUID().uuidString)"
+        let (viewModel, defaults) = QRHardeningTestHelpers.makeIsolatedViewModel(in: tempDir, suiteName: suite)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let openItem = QRSavedQRItem(
+            title: "Lobby Guest",
+            entry: QRHistoryEntry(
+                payload: .wifi(ssid: "LobbyGuest", encryption: "None", isHidden: false)
+            )
+        )
+        viewModel.openSavedQR(openItem)
+        let openMessage = try #require(viewModel.latestFeedback?.message)
+        #expect(openMessage == "Opened \"Lobby Guest\"")
+        #expect(!openMessage.contains("re-enter"))
+
+        let wpaItem = QRSavedQRItem(
+            title: "Home Wi-Fi",
+            entry: QRHistoryEntry(
+                payload: .wifi(ssid: "Home", encryption: "WPA/WPA2", isHidden: false)
+            )
+        )
+        viewModel.openSavedQR(wpaItem)
+        #expect(viewModel.latestFeedback?.message == "Opened Wi-Fi QR — re-enter password for privacy")
+
+        let eapItem = QRSavedQRItem(
+            title: "Enterprise Wi-Fi",
+            entry: QRHistoryEntry(
+                payload: .wifi(ssid: "Corp", encryption: "WPA2-Enterprise (EAP)", isHidden: false)
+            )
+        )
+        viewModel.openSavedQR(eapItem)
+        #expect(viewModel.latestFeedback?.message == "Opened Wi-Fi QR — re-enter credentials for privacy")
+    }
+
+    @Test("copySavedQRPNG returns false for WPA2, WPA3, and EAP password-redacted saved items")
+    @MainActor
+    func copySavedQRPNGBlocksPasswordRedactedWiFiItems() throws {
+        let tempDir = try QRHardeningTestHelpers.makeTemporaryDirectory(label: "v035-copy-redacted-block")
+        let suite = "com.pocketkit.tests.\(UUID().uuidString)"
+        let (viewModel, defaults) = QRHardeningTestHelpers.makeIsolatedViewModel(in: tempDir, suiteName: suite)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let wpa2Item = QRSavedQRItem(
+            title: "WPA2 Net",
+            entry: QRHistoryEntry(payload: .wifi(ssid: "WPA2Net", encryption: "WPA/WPA2", isHidden: false))
+        )
+        let wpa3Item = QRSavedQRItem(
+            title: "WPA3 Net",
+            entry: QRHistoryEntry(payload: .wifi(ssid: "WPA3Net", encryption: "WPA3", isHidden: false))
+        )
+        let eapItem = QRSavedQRItem(
+            title: "EAP Net",
+            entry: QRHistoryEntry(payload: .wifi(ssid: "EAPNet", encryption: "WPA2-Enterprise (EAP)", isHidden: false))
+        )
+
+        #expect(viewModel.copySavedQRPNG(wpa2Item) == false)
+        #expect(viewModel.copySavedQRPNG(wpa3Item) == false)
+        #expect(viewModel.copySavedQRPNG(eapItem) == false)
+    }
+
+    @Test("copySavedQRPNG returns true for Open Wi-Fi (None) and URL saved items")
+    @MainActor
+    func copySavedQRPNGSucceedsForOpenWiFiAndURLItems() throws {
+        let tempDir = try QRHardeningTestHelpers.makeTemporaryDirectory(label: "v035-copy-open-url")
+        let suite = "com.pocketkit.tests.\(UUID().uuidString)"
+        let (viewModel, defaults) = QRHardeningTestHelpers.makeIsolatedViewModel(in: tempDir, suiteName: suite)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let openWiFiItem = QRSavedQRItem(
+            title: "Open Cafe",
+            entry: QRHistoryEntry(payload: .wifi(ssid: "OpenCafe", encryption: "None", isHidden: false))
+        )
+        let urlItem = QRSavedQRItem(
+            title: "PocketKit Home",
+            entry: QRHistoryEntry(payload: .urlOrText(content: "https://pocketkit.app"))
+        )
+
+        #expect(viewModel.copySavedQRPNG(openWiFiItem) == true)
+        #expect(viewModel.copySavedQRPNG(urlItem) == true)
+    }
+
+    @Test("Fresh QRCodeViewModel defaults to Quiet Zone 2.0 and has nil batchStyleScanabilityWarning")
+    @MainActor
+    func freshViewModelUsesQuietZoneDefaultTwoAndNoScanabilityWarning() throws {
+        let tempDir = try QRHardeningTestHelpers.makeTemporaryDirectory(label: "v035-default-margin-2")
+        let suite = "com.pocketkit.tests.\(UUID().uuidString)"
+        let (viewModel, defaults) = QRHardeningTestHelpers.makeIsolatedViewModel(in: tempDir, suiteName: suite)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        #expect(QRDesignSnapshot.defaultMargin == 2.0)
+        #expect(viewModel.margin == 2.0)
+        #expect(viewModel.captureDesignSnapshot().margin == 2.0)
+        #expect(viewModel.batchStyleScanabilityWarning == nil)
+    }
+
+    @Test("batchStyleScanabilityWarning flags failed scan, low contrast, inverted colors, and margin < 2")
+    @MainActor
+    func batchStyleScanabilityWarningFlagsAllUnscannableStyles() throws {
+        let tempDir = try QRHardeningTestHelpers.makeTemporaryDirectory(label: "v035-batch-warning")
+        let suite = "com.pocketkit.tests.\(UUID().uuidString)"
+        let (viewModel, defaults) = QRHardeningTestHelpers.makeIsolatedViewModel(in: tempDir, suiteName: suite)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        // 1. Default crisp black-on-white with margin 2 -> nil
+        #expect(viewModel.batchStyleScanabilityWarning == nil)
+
+        // 2. Margin < 2 -> quiet zone warning
+        viewModel.margin = 0
+        let marginWarning = try #require(viewModel.batchStyleScanabilityWarning)
+        #expect(marginWarning.contains("Quiet zone"))
+        viewModel.margin = 2
+
+        // 3. Inverted colors (white on black) -> light-on-dark warning
+        viewModel.foregroundColor = .white
+        viewModel.backgroundColor = .black
+        let invertedWarning = try #require(viewModel.batchStyleScanabilityWarning)
+        #expect(invertedWarning.contains("Light-on-dark"))
+
+        // 4. Low contrast (light gray on white) -> contrast ratio warning
+        viewModel.foregroundColor = Color(.sRGB, red: 0.78, green: 0.78, blue: 0.78, opacity: 1.0)
+        viewModel.backgroundColor = .white
+        let contrastWarning = try #require(viewModel.batchStyleScanabilityWarning)
+        #expect(contrastWarning.contains("Low foreground/background contrast"))
+
+        // 5. Failed scan verification takes top priority
+        viewModel.foregroundColor = .black
+        viewModel.backgroundColor = .white
+        viewModel.scanVerificationState = .failed
+        let scanWarning = try #require(viewModel.batchStyleScanabilityWarning)
+        #expect(scanWarning.contains("failed scan verification"))
+    }
+
+    @Test("QRWiFiSecurityType.requiresPassword is false only for Open (.none) networks")
+    func wifiSecurityTypeRequiresPasswordReflectsOpenVsProtected() {
+        #expect(QRWiFiSecurityType.none.requiresPassword == false)
+        #expect(QRWiFiSecurityType.wpa.requiresPassword == true)
+        #expect(QRWiFiSecurityType.wpa3.requiresPassword == true)
+        #expect(QRWiFiSecurityType.wep.requiresPassword == true)
+        #expect(QRWiFiSecurityType.wpa2EAP.requiresPassword == true)
+    }
+
+    // MARK: - History Caption Undo, Location Focus Nonce & Stale Batch Report Reset
+
+    @Test("Restoring a history entry makes both design snapshot and captionText undoable via undoStyle")
+    @MainActor
+    func restoreHistoryEntryCaptionTextIsUndoable() throws {
+        let tempDir = try QRHardeningTestHelpers.makeTemporaryDirectory(label: "v035-history-caption-undo")
+        let suite = "com.pocketkit.tests.\(UUID().uuidString)"
+        let (viewModel, defaults) = QRHardeningTestHelpers.makeIsolatedViewModel(in: tempDir, suiteName: suite)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        viewModel.selectedType = .urlText
+        viewModel.inputText = "https://pocketkit.app/before"
+        viewModel.captionText = "Original Caption"
+        viewModel.moduleStyle = .sharp
+
+        let restoredEntry = QRHistoryEntry(
+            payload: .urlOrText(content: "https://pocketkit.app/after"),
+            captionText: "Restored Caption",
+            designSnapshot: QRDesignSnapshot(moduleStyle: .dots, margin: 4.0)
+        )
+        viewModel.restoreHistoryEntry(restoredEntry)
+
+        #expect(viewModel.captionText == "Restored Caption")
+        #expect(viewModel.moduleStyle == .dots)
+        #expect(viewModel.margin == 4.0)
+        #expect(viewModel.canUndoStyle == true)
+
+        // Pressing Undo must revert BOTH the visual style and the previous captionText
+        viewModel.undoStyle()
+        #expect(viewModel.captionText == "Original Caption")
+        #expect(viewModel.moduleStyle == .sharp)
+        #expect(viewModel.margin == 2.0)
+
+        // Pressing Redo must re-apply BOTH the restored captionText and visual style
+        viewModel.redoStyle()
+        #expect(viewModel.captionText == "Restored Caption")
+        #expect(viewModel.moduleStyle == .dots)
+        #expect(viewModel.margin == 4.0)
+    }
+
+    @Test("Restoring a .location history entry increments locationMapFocusNonce")
+    @MainActor
+    func restoreLocationHistoryEntryIncrementsLocationMapFocusNonce() throws {
+        let tempDir = try QRHardeningTestHelpers.makeTemporaryDirectory(label: "v035-loc-history-nonce")
+        let suite = "com.pocketkit.tests.\(UUID().uuidString)"
+        let (viewModel, defaults) = QRHardeningTestHelpers.makeIsolatedViewModel(in: tempDir, suiteName: suite)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let initialNonce = viewModel.locationMapFocusNonce
+        let locationEntry = QRHistoryEntry(
+            payload: .location(
+                QRLocationPayload(
+                    latitude: "23.8103",
+                    longitude: "90.4125",
+                    label: "Dhaka Office",
+                    format: .googleMaps
+                )
+            )
+        )
+        viewModel.restoreHistoryEntry(locationEntry)
+
+        #expect(viewModel.selectedType == .location)
+        #expect(viewModel.locationMapFocusNonce == initialNonce + 1)
+    }
+
+    @Test("Opening a saved .location QR item increments locationMapFocusNonce")
+    @MainActor
+    func openSavedLocationQRIncrementsLocationMapFocusNonce() throws {
+        let tempDir = try QRHardeningTestHelpers.makeTemporaryDirectory(label: "v035-loc-saved-nonce")
+        let suite = "com.pocketkit.tests.\(UUID().uuidString)"
+        let (viewModel, defaults) = QRHardeningTestHelpers.makeIsolatedViewModel(in: tempDir, suiteName: suite)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let initialNonce = viewModel.locationMapFocusNonce
+        let savedLocation = QRSavedQRItem(
+            title: "Headquarters",
+            entry: QRHistoryEntry(
+                payload: .location(
+                    QRLocationPayload(
+                        latitude: "37.3346",
+                        longitude: "-122.0090",
+                        label: "Apple Park",
+                        format: .appleMaps
+                    )
+                )
+            )
+        )
+        viewModel.openSavedQR(savedLocation)
+
+        #expect(viewModel.selectedType == .location)
+        #expect(viewModel.locationMapFocusNonce == initialNonce + 1)
+    }
+
+    @Test("Changing batchExportFormat, batchUsePerRowCaption, or batchInputMode clears stale batchReport when idle")
+    @MainActor
+    func changingBatchExportFormatCaptionToggleOrInputModeClearsStaleBatchReport() throws {
+        let tempDir = try QRHardeningTestHelpers.makeTemporaryDirectory(label: "v035-batch-report-reset")
+        let suite = "com.pocketkit.tests.\(UUID().uuidString)"
+        let (viewModel, defaults) = QRHardeningTestHelpers.makeIsolatedViewModel(in: tempDir, suiteName: suite)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let sampleReport = QRBatchReport(
+            outputFolderURL: tempDir,
+            totalAttempted: 2,
+            succeededCount: 2,
+            skippedRows: [],
+            wasCancelled: false
+        )
+
+        // 1. Changing batchExportFormat clears stale report
+        viewModel.batchReport = sampleReport
+        viewModel.batchExportFormat = .svg
+        #expect(viewModel.batchReport == nil)
+
+        // 2. Changing batchUsePerRowCaption clears stale report
+        viewModel.batchReport = sampleReport
+        viewModel.batchUsePerRowCaption = false
+        #expect(viewModel.batchReport == nil)
+
+        // 3. Changing batchInputMode clears stale report
+        viewModel.batchReport = sampleReport
+        viewModel.batchInputMode = .csv
+        #expect(viewModel.batchReport == nil)
+    }
+
+    @Test("Changing batchInputMode immediately reparses active batchRawInput on ViewModel")
+    @MainActor
+    func changingBatchInputModeReparsesActiveBatchRawInput() throws {
+        let tempDir = try QRHardeningTestHelpers.makeTemporaryDirectory(label: "v035-batch-mode-reparse")
+        let suite = "com.pocketkit.tests.\(UUID().uuidString)"
+        let (viewModel, defaults) = QRHardeningTestHelpers.makeIsolatedViewModel(in: tempDir, suiteName: suite)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        viewModel.batchRawInput = "Hello, world"
+        #expect(viewModel.batchInputMode == .auto)
+        #expect(viewModel.batchParseResult.detectedFormatDescription == "Line-by-Line")
+        #expect(viewModel.batchParseResult.items.first?.payload == "Hello, world")
+
+        viewModel.batchInputMode = .csv
+        #expect(viewModel.batchParseResult.detectedFormatDescription.contains("CSV"))
+        #expect(viewModel.batchParseResult.items.first?.payload == "Hello")
+        #expect(viewModel.batchParseResult.items.first?.sanitizedFilename == "world")
+
+        viewModel.batchInputMode = .lineByLine
+        #expect(viewModel.batchParseResult.detectedFormatDescription == "Line-by-Line")
+        #expect(viewModel.batchParseResult.items.first?.payload == "Hello, world")
+    }
+}

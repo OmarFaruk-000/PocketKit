@@ -82,6 +82,21 @@ struct QRHistoryStore: Sendable {
         try data.write(to: historyFileURL, options: .atomic)
     }
 
+    /// Returns `true` if any quarantined corrupt backup file (containing `".corrupt-"`)
+    /// exists inside `baseDirectoryURL`, protecting shared logo assets from pruning.
+    nonisolated func hasQuarantinedCorruptBackups() -> Bool {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: baseDirectoryURL.path),
+              let contents = try? fm.contentsOfDirectory(
+                at: baseDirectoryURL,
+                includingPropertiesForKeys: nil,
+                options: [.skipsHiddenFiles]
+              ) else {
+            return false
+        }
+        return contents.contains { $0.lastPathComponent.contains(".corrupt-") }
+    }
+
     // MARK: - External Logo PNG Asset Storage
 
     /// Encodes `image` cleanly as PNG data, writes it atomically to
@@ -476,6 +491,24 @@ struct QRFolderStore: Sendable {
 
         let data = try encoder.encode(folders)
         try data.write(to: fileURL, options: .atomic)
+    }
+
+    /// Returns `true` if any quarantined corrupt backup file for this folder store
+    /// (starting with `<stem>.corrupt-`) exists alongside `fileURL`, protecting shared
+    /// logo assets from destructive pruning.
+    nonisolated func hasQuarantinedCorruptBackups() -> Bool {
+        let parentDirectory = fileURL.deletingLastPathComponent()
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: parentDirectory.path),
+              let contents = try? fm.contentsOfDirectory(
+                at: parentDirectory,
+                includingPropertiesForKeys: nil,
+                options: [.skipsHiddenFiles]
+              ) else {
+            return false
+        }
+        let corruptPrefix = fileURL.deletingPathExtension().lastPathComponent + ".corrupt-"
+        return contents.contains { $0.lastPathComponent.hasPrefix(corruptPrefix) }
     }
 
     /// Safely and silently removes any legacy `QRFolderThumbnails` directory inside
