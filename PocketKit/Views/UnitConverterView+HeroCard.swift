@@ -201,7 +201,7 @@ struct UnitConverterHeroCard: View {
                     .font(.system(size: 30, weight: .bold, design: .rounded).monospacedDigit())
                     .textFieldStyle(.plain)
 
-                if !viewModel.fromValueString.isEmpty && viewModel.fromValueString != "0" {
+                if (!viewModel.fromValueString.isEmpty && viewModel.fromValueString != "0") || viewModel.activeInputSide == .target {
                     Button {
                         viewModel.clearSourceToZero()
                     } label: {

@@ -1499,3 +1499,275 @@ struct UnitConverterFinalSealAuditRegressionTests {
         #expect(vm.allConversions.map(\.value) == beforeValues)
     }
 }
+
+// MARK: - Suite 8: Final Polish Pass 5 Regressions
+
+@MainActor
+@Suite("Unit Converter v0.3.2 Final Polish Pass 5 Regressions")
+struct UnitConverterFinalPolishPass5RegressionTests {
+
+    private func makeMetersToFeetVM(precision: Int = 2) -> UnitConverterViewModel {
+        let vm = UnitConverterViewModel()
+        vm.selectedCategory = .length
+        vm.fromUnitIndex = 4 // Meters (m)
+        vm.toUnitIndex = 7   // Feet (ft)
+        vm.decimalPrecision = precision
+        return vm
+    }
+
+    @Test("parseFeetAndInches accepts left curly quotes U+2018 and U+201C")
+    func parseFeetAndInchesSupportsLeftCurlyQuotes() throws {
+        let value = try #require(UnitExpressionParser.parseFeetAndInches("5\u{2018} 11\u{201C}"))
+        let expected = 5.0 + (11.0 / 12.0)
+        #expect(abs(value - expected) < 1e-12)
+
+        let decimalValue = try #require(UnitExpressionParser.parseFeetAndInches("6\u{2018} 2.5\u{201C}"))
+        let expectedDecimal = 6.0 + (2.5 / 12.0)
+        #expect(abs(decimalValue - expectedDecimal) < 1e-12)
+    }
+
+    @Test("UnitQueryParser parses left curly quote feet-and-inches query to centimeters")
+    func queryParserSupportsLeftCurlyQuotesToCentimeters() throws {
+        let match = try #require(UnitQueryParser.shared.parse("5\u{2018} 11\u{201C} to cm"))
+        let converted = try #require(match.convertedValue)
+        #expect(match.category == .length)
+        #expect(match.fromUnit.id == "length.ft")
+        #expect(match.toUnit?.id == "length.cm")
+        #expect(abs(converted - 180.34) < 1e-9)
+    }
+
+    @Test("canonicalFeetAndInchesQuoteString formats word-style, grouped, decimal, and curly-quote inputs cleanly")
+    func canonicalFeetAndInchesQuoteStringFormatsInputsCleanly() {
+        #expect(UnitExpressionParser.canonicalFeetAndInchesQuoteString("5 ft 11 in") == "5' 11\"")
+        #expect(UnitExpressionParser.canonicalFeetAndInchesQuoteString("5 feet 11.5 inches") == "5' 11.5\"")
+        #expect(UnitExpressionParser.canonicalFeetAndInchesQuoteString("1,000 ft 6 in") == "1000' 6\"")
+        #expect(UnitExpressionParser.canonicalFeetAndInchesQuoteString("5 ft 11.0 in") == "5' 11\"")
+        #expect(UnitExpressionParser.canonicalFeetAndInchesQuoteString("5\u{2018} 11\u{201C}") == "5' 11\"")
+        #expect(UnitExpressionParser.canonicalFeetAndInchesQuoteString("123") == nil)
+        #expect(UnitExpressionParser.canonicalFeetAndInchesQuoteString("5' -2\"") == nil)
+    }
+
+    @Test("applySmartQuery canonicalizes '5 ft 11 in to cm' to quote notation allowed by HeroCard")
+    func applySmartQueryWordStyleFeetInchesCanonicalizesForHeroEditing() {
+        let vm = UnitConverterViewModel()
+        let applied = vm.applySmartQuery("5 ft 11 in to cm")
+
+        #expect(applied == true)
+        #expect(vm.selectedCategory == .length)
+        #expect(vm.fromUnit.id == "length.ft")
+        #expect(vm.toUnit.id == "length.cm")
+        #expect(vm.fromValueString == "5' 11\"")
+        #expect(vm.toValueString == "180.34")
+        #expect(UnitConverterHeroCard.isAllowedInput(vm.fromValueString, allowsFeetInches: true) == true)
+    }
+
+    @Test("applySmartQuery numeric fallback cleans floating-point noise from input string")
+    func applySmartQueryNumericFallbackEliminatesFloatingPointNoise() {
+        let vm = UnitConverterViewModel()
+        let applied = vm.applySmartQuery("0.30000000000000004 m to cm")
+
+        #expect(applied == true)
+        #expect(vm.selectedCategory == .length)
+        #expect(vm.fromUnit.id == "length.m")
+        #expect(vm.toUnit.id == "length.cm")
+        #expect(vm.fromValueString == "0.3")
+        #expect(vm.toValueString == "30")
+    }
+
+    @Test("loadFromHistory canonicalizes word-style feet-and-inches record for HeroCard editing")
+    func loadFromHistoryCanonicalizesWordStyleFeetInches() {
+        let vm = UnitConverterViewModel()
+        let record = ConversionRecord(
+            category: ConversionCategory.length.rawValue,
+            fromValue: "5 feet 11.5 inches",
+            fromUnit: "Feet (ft)",
+            toValue: "181.61",
+            toUnit: "Centimeters (cm)",
+            timestamp: Date(),
+            fromUnitID: "length.ft",
+            toUnitID: "length.cm",
+            storageModeRawValue: nil
+        )
+
+        vm.loadFromHistory(record)
+
+        #expect(vm.selectedCategory == .length)
+        #expect(vm.fromUnit.id == "length.ft")
+        #expect(vm.toUnit.id == "length.cm")
+        #expect(vm.fromValueString == "5' 11.5\"")
+        #expect(vm.toValueString == "181.61")
+        #expect(UnitConverterHeroCard.isAllowedInput(vm.fromValueString, allowsFeetInches: true) == true)
+    }
+
+    @Test("selectSearchResult switching from Feet to Meters within Length normalizes '5' 11\"' cleanly")
+    func selectSearchResultLeavingFeetWithinLengthNormalizesFeetInches() throws {
+        let vm = UnitConverterViewModel()
+        vm.selectedCategory = .length
+        vm.fromUnitIndex = 7 // Feet (ft)
+        vm.toUnitIndex = 3   // Centimeters (cm)
+        vm.fromValueString = "5' 11\""
+        vm.undoStack.removeAll()
+
+        let metersResult = try #require(
+            UnitQueryParser.shared.searchUnits(
+                matching: "meters",
+                preferredStorageMode: vm.digitalStorageMode,
+                limit: 12
+            ).first(where: { $0.category == .length && $0.unit.id == "length.m" })
+        )
+
+        vm.selectSearchResult(metersResult)
+
+        #expect(vm.selectedCategory == .length)
+        #expect(vm.fromUnit.id == "length.m")
+        #expect(vm.fromValueString == "5.91666667")
+        #expect(!vm.toValueString.isEmpty)
+        #expect(!vm.allConversions.isEmpty)
+
+        vm.undo()
+
+        #expect(vm.fromUnit.id == "length.ft")
+        #expect(vm.fromValueString == "5' 11\"")
+    }
+
+    @Test("applySmartQuery leaving .target mode records Undo even when formatted source already matches")
+    func applySmartQueryLeavingTargetModeRecordsUndoSnapshot() {
+        let vm = makeMetersToFeetVM(precision: 2)
+        vm.toValueString = "1"
+        #expect(vm.activeInputSide == .target)
+        #expect(vm.fromValueString == "0.3")
+        vm.undoStack.removeAll()
+
+        let applied = vm.applySmartQuery("0.3 m to ft")
+
+        #expect(applied == true)
+        #expect(vm.activeInputSide == .source)
+        #expect(vm.fromValueString == "0.3")
+        #expect(vm.toValueString == "0.98")
+        #expect(vm.canUndo == true)
+        #expect(vm.undoStack.count == 1)
+
+        vm.undo()
+
+        #expect(vm.activeInputSide == .target)
+        #expect(vm.toValueString == "1")
+        #expect(vm.fromValueString == "0.3")
+    }
+
+    @Test("selectSearchResult leaving .target mode records Undo even when unit is unchanged")
+    func selectSearchResultLeavingTargetModeRecordsUndoSnapshot() throws {
+        let vm = makeMetersToFeetVM(precision: 2)
+        vm.toValueString = "1"
+        #expect(vm.activeInputSide == .target)
+        #expect(vm.fromValueString == "0.3")
+        vm.undoStack.removeAll()
+
+        let metersResult = try #require(
+            UnitQueryParser.shared.searchUnits(
+                matching: "meters",
+                preferredStorageMode: vm.digitalStorageMode,
+                limit: 12
+            ).first(where: { $0.category == .length && $0.unit.id == "length.m" })
+        )
+
+        vm.selectSearchResult(metersResult)
+
+        #expect(vm.activeInputSide == .source)
+        #expect(vm.canUndo == true)
+        #expect(vm.undoStack.count == 1)
+
+        vm.undo()
+
+        #expect(vm.activeInputSide == .target)
+        #expect(vm.toValueString == "1")
+        #expect(vm.fromValueString == "0.3")
+    }
+
+    @Test("loadFromHistory leaving .target mode records Undo even when source string matches")
+    func loadFromHistoryLeavingTargetModeRecordsUndoSnapshot() {
+        let vm = makeMetersToFeetVM(precision: 2)
+        vm.toValueString = "1"
+        #expect(vm.activeInputSide == .target)
+        #expect(vm.fromValueString == "0.3")
+        vm.undoStack.removeAll()
+
+        let matchingRecord = ConversionRecord(
+            category: ConversionCategory.length.rawValue,
+            fromValue: "0.3",
+            fromUnit: "Meters (m)",
+            toValue: "0.98",
+            toUnit: "Feet (ft)",
+            timestamp: Date(),
+            fromUnitID: "length.m",
+            toUnitID: "length.ft",
+            storageModeRawValue: nil
+        )
+
+        vm.loadFromHistory(matchingRecord)
+
+        #expect(vm.activeInputSide == .source)
+        #expect(vm.canUndo == true)
+        #expect(vm.undoStack.count == 1)
+
+        vm.undo()
+
+        #expect(vm.activeInputSide == .target)
+        #expect(vm.toValueString == "1")
+        #expect(vm.fromValueString == "0.3")
+    }
+
+    @Test("loadFromHistory with legacy Length record carrying stale storageModeRawValue preserves binaryIEC")
+    func loadFromHistoryLegacyLengthRecordPreservesBinaryIEC() {
+        let vm = UnitConverterViewModel()
+        vm.digitalStorageMode = .binaryIEC
+
+        let legacyLengthRecord = ConversionRecord(
+            category: ConversionCategory.length.rawValue,
+            fromValue: "10",
+            fromUnit: "Meters (m)",
+            toValue: "32.81",
+            toUnit: "Feet (ft)",
+            timestamp: Date(),
+            fromUnitID: "length.m",
+            toUnitID: "length.ft",
+            storageModeRawValue: DigitalStorageMode.siDecimal.rawValue
+        )
+
+        vm.loadFromHistory(legacyLengthRecord)
+
+        #expect(vm.selectedCategory == .length)
+        #expect(vm.fromUnit.id == "length.m")
+        #expect(vm.toUnit.id == "length.ft")
+        #expect(vm.digitalStorageMode == .binaryIEC)
+    }
+
+    @Test("makeRecord trims surrounding whitespace so ' 100 ' and '100' deduplicate cleanly")
+    func makeRecordTrimsWhitespaceAndDeduplicatesCleanly() throws {
+        let vm = makeMetersToFeetVM(precision: 2)
+        vm.fromValueString = " 100 "
+
+        let trimmedRecord = try #require(vm.makeRecord())
+        #expect(trimmedRecord.fromValue == "100")
+        #expect(trimmedRecord.toValue == "328.08")
+
+        let firstOutcome = vm.saveCurrentToHistoryOutcome()
+        let firstWasSaved: Bool
+        switch firstOutcome {
+        case .saved:
+            firstWasSaved = true
+        case .duplicate, .invalid:
+            firstWasSaved = false
+        }
+        #expect(firstWasSaved == true)
+        #expect(vm.history.count == 1)
+
+        vm.fromValueString = "100"
+        #expect(vm.saveCurrentToHistoryOutcome() == .duplicate)
+        #expect(vm.history.count == 1)
+
+        vm.toValueString = " 1 "
+        let targetRecord = try #require(vm.makeRecord())
+        #expect(targetRecord.fromValue == "1")
+        #expect(targetRecord.toValue == "0.3")
+    }
+}

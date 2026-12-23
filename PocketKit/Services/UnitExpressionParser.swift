@@ -75,6 +75,56 @@ struct UnitExpressionParser: Sendable {
         return scanner.parse()
     }
 
+    static func canonicalFeetAndInchesQuoteString(_ input: String) -> String? {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return nil
+        }
+
+        var scanner = CompoundFeetInchesScanner(source: trimmed)
+        guard let components = scanner.parseComponents() else {
+            return nil
+        }
+
+        let posixLocale = Locale(identifier: "en_US_POSIX")
+        let normalizedFeet = components.feet == 0.0 ? 0.0 : components.feet
+        let feetText: String
+        if normalizedFeet.truncatingRemainder(dividingBy: 1.0) == 0.0,
+           normalizedFeet <= 9_007_199_254_740_992.0 {
+            feetText = String(Int64(normalizedFeet))
+        } else {
+            let feetFormatter = NumberFormatter()
+            feetFormatter.locale = posixLocale
+            feetFormatter.numberStyle = .decimal
+            feetFormatter.usesGroupingSeparator = false
+            feetFormatter.decimalSeparator = "."
+            feetFormatter.minimumFractionDigits = 0
+            feetFormatter.maximumFractionDigits = 0
+            feetText = feetFormatter.string(from: NSNumber(value: normalizedFeet))
+                ?? String(format: "%.0f", locale: posixLocale, normalizedFeet)
+        }
+
+        let normalizedInches = components.inches == 0.0 ? 0.0 : components.inches
+        let inchesText: String
+        if normalizedInches.truncatingRemainder(dividingBy: 1.0) == 0.0,
+           normalizedInches <= 9_007_199_254_740_992.0 {
+            inchesText = String(Int64(normalizedInches))
+        } else {
+            let inchesFormatter = NumberFormatter()
+            inchesFormatter.locale = posixLocale
+            inchesFormatter.numberStyle = .decimal
+            inchesFormatter.usesGroupingSeparator = false
+            inchesFormatter.decimalSeparator = "."
+            inchesFormatter.minimumFractionDigits = 0
+            inchesFormatter.maximumFractionDigits = 12
+            let rawInches = inchesFormatter.string(from: NSNumber(value: normalizedInches))
+                ?? String(normalizedInches)
+            inchesText = rawInches.hasSuffix(".0") ? String(rawInches.dropLast(2)) : rawInches
+        }
+
+        return "\(feetText)' \(inchesText)\""
+    }
+
     // MARK: - Instance Forwarding API
 
     func evaluate(_ input: String) throws -> Double {
@@ -91,6 +141,10 @@ struct UnitExpressionParser: Sendable {
 
     func parseFeetAndInches(_ input: String) -> Double? {
         Self.parseFeetAndInches(input)
+    }
+
+    func canonicalFeetAndInchesQuoteString(_ input: String) -> String? {
+        Self.canonicalFeetAndInchesQuoteString(input)
     }
 
     // MARK: - Tokenization
@@ -460,6 +514,14 @@ struct UnitExpressionParser: Sendable {
         }
 
         mutating func parse() -> Double? {
+            guard let components = parseComponents() else {
+                return nil
+            }
+            let totalFeet = components.feet + (components.inches / 12.0)
+            return totalFeet.isFinite ? totalFeet : nil
+        }
+
+        mutating func parseComponents() -> (feet: Double, inches: Double)? {
             // Feet component: non-negative integer (optional grouping commas)
             guard let feet = scanUnsignedIntegerWithOptionalCommas() else {
                 return nil
@@ -467,7 +529,7 @@ struct UnitExpressionParser: Sendable {
 
             skipSpaces()
 
-            // Feet unit marker: prime symbol (', ′, ’) or word (ft, foot, feet)
+            // Feet unit marker: prime symbol (', ′, ’, ‘) or word (ft, foot, feet)
             guard consumeFeetMarker() else {
                 return nil
             }
@@ -490,7 +552,7 @@ struct UnitExpressionParser: Sendable {
 
             skipSpaces()
 
-            // Optional inches marker (", ″, ”, '', in, inch, inches)
+            // Optional inches marker (", ″, ”, “, '', in, inch, inches)
             if index < source.endIndex {
                 guard consumeInchesMarker() else {
                     return nil
@@ -504,7 +566,11 @@ struct UnitExpressionParser: Sendable {
             }
 
             let totalFeet = feet + (inches / 12.0)
-            return totalFeet.isFinite ? totalFeet : nil
+            guard totalFeet.isFinite else {
+                return nil
+            }
+
+            return (feet: feet, inches: inches)
         }
 
         private mutating func skipSpaces() {
@@ -602,7 +668,7 @@ struct UnitExpressionParser: Sendable {
                 return true
             }
 
-            if char == "′" || char == "’" {
+            if char == "′" || char == "’" || char == "\u{2018}" {
                 index = source.index(after: index)
                 return true
             }
@@ -616,7 +682,7 @@ struct UnitExpressionParser: Sendable {
             }
 
             let char = source[index]
-            if char == "\"" || char == "″" || char == "”" {
+            if char == "\"" || char == "″" || char == "”" || char == "\u{201C}" {
                 index = source.index(after: index)
                 return true
             }

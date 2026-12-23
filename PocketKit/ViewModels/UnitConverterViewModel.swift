@@ -985,6 +985,7 @@ final class UnitConverterViewModel {
             }
 
             fromValueString = formatSmartQueryInputValue(for: match)
+            resetActiveInputSideToSource()
         }
 
         if currentSnapshot() != preChangeSnapshot {
@@ -998,6 +999,7 @@ final class UnitConverterViewModel {
 
     func selectSearchResult(_ result: UnitSearchResult) {
         let preChangeSnapshot = currentSnapshot()
+        let wasLengthFeetSource = (selectedCategory == .length && fromUnit.symbol == "ft")
 
         performBatchUpdate {
             if selectedCategory != result.category {
@@ -1023,6 +1025,17 @@ final class UnitConverterViewModel {
                     toUnitIndex = (fromUnitIndex == 0) ? 1 : 0
                 }
             }
+
+            if wasLengthFeetSource,
+               let normalized = normalizedValueIfLeavingFeetInches(
+                   fromValueString,
+                   newCategory: selectedCategory,
+                   newFromUnit: fromUnit
+               ) {
+                fromValueString = normalized
+            }
+
+            resetActiveInputSideToSource()
         }
 
         if currentSnapshot() != preChangeSnapshot {
@@ -1044,6 +1057,11 @@ final class UnitConverterViewModel {
            evaluated.isFinite {
             let tolerance = max(1e-12, abs(match.value) * 1e-12)
             if abs(evaluated - match.value) <= tolerance {
+                if match.category == .length && match.fromUnit.symbol == "ft",
+                   rawExpression.contains(where: \.isLetter),
+                   let canonicalQuote = UnitExpressionParser.canonicalFeetAndInchesQuoteString(rawExpression) {
+                    return canonicalQuote
+                }
                 return rawExpression
             }
         }
@@ -1054,25 +1072,23 @@ final class UnitConverterViewModel {
             return String(Int64(normalized))
         }
 
-        let formatted = String(normalized)
-        if formatted.hasSuffix(".0") {
-            return String(formatted.dropLast(2))
-        }
-        return formatted
+        return formatEditableNumericValue(match.value)
     }
 
     // MARK: - History Record & Selection Helpers
 
     func makeRecord() -> ConversionRecord? {
-        guard !fromValueString.isEmpty, !toValueString.isEmpty else { return nil }
+        let trimmedFrom = fromValueString.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedTo = toValueString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedFrom.isEmpty, !trimmedTo.isEmpty else { return nil }
         if activeInputSide == .target {
-            guard let exactTarget = sanitizeValue(toValueString, for: toUnit),
+            guard let exactTarget = sanitizeValue(trimmedTo, for: toUnit),
                   exactTarget.isFinite else { return nil }
             return ConversionRecord(
                 category: selectedCategory.rawValue,
-                fromValue: toValueString,
+                fromValue: trimmedTo,
                 fromUnit: toUnit.name,
-                toValue: fromValueString,
+                toValue: trimmedFrom,
                 toUnit: fromUnit.name,
                 timestamp: Date(),
                 fromUnitID: toUnit.id,
@@ -1081,13 +1097,13 @@ final class UnitConverterViewModel {
             )
         }
 
-        guard let value = sanitizeValue(fromValueString, for: fromUnit),
+        guard let value = sanitizeValue(trimmedFrom, for: fromUnit),
               value.isFinite else { return nil }
         return ConversionRecord(
             category: selectedCategory.rawValue,
-            fromValue: fromValueString,
+            fromValue: trimmedFrom,
             fromUnit: fromUnit.name,
-            toValue: toValueString,
+            toValue: trimmedTo,
             toUnit: toUnit.name,
             timestamp: Date(),
             fromUnitID: fromUnit.id,
@@ -1104,7 +1120,8 @@ final class UnitConverterViewModel {
                 selectedCategory = category
             }
 
-            if let rawMode = record.storageModeRawValue,
+            if selectedCategory == .digitalStorage,
+               let rawMode = record.storageModeRawValue,
                let mode = DigitalStorageMode(rawValue: rawMode) {
                 digitalStorageMode = mode
             }
@@ -1136,7 +1153,15 @@ final class UnitConverterViewModel {
                 toUnitIndex = units.count > 1 ? 1 : 0
             }
 
-            fromValueString = record.fromValue
+            if selectedCategory == .length && fromUnit.symbol == "ft",
+               record.fromValue.contains(where: \.isLetter),
+               let canonicalQuote = UnitExpressionParser.canonicalFeetAndInchesQuoteString(record.fromValue) {
+                fromValueString = canonicalQuote
+            } else {
+                fromValueString = record.fromValue
+            }
+
+            resetActiveInputSideToSource()
         }
 
         if currentSnapshot() != preChangeSnapshot {

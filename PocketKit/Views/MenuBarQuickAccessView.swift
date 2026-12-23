@@ -348,32 +348,40 @@ struct MenuBarQuickAccessView: View {
             }
 
             if match.toUnit == nil {
-                let targetUnits = match.category.crossStandardUnits(primaryMode: match.storageMode)
-                let resolvedTarget: NamedDimension
-                if match.category == convertCategory,
-                   safeToUnit.id != match.fromUnit.id,
-                   targetUnits.contains(where: { $0.id == safeToUnit.id }) {
-                    resolvedTarget = safeToUnit
-                } else {
-                    resolvedTarget = targetUnits.first(where: { $0.id != match.fromUnit.id }) ?? match.fromUnit
-                }
+                let isAlreadyActiveFeetInchesInput =
+                    match.category == convertCategory
+                    && match.fromUnit.id == safeFromUnit.id
+                    && match.rawValueExpression.trimmingCharacters(in: .whitespacesAndNewlines)
+                        == fromValueText.trimmingCharacters(in: .whitespacesAndNewlines)
 
-                let converted = UnitConversionService.shared.convert(
-                    value: match.value,
-                    from: match.fromUnit,
-                    to: resolvedTarget,
-                    typographyBasePx: preferredTypographyBasePx
-                )
-                if converted.isFinite {
-                    return QuickConvertResolution(
-                        category: match.category,
-                        storageMode: match.storageMode,
-                        inputValue: match.value,
-                        fromUnit: match.fromUnit,
-                        toUnit: resolvedTarget,
-                        convertedValue: converted,
-                        smartQueryMatch: match
+                if !isAlreadyActiveFeetInchesInput {
+                    let targetUnits = match.category.crossStandardUnits(primaryMode: match.storageMode)
+                    let resolvedTarget: NamedDimension
+                    if match.category == convertCategory,
+                       safeToUnit.id != match.fromUnit.id,
+                       targetUnits.contains(where: { $0.id == safeToUnit.id }) {
+                        resolvedTarget = safeToUnit
+                    } else {
+                        resolvedTarget = targetUnits.first(where: { $0.id != match.fromUnit.id }) ?? match.fromUnit
+                    }
+
+                    let converted = UnitConversionService.shared.convert(
+                        value: match.value,
+                        from: match.fromUnit,
+                        to: resolvedTarget,
+                        typographyBasePx: preferredTypographyBasePx
                     )
+                    if converted.isFinite {
+                        return QuickConvertResolution(
+                            category: match.category,
+                            storageMode: match.storageMode,
+                            inputValue: match.value,
+                            fromUnit: match.fromUnit,
+                            toUnit: resolvedTarget,
+                            convertedValue: converted,
+                            smartQueryMatch: match
+                        )
+                    }
                 }
             }
         }
@@ -608,6 +616,7 @@ struct MenuBarQuickAccessView: View {
                         .font(.system(size: 11, weight: .semibold))
                 }
                 .buttonStyle(.bordered)
+                .disabled(fromUnitIndex == toUnitIndex)
                 .help("Swap Units")
                 .accessibilityLabel("Swap Units")
 
@@ -890,7 +899,13 @@ struct MenuBarQuickAccessView: View {
 
         let trimmedRaw = match.rawValueExpression.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedRaw.isEmpty {
-            fromValueText = trimmedRaw
+            if targetCategory == .length && targetUnits[fromUnitIndex].symbol == "ft",
+               trimmedRaw.contains(where: \.isLetter),
+               let canonicalQuote = UnitExpressionParser.canonicalFeetAndInchesQuoteString(trimmedRaw) {
+                fromValueText = canonicalQuote
+            } else {
+                fromValueText = trimmedRaw
+            }
         } else {
             fromValueText = formatEditableNumericValue(match.value)
         }
