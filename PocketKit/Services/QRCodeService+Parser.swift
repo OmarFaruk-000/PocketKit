@@ -2074,9 +2074,17 @@ extension QRCodeService {
             resolvedFirstName = structuredFirstName
             resolvedLastName = structuredLastName
         } else if !formattedName.isEmpty {
-            let split = splitFullName(formattedName)
-            resolvedFirstName = split.firstName
-            resolvedLastName = split.lastName
+            let isOrganizationOrNicknameFallback =
+                (!organization.isEmpty && formattedName == organization)
+                || (!nickname.isEmpty && formattedName == nickname)
+            if isOrganizationOrNicknameFallback {
+                resolvedFirstName = ""
+                resolvedLastName = ""
+            } else {
+                let split = splitFullName(formattedName)
+                resolvedFirstName = split.firstName
+                resolvedLastName = split.lastName
+            }
         } else {
             resolvedFirstName = ""
             resolvedLastName = ""

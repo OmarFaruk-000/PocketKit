@@ -96,7 +96,6 @@ final class QRLocationRequestHelper: NSObject, CLLocationManagerDelegate {
         switch activeManager.authorizationStatus {
         case .notDetermined:
             isAwaitingAuthorization = true
-            startTimeoutTask(duration: timeout)
             activeManager.requestWhenInUseAuthorization()
         case .denied, .restricted:
             finish(.denied)

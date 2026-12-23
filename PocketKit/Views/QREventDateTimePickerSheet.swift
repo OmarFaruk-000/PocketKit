@@ -210,7 +210,7 @@ struct QREventDateTimePickerSheet: View {
 
                 Picker("Minute", selection: minuteBinding) {
                     ForEach(0..<60, id: \.self) { minute in
-                        Text(String(format: "%02d", minute)).tag(minute)
+                        Text(String(format: "%02d", locale: Locale(identifier: "en_US_POSIX"), minute)).tag(minute)
                     }
                 }
                 .labelsHidden()

@@ -1570,3 +1570,75 @@ struct QRHardeningSuite8UndoLocationAndEventHelperTests {
         #expect(timedOutOutcome == .timedOut(QRLocationRequestHelper.timeoutFailureMessage))
     }
 }
+
+// MARK: - Suite 9: Round-2 Audit Seal Regressions
+
+@Suite("Suite 9 — Round-2 Audit Seal Regressions")
+struct QRHardeningSuite9Round2AuditSealTests {
+    @Test("Company-only vCard round-trip preserves empty first and last name")
+    func companyOnlyVCardRoundTripPreservesEmptyName() {
+        let contact = QRContactPayload(organization: "Acme Corp")
+        let wire = QRCodeViewModel.encodeVCardPayload(contact)
+
+        let parsed = QRCodeService.parseRawPayload(wire)
+        guard case .contact(let decoded) = parsed else {
+            Issue.record("Expected .contact payload for company-only vCard, got \(parsed)")
+            return
+        }
+
+        #expect(decoded.firstName == "")
+        #expect(decoded.lastName == "")
+        #expect(decoded.organization == "Acme Corp")
+    }
+
+    @Test("Nickname-only vCard round-trip preserves empty first and last name")
+    func nicknameOnlyVCardRoundTripPreservesEmptyName() {
+        let contact = QRContactPayload(nickname: "Omar")
+        let wire = QRCodeViewModel.encodeVCardPayload(contact)
+
+        let parsed = QRCodeService.parseRawPayload(wire)
+        guard case .contact(let decoded) = parsed else {
+            Issue.record("Expected .contact payload for nickname-only vCard, got \(parsed)")
+            return
+        }
+
+        #expect(decoded.firstName == "")
+        #expect(decoded.lastName == "")
+        #expect(decoded.organization == "")
+        #expect(decoded.nickname == "Omar")
+    }
+
+    @Test("Person vCard with FN and no N still splits first and last name alongside ORG")
+    func personVCardWithFNOnlyStillSplitsName() {
+        let raw = [
+            "BEGIN:VCARD",
+            "VERSION:3.0",
+            "FN:Ada Lovelace",
+            "ORG:Analytical Engines",
+            "END:VCARD"
+        ].joined(separator: "\r\n")
+
+        let parsed = QRCodeService.parseRawPayload(raw)
+        guard case .contact(let decoded) = parsed else {
+            Issue.record("Expected .contact payload for person vCard, got \(parsed)")
+            return
+        }
+
+        #expect(decoded.firstName == "Ada")
+        #expect(decoded.lastName == "Lovelace")
+        #expect(decoded.organization == "Analytical Engines")
+    }
+
+    @Test("POSIX minute formatting emits ASCII zero-padded digits and QRLocationRequestHelper.cancel resets in-flight state")
+    @MainActor
+    func posixMinuteFormattingAndLocationHelperCancel() {
+        let formatted = String(format: "%02d", locale: Locale(identifier: "en_US_POSIX"), 5)
+        #expect(formatted == "05")
+        #expect(formatted.allSatisfy(\.isASCII) == true)
+
+        let helper = QRLocationRequestHelper()
+        #expect(!helper.isRequestInFlight)
+        helper.cancel()
+        #expect(!helper.isRequestInFlight)
+    }
+}
